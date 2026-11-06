@@ -604,6 +604,39 @@ suite('Editor source box and a change from outside (e2e)', () => {
         assert.strictEqual((await edits()).pop()?.text, 'First.\n\n<div>raw</div> x\n<p>y</p>\n\n> Quote\n\nLast.\n');
     });
 
+    test('Enter at the end of the box, nothing else typed, then the block changed outside: closed, nothing copied, a neutral word', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.keyboard.press('Enter');
+        await showDocument(text.replace('raw', 'changed outside'));
+        assert.strictEqual(await boxOpen(), false);
+        assert.deepStrictEqual(await copied(), []);
+        const said = await hint();
+        assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'neutral', CLOSED]);
+    });
+
+    test('typing and Enter at the end of the box, saved, then the block changed outside: closed, nothing copied, a neutral word', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.keyboard.type(' x');
+        await page.keyboard.press('Enter');
+        const saved = await saveAndParse();
+        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n']);
+        await showDocument(saved.replace('raw', 'changed outside'));
+        assert.strictEqual(await boxOpen(), false);
+        assert.deepStrictEqual(await copied(), []);
+        const said = await hint();
+        assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'neutral', CLOSED]);
+    });
+
     test('blank lines typed at the start of the box, then two saves: not written, the file as it was; the box stays open', async function () {
         this.timeout(30000);
         const text = 'First.\n\n<div>raw</div>\n\nLast.\n';

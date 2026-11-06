@@ -484,7 +484,8 @@ export class RawBlockView extends AtomView implements SourceEditor {
             return;
         }
         const focused = area.ownerDocument.activeElement === area;
-        const typed = lostInBox(area.value, this.confirmedSource, standing ? this.node.attrs.src as string : null);
+        // Blank lines at the box's edges are never the block's (`withoutEdgeBlankLines`): not typing lost.
+        const typed = lostInBox(withoutEdgeBlankLines(area.value), this.confirmedSource, standing ? this.node.attrs.src as string : null);
         const held: BoxText = {
             source: this.boxSource, confirmed: this.confirmedSource, value: area.value, selectionStart: area.selectionStart, selectionEnd: area.selectionEnd,
         };
