@@ -264,13 +264,19 @@ suite('Editor refusals: one component, one dismiss rule (e2e)', () => {
             await page.waitForSelector(`${BLOCK_TYPE}:not([hidden])`);
             await delay(300);
             const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.action ?? '');
-            let first = await focused();
-            // The first entries are enabled in a table cell (Paragraph); walk to the first refused one.
-            for (let i = 0; i < 12 && await page.evaluate(() => (document.activeElement as HTMLElement).getAttribute('aria-disabled') !== 'true'); i++) {
-                await page.keyboard.press('ArrowDown');
-                await delay(60);
-            }
-            first = await focused();
+            // In a table cell the block types are refused, and the arrows pass a refused entry by
+            // (`reachable`); the pointer moving onto one gives it the focus in a menu that holds it
+            // (`followPointer`), and the keys go on from there. It used to be the pointer the test
+            // before left at rest where this menu opens that did it.
+            const refused = await page.$eval(BLOCK_TYPE, el => {
+                const entry = Array.from(el.querySelectorAll<HTMLElement>('[data-action^="heading"]')).find(e => e.getAttribute('aria-disabled') === 'true' && e.offsetParent !== null) as HTMLElement;
+                const r = entry.getBoundingClientRect();
+                return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+            });
+            await page.mouse.move(refused.x, refused.y - 4);
+            await page.mouse.move(refused.x, refused.y);
+            await delay(150);
+            const first = await focused();
             assert.ok(first.startsWith('heading'), `focus is on a refused entry: ${first}`);
             await page.keyboard.press('Enter');
             await delay(300);
