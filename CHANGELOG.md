@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- When another extension changes the file while the completion list is being asked for, the space you typed at a paragraph's end is now taken out of your paragraph — no longer out of a paragraph above that reads the same, and also when paragraphs were removed above and added below. Where the change leaves it unclear which of two identical paragraphs is yours, the space stays in the file instead.
+- Saving (Ctrl+S, Cmd+S) with an Edit source box open whose text becomes more than one block (or a paragraph) no longer writes part of it twice when you then apply: the box closes, its text saved, the caret where it ends. If you typed in the box after saving, before the file was read back, the box's whole text goes to the clipboard and a hint says so.
+- Blank lines at the start or end of an Edit source box are no longer written into the file: each save with the box open added them again (Enter at the end, then Ctrl+S three times, left three more blank lines). The box keeps showing them, and a block another extension inserts meanwhile is no longer refused for them.
 - Esc closes a toolbar menu you opened with a click — the row's menus and the bubble's "…" — with the caret and the selection where they were; the bubble stays. It used to close only a menu opened with the keyboard, and a click elsewhere was needed.
 - A menu, or a submenu, opened with the keys where the mouse pointer rests no longer has the entry under the pointer take the focus from the keys, close the submenu they opened or show its tooltip, and that entry is no longer drawn like the selected one; the menu follows the pointer from its first move, even a pixel within that entry.
 - Copying or cutting a source block, or the front matter, puts its Markdown on the clipboard as text too: pasted into another application, it is no longer empty.

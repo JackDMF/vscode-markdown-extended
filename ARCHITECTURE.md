@@ -1382,7 +1382,34 @@ save's own edit when Ctrl+S commits it): what the source now says may no longer 
 source block — inline HTML deleted leaves a paragraph — and only the host's
 parse can say. The re-sync then puts in whatever the block is; a block still raw is kept
 in place with its node view, so a source box left open by a save stays open, focused,
-with its text.
+with its text — as long as the parse reads that text as the one source the box wrote.
+
+**A save from a source box whose text the parse divides** (#50). Typed in a box,
+`<div>raw</div>`, a blank line and `New para` are two blocks to the host's parse. Through
+4.14.0 the save committed the whole text into the block, the parse came back with a source
+block `<div>raw</div>` and a paragraph, and the re-sync handed the box's node view the
+shortened block (`update`), which left an open box alone: the box stood on the first block
+while it held the whole text, and Apply wrote the paragraph into it a second time. Now the
+host's parse of the page's own text (`changesText` false) is taken in with `takingOwnParse`
+set, and a node view whose open box stands on a block it gives another text than the box
+last wrote (`boxSource`) — blank lines at the start and white space at the end aside, which the
+parse moves into the gaps while the block stays one (`oneBlockAsWritten`; Enter at the box's
+end, then a save, leaves it open) — or removes (another kind: a paragraph), closes the box
+without applying and reports it (`sourceParsed`). What the box wrote is in the document, so
+the page says nothing and copies nothing; text typed after the save went and before its parse
+came back is in no document (`lostInBox` against `boxSource`), and the box's whole text goes on
+the clipboard with a refusal at the first of the blocks, *Saved — it became separate blocks.
+What you typed after saving isn't in the file; the box's full text is on the clipboard.* A box
+that had the focus gives it to the end of the run the parse made of its block (`parsedRun`: its
+old place mapped through the re-sync) — the caret after what was typed, or the last block
+selected when it is a source block, its outline drawn again where that is the box's own block
+(`drawSelection`, as for #23). Undo then takes the box's text out once. What a box writes leaves
+out the blank lines at its start and end (`withoutEdgeBlankLines`, in `commit` and
+`holdsUnapplied`): the parse never keeps them in the block, so written each time, every save
+with the box open added them to the file again, and the box counted as holding text not
+applied (`source-open`). The textarea keeps showing them. A block
+only drawn anew is opened again as for a change from outside (`reopenBox`). An `insertBlock`
+never gets here: it is refused while a box holds text not applied (`source-open`).
 
 **The source box and the mouse.** The textarea lives in a `contenteditable=false` node
 view inside ProseMirror's root. `RawBlockView.stopEvent` gives it every event of any type,
@@ -2541,13 +2568,26 @@ rule out — a document the host parsed from a text with the space in it, anothe
 change landing while the question was on its way — reads that block as untouched, its `src`
 holding the space. So while a sent space may still be in the host's text (`spaceSent`: until a
 document comes, the caret leaves that textblock or something is typed there), the page notes
-where that textblock stands just before a document replaces the page's (`beforeDocument`: its
-top-level index from the start and from the end, and its path inside), and afterwards looks
-**only there** (`dropSentSpace`): a textblock with the text it had without the space, in a block
-with a `src` whose text has spaces right after its end. That block is marked edited (`src`
-cleared, so the next edit writes it by rule) only when the page then writes the text with
-those spaces taken out and nothing else changed — never a rewrite of a list or a quote beyond
-the space. An untouched block elsewhere that reads alike keeps its spaces (review 2, S1–S5).
+where that textblock stands just before a document replaces the page's (`beforeDocument`: the
+document then, its top-level index and its path inside), and afterwards looks **only in the
+block that one became** (`dropSentSpace`): a textblock with the text it had without the space,
+in a block with a `src` whose text has spaces right after its end. Which block it became is read
+off the blocks around it, not its place (`pairedBlock` in `sharedEnds.ts`): the two documents'
+top-level blocks paired in order, as many as can be — every other block with one the same as
+`sameContent` reads it, the typed block with one that passes that check — by the shared start
+and end, then the longest common subsequence of the rest. It is the block every such pairing
+gives the typed one; where two pairings give two, or one gives none — a block alike inserted
+right beside it, the typed block deleted with a twin left where it stood — none is, and the
+space stays in the file rather than going from a block written with it (#43, from review #32
+R3: S7, S9; new S10, S11). Where the rest is more than `PAIRING_LIMIT` (a million pairs) lets
+compare — a change far above or below in a long file (the archive's `Index/Fragen.md` has about
+5,400 blocks) — the block the shared end puts right before it, or the shared start right after
+it, is taken, and only when it is the one block there that passes the check and none of the
+page's other blocks there reads the same (`pairedBeside`); a twin beside it then leaves the
+space. That block is marked edited (`src` cleared, so
+the next edit writes it by rule) only when the page then writes the text with those spaces
+taken out and nothing else changed — never a rewrite of a list or a quote beyond the space. An
+untouched block elsewhere that reads alike keeps its spaces (review 2, S1–S5).
 Over the archive (5,002 files), 169 untouched textblocks have spaces after their end; for 112
 of them writing the block by rule would change more than the spaces, and the guard refuses.
 A save VS Code starts in the few milliseconds a question is on its way can

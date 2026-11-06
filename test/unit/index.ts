@@ -29,7 +29,7 @@ export function run(): Promise<void> {
                         reject(new Error(`MOCHA_GREP="${process.env.MOCHA_GREP}" matched no test: nothing ran`));
                     } else if (process.env.MOCHA_GREP && failures === 0 && runner.stats?.passes === 0) {
                         // Matched, but every one skipped itself (no browser, a missing setting): green would say nothing was checked.
-                        reject(new Error(`MOCHA_GREP="${process.env.MOCHA_GREP}" matched ${runner.total} tests, all skipped (no browser?)`));
+                        reject(new Error(`MOCHA_GREP="${process.env.MOCHA_GREP}" matched ${runner.total} tests, all skipped (no browser, or a setting such as MEP_SHOTS_DIR unset?)`));
                     } else if (failures > 0) {
                         reject(new Error(`${failures} tests failed.`));
                     } else {
