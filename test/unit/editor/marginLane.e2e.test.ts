@@ -203,11 +203,20 @@ suite('Editor margin lane (e2e)', () => {
             return { x: r.left + Math.min(20, r.width / 2), y: r.top + r.height / 2 };
         }, part);
         const transparent = 'rgba(0, 0, 0, 0)';
+        // The pairing is for a pointer that hovers (`@media (hover: hover)`, `markdown-extended.css`), as VS Code
+        // with a mouse is on every platform. Headless Chromium on Linux has no pointing device and says
+        // `(hover: none)`, as a touch screen does: there pointing tints neither, though the pointer is on them.
+        const hovers = await page.evaluate(() => matchMedia('(hover: hover)').matches);
         for (const part of ['note', 'anchor'] as const) {
             const p = await pointAtNote(part);
             await page.mouse.move(p.x, p.y);
             await delay(80);
             const [anchor, note] = await backgrounds();
+            if (!hovers) {
+                assert.ok(await page.evaluate(() => (document.querySelectorAll('.ProseMirror .sidenote')[2].parentElement as HTMLElement).matches('.sn-ref:hover')), `pointing at the ${part}: the pointer is on the note's reference`);
+                assert.deepStrictEqual([anchor, note], [transparent, transparent], `pointing at the ${part} without (hover: hover): neither is tinted`);
+                continue;
+            }
             assert.notStrictEqual(anchor, transparent, `pointing at the ${part}: the anchor is tinted`);
             assert.notStrictEqual(note, transparent, `pointing at the ${part}: the note is tinted`);
             // The same mix of each one's text colour: the note's is muted, so its tint is lighter, of the same hue.

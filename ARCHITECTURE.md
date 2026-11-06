@@ -3172,7 +3172,23 @@ The toolbar's samples are drawn inside that body for the same reason (see above)
 The suite runs on macOS, Windows and Linux; `npm run test:linux`
 (`scripts/test-linux.mjs`, `docker/Dockerfile`) runs it in a Linux container
 under xvfb, so no test window takes the focus on the desktop (`test/README.md`). It
-has to pass there as on macOS and Windows.
+has to pass there as on macOS and Windows. The e2e suites drive the editor's page
+in headless Chromium, which takes its platform from the machine; where the
+platforms differ, the test says so, never leaves it to chance:
+
+- **Keys.** `MOD`, `UNDO` and `editCommand` (`pageHarness.ts`) name the modifier
+  and the editing commands per platform. Keys that are one platform's own —
+  macOS's Emacs-style deletions Ctrl+D, Ctrl+H, Alt+D — are held as refused on a
+  selected source block on macOS, and as no deletion elsewhere, where neither
+  ProseMirror's keymap nor the browser deletes with them.
+- **The pointer.** Headless Chromium on Linux has no pointing device: it reports
+  `(hover: none)`, and the pairing of a note with its reference on hover
+  (`@media (hover: hover)`, `markdown-extended.css`) does not apply there, as on
+  a touch screen. The margin lane's test asks the page and holds each case to
+  its own outcome; VS Code with a mouse is `(hover: hover)` everywhere.
+- **Fonts.** Linux's fonts run wider than macOS's, and a floating layer (the
+  bubble, a menu) covers more of the text beside it. A test that clicks into the
+  text closes the layer first, or clicks where none stands, as a person would.
 
 ### Test Structure
 

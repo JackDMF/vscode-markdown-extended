@@ -133,13 +133,27 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
     });
 
     // The keys that delete without being Backspace or Delete: macOS's Emacs-style ones (`macBaseKeymap`).
+    // Elsewhere they delete nothing — neither ProseMirror's keymap (`pcBaseKeymap`) nor the browser has
+    // them — so there is nothing to refuse: the block stays selected, the file as it was, and nothing is
+    // said. Should one ever delete there, the guard on the transaction refuses it, and this test fails.
+    const mac = process.platform === 'darwin';
     for (const [modifier, key] of [['Control', 'd'], ['Control', 'h'], ['Alt', 'd']] as [puppeteer.KeyInput, puppeteer.KeyInput][]) {
-        test(`${modifier}+${key.toUpperCase()} on it is refused`, async function () {
+        test(`${modifier}+${key.toUpperCase()} on it is ${mac ? 'refused' : 'no deletion off macOS: nothing changes, nothing is said'}`, async function () {
             this.timeout(10000);
             await selectSourceBlock();
             const before = (await (editor as EditorPage).edits()).length;
             await chord(modifier, key);
-            await assertRefused(before, `${modifier}+${key}`);
+            const what = `${modifier}+${key}`;
+            if (mac) {
+                await assertRefused(before, what);
+                return;
+            }
+            await settle();
+            const changed = (await (editor as EditorPage).edits()).slice(before).filter(e => e.text !== ABBREVIATED);
+            assert.deepStrictEqual(changed.map(e => e.text), [], `${what}: the file is not changed`);
+            assert.strictEqual(await sourceBlocks(), 2, `${what}: both source blocks stand`);
+            assert.ok(await page.$('.ProseMirror > .mep-raw-block.ProseMirror-selectednode'), `${what}: the block is still selected`);
+            assert.strictEqual(await page.$eval('.mep-hint', el => (el as HTMLElement).hidden), true, `${what}: no refusal, as nothing was deleted`);
         });
     }
 

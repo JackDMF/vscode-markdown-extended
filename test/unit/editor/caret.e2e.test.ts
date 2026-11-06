@@ -150,7 +150,11 @@ suite('Editor caret (e2e)', () => {
             selection: { anchor: { line: 0, character: 0 }, active: { line: 0, character: 'Intro paragraph.'.length } },
         });
 
-        // Across the emphasis: the page counts no `*`, the source does.
+        // Across the emphasis: the page counts no `*`, the source does. The selection's bubble stands
+        // below the first line, over the second — with Linux's wider fonts over the point clicked —
+        // so the selection is collapsed first and the bubble goes with it, as a person sees it go.
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(() => document.querySelector('.mep-bubble:not([hidden])') === null);
         await page.click('.ProseMirror > p:nth-of-type(2)');
         await page.keyboard.press('Home');
         await page.keyboard.down('Shift');
