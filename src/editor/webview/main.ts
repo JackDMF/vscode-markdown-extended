@@ -37,7 +37,7 @@ import { SOURCE_VERB_META } from './sourceBlock';
 import { FileGesture, ImageSources, ImageView, fileDropPlugin, readBase64, showImagesIn } from './images';
 import { DROP_LOCK, IMAGE_LOCK, IMAGE_PLACE_REFUSAL, insertFilesTransaction, insertLockReason } from './objects';
 import { pendingRangePlugin } from './pendingRange';
-import { EditorPort, HeadingView, InjectedBlockView, InlineAtomView, RawBlockView, SourceChangedOutside, SourceEditor, reopenRawSourceAt } from './nodeViews';
+import { BoxText, EditorPort, HeadingView, InjectedBlockView, InlineAtomView, RawBlockView, SourceChangedOutside, SourceEditor, SourceParsed, reopenRawSourceAt } from './nodeViews';
 import { PropertiesView } from './properties';
 import { lensPlugin, lensVerbsAt, setLensesTransaction } from './lenses';
 import { linkClickPlugin } from './links';
@@ -85,6 +85,10 @@ const openSourceEditors = new Set<SourceEditor>();
 let takingHostDocument = false;
 /** The source boxes that document closed unapplied (`EditorPort.sourceChangedOutside`), said once it is shown. */
 const closedByChange: SourceChangedOutside[] = [];
+/** The host's parse of the page's own text is being taken in (`showDocument`, `EditorPort.takingOwnParse`). */
+let takingOwnParse = false;
+/** The source boxes that parse closed, their text written (`EditorPort.sourceParsed`), settled once it is shown. */
+const closedByParse: SourceParsed[] = [];
 
 function post(message: WebviewMessage): void {
     vscodeApi.postMessage(message);
@@ -288,6 +292,10 @@ const port: EditorPort = {
     takingHostDocument: () => takingHostDocument,
     sourceChangedOutside: change => {
         closedByChange.push(change);
+    },
+    takingOwnParse: () => takingOwnParse,
+    sourceParsed: change => {
+        closedByParse.push(change);
     },
     commitFrontMatter: (pos, src) => {
         if (!view) {
@@ -1201,14 +1209,18 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
         // Where each open box stood, should the document draw its block anew.
         const boxesAt = new Map(Array.from(openSourceEditors, editor => [editor, editor.position?.()] as const));
         // Only another text is a change from outside: the host's parse of the page's own edit (a save, a
-        // source box's reparse) closes no box.
+        // source box's reparse) closes a box only where it reads the box's text as other blocks (#50).
         takingHostDocument = changesText;
+        takingOwnParse = !changesText;
         try {
             keepingLine(shown, shown.state.selection.head, resync.mapping, () => shown.updateState(shown.state.apply(resync)));
         } finally {
             takingHostDocument = false;
+            takingOwnParse = false;
         }
         sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping));
+        settleParsedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping),
+            editor => parsedRun(before, boxesAt.get(editor), resync.mapping));
         // What the boxes left open stand on, the host holds now: a save from one has landed.
         for (const editor of openSourceEditors) {
             editor.hostShown?.();
@@ -1293,6 +1305,59 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
     said.typed !== null ? 'refusal' : 'neutral', near instanceof Element ? near : undefined);
 }
 
+/** Why a source box closed with typing the save before did not carry (`settleParsedSourceBoxes`). */
+const PARSED_APART_HINT = 'Not applied — the source you saved now reads as other blocks. Your text is on the clipboard.';
+
+/**
+ * Where the blocks the host's parse made of a source box's block stand now —
+ * from where its old place starts to where it ends, mapped through the
+ * re-sync — or `undefined` when the page did not know where the box stood.
+ */
+function parsedRun(before: Node, oldPos: number | undefined, mapping: Mappable): { from: number; to: number } | undefined {
+    if (oldPos === undefined) {
+        return undefined;
+    }
+    const size = before.nodeAt(oldPos)?.nodeSize ?? 0;
+    return { from: mapping.map(oldPos, -1), to: mapping.map(oldPos + size, 1) };
+}
+
+/**
+ * The source boxes the host's parse of the page's own text closed (#50): a
+ * save from a box whose text the parse reads as more than one block, or as
+ * another kind of block. Left open, the box stood on the first of them while
+ * it held the whole text, and Apply wrote what the others already hold into
+ * it again. What the box wrote is in the document, so it closes as Apply
+ * would have closed it, saying nothing — unless text was typed after the
+ * save went (before its parse came back), which is in no document: that goes
+ * on the clipboard, as for a change from outside (#23), and a refusal says so
+ * at the first of the blocks. A box that had the focus gives it to where its
+ * text now ends: the caret at the end of the last of those blocks, or that
+ * block selected when it is a source block. A block only drawn anew
+ * (ProseMirror redrew it, unchanged) has its box opened again (`reopenBox`).
+ */
+function settleParsedSourceBoxes(shown: EditorView, reopen: (change: SourceParsed) => boolean,
+    runOf: (editor: SourceEditor) => { from: number; to: number } | undefined): void {
+    const closed = closedByParse.splice(0).filter(change => !reopen(change));
+    const typed = closed.filter(c => c.typed !== null);
+    if (typed.length > 0) {
+        post({ type: 'copyText', text: typed.map(c => c.typed).join('\n\n') });
+    }
+    for (const change of closed.filter(c => c.focused)) {
+        const run = runOf(change.editor);
+        shown.focus();
+        if (run !== undefined) {
+            const doc = shown.state.doc;
+            const end = Selection.near(doc.resolve(Math.min(run.to, doc.content.size)), -1);
+            shown.dispatch(shown.state.tr.setSelection(end).setMeta('addToHistory', false));
+        }
+    }
+    if (typed.length > 0) {
+        const run = runOf(typed[0].editor);
+        const near = run === undefined ? null : shown.nodeDOM(run.from);
+        showHint(shown, PARSED_APART_HINT, 'refusal', near instanceof Element ? near : undefined);
+    }
+}
+
 /**
  * A source block's box a document from the host closed opens again on the
  * same block, as it was (`SourceChangedOutside.reopen`), when that block is
@@ -1307,7 +1372,7 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
  * before and after, which must hold as many of them; anything less certain
  * closes the box as a change does. The selection goes to that block.
  */
-function reopenBox(shown: EditorView, change: SourceChangedOutside, before: Node, oldPos: number | undefined, mapping: Mappable): boolean {
+function reopenBox(shown: EditorView, change: { reopen?: BoxText }, before: Node, oldPos: number | undefined, mapping: Mappable): boolean {
     const text = change.reopen;
     if (text === undefined || oldPos === undefined) {
         return false;

@@ -50,6 +50,32 @@ export interface EditorPort {
      * is shown, and keeps what was typed on the clipboard.
      */
     sourceChangedOutside(change: SourceChangedOutside): void;
+    /**
+     * Whether the page is taking in the host's parse of its own text — a save
+     * or a source box's commit asked for it (`reparse`) — at this moment: what
+     * changes a block now is how the host reads what the page wrote.
+     */
+    takingOwnParse(): boolean;
+    /**
+     * An open source box closed because the host's parse of the text it wrote
+     * made its block something else — more than one block, or another kind
+     * (#50). What it wrote is in the document; the page gives the keyboard to
+     * where that text now ends, and keeps on the clipboard what was typed
+     * after it (`typed`).
+     */
+    sourceParsed(change: SourceParsed): void;
+}
+
+/** A source box the host's parse of its own text closed (`EditorPort.sourceParsed`). */
+export interface SourceParsed {
+    /** What the box held beyond the text it wrote (typed after a save, before its parse came back); `null` when nothing. */
+    typed: string | null;
+    /** Whether the box had the focus: the page then puts the caret where the box's text now ends. */
+    focused: boolean;
+    /** The box that closed, as the page tracked it (`trackSourceEditor`). */
+    editor: SourceEditor;
+    /** The block drawn anew rather than changed (its view destroyed): what the box held, to open again on it (`reopenRawSourceAt`). */
+    reopen?: BoxText;
 }
 
 /** A source box a change from outside the editor closed (`EditorPort.sourceChangedOutside`). */
@@ -195,7 +221,9 @@ abstract class AtomView implements NodeView {
  * What the textarea holds is not in the document until it commits, so a save
  * would miss it. The view registers itself with the page while it is open, and
  * the page commits it (`commitSource`) before any save; the textarea stays open,
- * and `Esc` afterwards returns to the source that save wrote.
+ * and `Esc` afterwards returns to the source that save wrote — unless the
+ * host's parse of that save reads the text as more than one block or another
+ * kind, which closes it (`closeForOwnParse`, #50).
  */
 export class RawBlockView extends AtomView implements SourceEditor {
     private readonly content: HTMLElement;
@@ -245,16 +273,25 @@ export class RawBlockView extends AtomView implements SourceEditor {
      * the box unapplied (#23): applied, or merely left, it would write the
      * text it opened with over that change. A change elsewhere leaves it open
      * with what was typed; the box's own commit, coming back, is not a change.
+     *
+     * The host's parse of the box's own commit (a save from it) that reads its
+     * text as another source than the box wrote — more than one block, the
+     * block shortened to the first — closes the box too (#50): what it wrote
+     * is in the document, and left open, applied, it would write the whole
+     * text into the first block again.
      */
     update(node: Node): boolean {
         if (node.type !== this.node.type) {
             return false;
         }
-        const changedUnderBox = this.editor !== null && !this.writing && this.port.takingHostDocument()
-            && node.attrs.src !== this.boxSource;
+        const underBox = this.editor !== null && !this.writing && node.attrs.src !== this.boxSource;
+        const changedUnderBox = underBox && this.port.takingHostDocument();
+        const parsedApart = underBox && this.port.takingOwnParse();
         this.node = node;
         if (changedUnderBox) {
             this.closeForChangeOutside(true);
+        } else if (parsedApart) {
+            this.closeForOwnParse(true);
         } else {
             this.render();
         }
@@ -416,6 +453,9 @@ export class RawBlockView extends AtomView implements SourceEditor {
         // what was typed is kept (#23). A verb of the page's (Delete block) removes it with the box, as before.
         if (this.editor !== null && this.port.takingHostDocument()) {
             this.closeForChangeOutside(false);
+        } else if (this.editor !== null && this.port.takingOwnParse()) {
+            // The host's parse of the box's own commit made the block another kind (a paragraph): nothing lost (#50).
+            this.closeForOwnParse(false);
         }
         this.untrack?.();
         this.untrack = null;
@@ -448,6 +488,29 @@ export class RawBlockView extends AtomView implements SourceEditor {
                     this.dom.classList.add('ProseMirror-selectednode');
                 }
             },
+        });
+    }
+
+    /**
+     * Close the box, its text written, for the host's parse of that text: the
+     * block is another source now, or another kind (`standing` false). What
+     * was typed after the box last wrote is in no document (`typed`).
+     */
+    private closeForOwnParse(standing: boolean): void {
+        const area = this.editor;
+        if (!area) {
+            return;
+        }
+        const focused = area.ownerDocument.activeElement === area;
+        const held: BoxText = {
+            source: this.boxSource, confirmed: this.confirmedSource, value: area.value, selectionStart: area.selectionStart, selectionEnd: area.selectionEnd,
+        };
+        this.stopEditing(false);
+        this.port.sourceParsed({
+            typed: lostInBox(held.value, this.boxSource, null),
+            focused,
+            editor: this,
+            ...(standing ? {} : { reopen: held }),
         });
     }
 
