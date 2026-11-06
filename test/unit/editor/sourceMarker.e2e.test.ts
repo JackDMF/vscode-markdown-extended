@@ -157,6 +157,37 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
         });
     }
 
+    // The same keys with the page told it runs on a Mac (`platform`, set before ProseMirror reads it), so
+    // the refusals are held on every platform the suite runs on, in the container too.
+    suite('as macOS reports itself', () => {
+        let macEditor: EditorPage | undefined;
+        suiteSetup(async function () {
+            this.timeout(60000);
+            macEditor = await openEditorPage({ platform: 'MacIntel' });
+            if (!macEditor) {
+                this.skip();
+            }
+        });
+        suiteTeardown(async function () {
+            await closeEditorPage(this, macEditor);
+        });
+        for (const [modifier, key] of [['Control', 'd'], ['Control', 'h'], ['Alt', 'd']] as [puppeteer.KeyInput, puppeteer.KeyInput][]) {
+            test(`${modifier}+${key.toUpperCase()} on it is refused`, async function () {
+                this.timeout(10000);
+                const other = { editor, page };
+                editor = macEditor; page = (macEditor as EditorPage).page;
+                try {
+                    await selectSourceBlock();
+                    const before = (await (editor as EditorPage).edits()).length;
+                    await chord(modifier, key);
+                    await assertRefused(before, `${modifier}+${key}`);
+                } finally {
+                    editor = other.editor; page = other.page;
+                }
+            });
+        }
+    });
+
     test('text put in without a key (dictation, the emoji picker, a text replacement) is refused', async function () {
         this.timeout(10000);
         await selectSourceBlock();
