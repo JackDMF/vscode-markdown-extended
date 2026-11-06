@@ -1743,7 +1743,10 @@ every webview receives, each with a fallback after it:
   corners and `widget-shadow`. The sample column and the syntax column stay. In a menu
   that holds the focus (opened from the keyboard, or a set-verb's), the entry under the
   pointer takes it (`followPointer`), as in the workbench's menus: the two were drawn
-  alike, and `Enter` ran the entry the reader was not looking at.
+  alike, and `Enter` ran the entry the reader was not looking at. Only a pointer that
+  moves there does (`onPointerArrival`, Daniel, 2026-11-06): a menu or a submenu the keys
+  open under a pointer at rest is hovered by the browser all the same, at the pointer's
+  last place, and that entry would take the focus from the keys and close their submenu.
 - **An object bar and the bubble** are editor widgets: `editorWidget-background`,
   `-foreground`, `-border`, `widget-shadow`, the row's 22px controls — a verb is a toolbar
   control, no surface at rest — and the inline field in `input-*`. A bar's title is a label,
@@ -3234,12 +3237,6 @@ platforms differ, the test says so, never leaves it to chance:
 - **Fonts.** Linux's fonts run wider than macOS's, and a floating layer (the
   bubble, a menu) covers more of the text beside it. A test that clicks into the
   text closes the layer first, or clicks where none stands, as a person would.
-- **A pointer at rest.** Where a layer opens under the resting pointer, the
-  browser hovers what appears under it with a synthetic mouse move after the
-  layout, sent when the machine gets round to it — under the load of a full run
-  in the container, after the keys of the test have opened a submenu, which the
-  hovered entry then closes. A test that drives the menus with the keyboard moves
-  the pointer off first (`clickBeforeForKeys`, `placement.e2e.test.ts`).
 
 ### Test Structure
 

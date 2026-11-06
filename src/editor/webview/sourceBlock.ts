@@ -9,7 +9,8 @@
  * composition), which would otherwise change the page before any transaction.
  *
  * What does remove one, on purpose: the bar's Delete block and an emptied Edit
- * source (`SOURCE_VERB_META`), cut (it is on the clipboard), undo and redo, the
+ * source (`SOURCE_VERB_META`), cut (it is on the clipboard: Ctrl+X, and Shift+Delete off
+ * macOS, `cutKey`), undo and redo, the
  * host's re-sync. A text selection across a source block is replaced as usual,
  * and says the block went with the key that brings it back (`sourceBlockHintPlugin`).
  * Backspace at the start of the paragraph after one, or Delete at the end of the
@@ -69,6 +70,15 @@ export function sourceAnnouncement(reason: string | null): string {
 }
 
 const KINDS: Readonly<Record<string, SourceKind>> = { P: 'paragraph', UL: 'list', OL: 'list', BLOCKQUOTE: 'quote', TABLE: 'table' };
+
+/**
+ * Shift+Delete off macOS: the browser's cut (Chromium's editing keys on Windows and Linux, as
+ * Ctrl+Insert copies and Shift+Insert pastes), which takes a source block onto the clipboard as
+ * Ctrl+X does — no deletion to refuse. On a Mac it is a deletion (Fn+Shift+Delete).
+ */
+export function cutKey(event: KeyboardEvent, mac = macKeys()): boolean {
+    return !mac && event.key === 'Delete' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+}
 
 function refuse(view: EditorView, sel: NodeSelection): true {
     const dom = view.nodeDOM(sel.from);
@@ -189,7 +199,8 @@ export function sourceBlockPlugin(): Plugin {
         },
         props: {
             handleKeyDown(view, event) {
-                return !event.isComposing && (event.key === 'Backspace' || event.key === 'Delete') && refuseSelected(view);
+                // Shift+Delete off macOS is a cut, left to the browser (`cutKey`).
+                return !event.isComposing && (event.key === 'Backspace' || event.key === 'Delete') && !cutKey(event) && refuseSelected(view);
             },
             handleTextInput: view => refuseSelected(view),
             handlePaste: view => refuseSelected(view),

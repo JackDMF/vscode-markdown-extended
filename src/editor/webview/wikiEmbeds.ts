@@ -87,7 +87,7 @@ function embedsInFragment(fragment: Fragment, inCode: boolean, pick: PickEmbed):
 
 /** A slice's text as the clipboard holds it, line breaks folded, so a copy and its paste compare equal. */
 function clipboardText(slice: Slice): string {
-    return slice.content.textBetween(0, slice.content.size, '\n\n').replace(/\r\n?/g, '\n').replace(/\n+/g, '\n').trim();
+    return slice.content.textBetween(0, slice.content.size, '\n\n', clipboardLeafText).replace(/\r\n?/g, '\n').replace(/\n+/g, '\n').trim();
 }
 
 /** Every embed-shaped run of a fragment, in order: an atom's source, or `null` for literal text. */
@@ -335,6 +335,18 @@ class OwnCopySerializer extends DOMSerializer {
  * a paste event, and is cleared once the paste's own handling is over. Never
  * into a code block.
  */
+/**
+ * A leaf's text in a copy's `text/plain`: a source block's and the front matter's Markdown, without
+ * the line break that ends it (the copy's own separators stand between blocks), else what the schema
+ * says (`leafText`).
+ */
+export function clipboardLeafText(leaf: Node): string {
+    if (leaf.type === editorSchema.nodes.raw_block || leaf.type === editorSchema.nodes.front_matter) {
+        return String(leaf.attrs.src ?? '').replace(/(?:\r?\n)+$/, '');
+    }
+    return leaf.type.spec.leafText?.(leaf) ?? '';
+}
+
 export function wikiEmbedPastePlugin(enabled: () => boolean): Plugin {
     let pasting = false;
     let ownHtml = false;
@@ -357,8 +369,9 @@ export function wikiEmbedPastePlugin(enabled: () => boolean): Plugin {
                     copying = false;
                     lastCopy = { text: clipboardText(slice), embeds: embedsIn(slice.content) };
                 }
-                // ProseMirror's own text for a copy.
-                return slice.content.textBetween(0, slice.content.size, '\n\n');
+                // ProseMirror's own text for a copy; a source block and the front matter, which hold no
+                // text of their own, as their Markdown (#59) — for the clipboard only, not as a `leafText`.
+                return slice.content.textBetween(0, slice.content.size, '\n\n', clipboardLeafText);
             },
             handleDOMEvents: {
                 copy,

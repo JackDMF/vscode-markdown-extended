@@ -65,6 +65,7 @@ import { ariaKeyshortcuts, keyLabel } from '../../keys';
 import { Said, Tip, TipPart, plainTip, saidParts, saidText } from '../../tips';
 import { macKeys } from '../hint';
 import { Tooltips, describeAs, partNode } from '../tooltip';
+import { onPointerArrival, restPointer } from '../pointerArrival';
 import {
     SourceContext, WRAP_LOCK, blockCommand, blockLockReason, canWrapSource, currentBlock, insertPropertiesTransaction, insertSourceTransaction, insertWrapperTransaction, isCurrent,
     markActive, markRefusal, toggleMarkup,
@@ -1247,7 +1248,7 @@ class ToolbarView implements PluginView {
                 e.preventDefault();
                 this.runCommand(menu, item);
             });
-            item.addEventListener('mouseenter', () => followPointer(menu.panel, item));
+            onPointerArrival(item, () => followPointer(menu.panel, item));
             menu.panel.append(item);
         }
         const face = this.faceFor(menu, EXPORT_LABEL);
@@ -1457,7 +1458,7 @@ class ToolbarView implements PluginView {
         glyph.setAttribute('aria-hidden', 'true');
         item.append(glyph, span('mep-entry-label', MENU_LABELS[menu.id as ToolbarMenu]), chevronNode('right'));
         menu.opener = item;
-        item.addEventListener('mouseenter', () => {
+        onPointerArrival(item, () => {
             this.hideCard();
             followPointer(more.panel, item);
             // A refused menu opens nothing, as its face would not: only what stood open under "…" closes.
@@ -1681,7 +1682,7 @@ class ToolbarView implements PluginView {
             e.preventDefault();
             this.toggleMore(menu);
         });
-        item.addEventListener('mouseenter', () => {
+        onPointerArrival(item, () => {
             this.hideCard();
             followPointer(menu.panel, item);
         });
@@ -1748,7 +1749,7 @@ class ToolbarView implements PluginView {
             e.preventDefault();
             this.activate(tool);
         });
-        item.addEventListener('mouseenter', () => {
+        onPointerArrival(item, () => {
             this.closeSubmenus(menu);
             followPointer(menu.panel, item);
             this.scheduleCard(action, item, menu);
@@ -1769,7 +1770,7 @@ class ToolbarView implements PluginView {
         item.append(glyphOf(SUBMENU_GLYPH[child.id as ToolbarSubmenu]), span('mep-entry-label', MENU_LABELS[child.id]),
             span('mep-entry-syntax', SUBMENU_SYNTAX[child.id as ToolbarSubmenu]), chevronNode('right'));
         child.opener = item;
-        item.addEventListener('mouseenter', () => {
+        onPointerArrival(item, () => {
             this.hideCard();
             followPointer(menu.panel, item);
             this.openMenu(child, false);
@@ -1876,6 +1877,8 @@ class ToolbarView implements PluginView {
         this.fitSamples(menu);
         this.place(menu);
         this.tips.hide();
+        // Opened with the keys, maybe under a pointer at rest: no entry drawn as hovered until it moves.
+        restPointer(menu.panel, focusFirst);
         if (focusFirst) {
             menu.items.find(reachable)?.focus({ preventScroll: true });
         }

@@ -85,6 +85,7 @@ import { attributesTip, attributesTyped } from '../attributeLiteral';
 import { currentReadsAttrs } from '../inlineEngine';
 import { NO_INCLUDES_REFUSAL, titleOf } from './toolbar/actions';
 import { barSeparator, followPointer, selectionWantsBubble, separator } from './toolbar/toolbar';
+import { onPointerArrival, restPointer } from './pointerArrival';
 import { buildMoreEntry, fitWithMore, holdFocus, moreControl, moreName, overflows } from './overflow';
 import { SourceContext, inlineSourceTransaction } from './toolbar/commands';
 import {
@@ -1356,7 +1357,7 @@ class ObjectBar {
                 e.preventDefault();
                 this.pick(entry, el);
             });
-            el.addEventListener('mouseenter', () => {
+            onPointerArrival(el, () => {
                 followPointer(panel, el);
                 this.entryHovered(entry.id, true);
             });
@@ -1377,6 +1378,8 @@ class ObjectBar {
         // `position: fixed`, a child of the bar so the bar counts its focus as its own: placed as the row's menus are.
         this.el.append(panel);
         placeMenu(panel, button);
+        // It takes the focus, from the keys or a press, maybe under a pointer at rest: no entry drawn as hovered until it moves.
+        restPointer(panel);
         const first = made.find(m => m.entry.id === from.focus && !m.entry.refusal)
             ?? made.find(m => m.entry.checked && !m.entry.refusal) ?? made.find(m => !m.entry.refusal);
         (first?.el ?? panel).focus({ preventScroll: true });

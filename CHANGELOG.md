@@ -6,6 +6,9 @@
 - Saving (Ctrl+S, Cmd+S) with an Edit source box open whose text becomes more than one block (or a paragraph) no longer writes part of it twice when you then apply: the box closes, its text saved, the caret where it ends. If you typed in the box after saving, before the file was read back, the box's whole text goes to the clipboard and a hint says so.
 - Blank lines at the start or end of an Edit source box are no longer written into the file: each save with the box open added them again (Enter at the end, then Ctrl+S three times, left three more blank lines). The box keeps showing them, and a block another extension inserts meanwhile is no longer refused for them.
 - Esc closes a toolbar menu you opened with a click — the row's menus and the bubble's "…" — with the caret and the selection where they were; the bubble stays. It used to close only a menu opened with the keyboard, and a click elsewhere was needed.
+- A menu, or a submenu, opened with the keys where the mouse pointer rests no longer has the entry under the pointer take the focus from the keys, close the submenu they opened or show its tooltip, and that entry is no longer drawn like the selected one; the menu follows the pointer from its first move, even a pixel within that entry.
+- Copying or cutting a source block, or the front matter, puts its Markdown on the clipboard as text too: pasted into another application, it is no longer empty.
+- On Windows and Linux, Shift+Delete on a selected source block cuts it, as Ctrl+X does (onto the clipboard, Ctrl+Z brings it back), instead of refusing it; Ctrl+Insert copies it and Shift+Insert, a paste, is refused as Ctrl+V is.
 
 ## v4.14.0 — Insertions That Stand Alone
 
