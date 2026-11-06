@@ -171,8 +171,9 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
         suiteTeardown(async function () {
             await closeEditorPage(this, macEditor);
         });
-        for (const [modifier, key] of [['Control', 'd'], ['Control', 'h'], ['Alt', 'd']] as [puppeteer.KeyInput, puppeteer.KeyInput][]) {
-            test(`${modifier}+${key.toUpperCase()} on it is refused`, async function () {
+        // Shift+Delete too: on a Mac a deletion (Fn+Shift+Delete), not the cut it is elsewhere (`cutKey`).
+        for (const [modifier, key] of [['Control', 'd'], ['Control', 'h'], ['Alt', 'd'], ['Shift', 'Delete']] as [puppeteer.KeyInput, puppeteer.KeyInput][]) {
+            test(`${modifier}+${key.length === 1 ? key.toUpperCase() : key} on it is refused`, async function () {
                 this.timeout(10000);
                 const other = { editor, page };
                 editor = macEditor; page = (macEditor as EditorPage).page;
@@ -234,8 +235,8 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
 
     /**
      * The copies and cuts from now on, read off each event after the editor handled it: whether it
-     * wrote the clipboard itself, and whether the block is in what it wrote (its HTML: a source
-     * block has no text of its own, `clipboardTextSerializer`).
+     * wrote the clipboard itself, whether the block is in its HTML, and its `text/plain` — a source
+     * block's Markdown (#59, `clipboardLeafText`).
      */
     const watchClipboard = () => page.evaluate(() => {
         const w = window as unknown as { clipped: string[]; clipWatch?: true };
@@ -244,8 +245,9 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
             w.clipWatch = true;
             for (const type of ['copy', 'cut']) {
                 document.addEventListener(type, e => {
-                    const html = (e as ClipboardEvent).clipboardData?.getData('text/html') ?? '';
-                    w.clipped.push(`${type}${e.defaultPrevented ? ' by the editor' : ''}${html.includes('A sentence with an abbreviation') ? ', the block in it' : ''}`);
+                    const data = (e as ClipboardEvent).clipboardData;
+                    const html = data?.getData('text/html') ?? '';
+                    w.clipped.push(`${type}${e.defaultPrevented ? ' by the editor' : ''}${html.includes('A sentence with an abbreviation') ? ', the block in it' : ''}: ${data?.getData('text/plain') ?? ''}`);
                 });
             }
         }
@@ -271,7 +273,7 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
             await settle();
             assert.strictEqual(await sourceBlocks(), 1, 'the block is cut');
             assert.ok(!(await (editor as EditorPage).edits()).pop()?.text.includes('A sentence with an abbreviation'), 'the file no longer holds it');
-            assert.deepStrictEqual(await clipped(), ['cut by the editor, the block in it'], 'the block on the clipboard');
+            assert.deepStrictEqual(await clipped(), ['cut by the editor, the block in it: A sentence with an abbreviation, HTML.'], 'the block on the clipboard, its Markdown as text');
             assert.strictEqual(await page.$eval('.mep-hint', el => (el as HTMLElement).dataset.tone === 'refusal' && !(el as HTMLElement).hidden), false, 'no refusal');
             await undo();
             assert.strictEqual((await (editor as EditorPage).edits()).pop()?.text, ABBREVIATED, 'undo brings it back');
@@ -285,7 +287,7 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
             const before = (await (editor as EditorPage).edits()).length;
             await chord('Control', 'Insert');
             await settle();
-            assert.deepStrictEqual(await clipped(), ['copy by the editor, the block in it'], 'the block on the clipboard');
+            assert.deepStrictEqual(await clipped(), ['copy by the editor, the block in it: A sentence with an abbreviation, HTML.'], 'the block on the clipboard, its Markdown as text');
             assert.deepStrictEqual((await (editor as EditorPage).edits()).slice(before).filter(e => e.text !== ABBREVIATED).map(e => e.text), [], 'the file is not changed');
             assert.strictEqual(await sourceBlocks(), 2, 'both source blocks stand');
             assert.ok(await page.$('.ProseMirror > .mep-raw-block.ProseMirror-selectednode'), 'the block is still selected');
@@ -299,6 +301,32 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
             await assertRefused(before, 'Shift+Insert');
         });
     }
+
+    test('a copy of it, and of a selection from the paragraph before into the one after it, has its Markdown as text', async function () {
+        this.timeout(10000);
+        await selectSourceBlock();
+        await watchClipboard();
+        const before = (await (editor as EditorPage).edits()).length;
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('c', editCommand('c'));
+        await page.keyboard.up(MOD);
+        await page.evaluate(() => {
+            const paragraphs = document.querySelectorAll('.ProseMirror > p');
+            const from = paragraphs[0].firstChild as Text;
+            const to = paragraphs[1].firstChild as Text;
+            (document.getSelection() as Selection).setBaseAndExtent(from, 0, to, 'Outro'.length);
+        });
+        await delay(100);
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('c', editCommand('c'));
+        await page.keyboard.up(MOD);
+        await settle();
+        assert.deepStrictEqual(await clipped(), [
+            'copy by the editor, the block in it: A sentence with an abbreviation, HTML.',
+            'copy by the editor, the block in it: Intro paragraph.\n\nA sentence with an abbreviation, HTML.\n\nOutro',
+        ]);
+        assert.deepStrictEqual((await (editor as EditorPage).edits()).slice(before).filter(e => e.text !== ABBREVIATED).map(e => e.text), [], 'nothing written');
+    });
 
     test('cut takes it, onto the clipboard, and undo brings it back', async function () {
         this.timeout(10000);
