@@ -1382,7 +1382,34 @@ save's own edit when Ctrl+S commits it): what the source now says may no longer 
 source block — inline HTML deleted leaves a paragraph — and only the host's
 parse can say. The re-sync then puts in whatever the block is; a block still raw is kept
 in place with its node view, so a source box left open by a save stays open, focused,
-with its text.
+with its text — as long as the parse reads that text as the one source the box wrote.
+
+**A save from a source box whose text the parse divides** (#50). Typed in a box,
+`<div>raw</div>`, a blank line and `New para` are two blocks to the host's parse. Through
+4.14.0 the save committed the whole text into the block, the parse came back with a source
+block `<div>raw</div>` and a paragraph, and the re-sync handed the box's node view the
+shortened block (`update`), which left an open box alone: the box stood on the first block
+while it held the whole text, and Apply wrote the paragraph into it a second time. Now the
+host's parse of the page's own text (`changesText` false) is taken in with `takingOwnParse`
+set, and a node view whose open box stands on a block it gives another text than the box
+last wrote (`boxSource`) — blank lines at the start and white space at the end aside, which the
+parse moves into the gaps while the block stays one (`oneBlockAsWritten`; Enter at the box's
+end, then a save, leaves it open) — or removes (another kind: a paragraph), closes the box
+without applying and reports it (`sourceParsed`). What the box wrote is in the document, so
+the page says nothing and copies nothing; text typed after the save went and before its parse
+came back is in no document (`lostInBox` against `boxSource`), and the box's whole text goes on
+the clipboard with a refusal at the first of the blocks, *Saved — it became separate blocks.
+What you typed after saving isn't in the file; the box's full text is on the clipboard.* A box
+that had the focus gives it to the end of the run the parse made of its block (`parsedRun`: its
+old place mapped through the re-sync) — the caret after what was typed, or the last block
+selected when it is a source block, its outline drawn again where that is the box's own block
+(`drawSelection`, as for #23). Undo then takes the box's text out once. What a box writes leaves
+out the blank lines at its start and end (`withoutEdgeBlankLines`, in `commit` and
+`holdsUnapplied`): the parse never keeps them in the block, so written each time, every save
+with the box open added them to the file again, and the box counted as holding text not
+applied (`source-open`). The textarea keeps showing them. A block
+only drawn anew is opened again as for a change from outside (`reopenBox`). An `insertBlock`
+never gets here: it is refused while a box holds text not applied (`source-open`).
 
 **The source box and the mouse.** The textarea lives in a `contenteditable=false` node
 view inside ProseMirror's root. `RawBlockView.stopEvent` gives it every event of any type,
