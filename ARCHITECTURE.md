@@ -3192,12 +3192,6 @@ platforms differ, the test says so, never leaves it to chance:
 - **Fonts.** Linux's fonts run wider than macOS's, and a floating layer (the
   bubble, a menu) covers more of the text beside it. A test that clicks into the
   text closes the layer first, or clicks where none stands, as a person would.
-- **A pointer at rest.** Where a layer opens under the resting pointer, the
-  browser hovers what appears under it with a synthetic mouse move after the
-  layout, sent when the machine gets round to it — under the load of a full run
-  in the container, after the keys of the test have opened a submenu, which the
-  hovered entry then closes. A test that drives the menus with the keyboard moves
-  the pointer off first (`clickBeforeForKeys`, `placement.e2e.test.ts`).
 
 ### Test Structure
 
