@@ -76,6 +76,19 @@ export interface SourceParsed {
     editor: SourceEditor;
     /** The block drawn anew rather than changed (its view destroyed): what the box held, to open again on it (`reopenRawSourceAt`). */
     reopen?: BoxText;
+    /** Draw the block as selected again where ProseMirror's selection is it (an open box hid the outline). */
+    drawSelection?(): void;
+}
+
+/**
+ * Whether the host's parse of the source a box wrote (`written`) left it one
+ * block (`parsed`): the same text, blank lines at its start and white space at
+ * its end aside — the parse puts those in the gaps between blocks. Anything
+ * else of it is in another block now, or another block's text is in it.
+ */
+export function oneBlockAsWritten(written: string, parsed: string): boolean {
+    const core = (src: string) => src.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
+    return core(written) === core(parsed);
 }
 
 /** A source box a change from outside the editor closed (`EditorPort.sourceChangedOutside`). */
@@ -275,10 +288,11 @@ export class RawBlockView extends AtomView implements SourceEditor {
      * with what was typed; the box's own commit, coming back, is not a change.
      *
      * The host's parse of the box's own commit (a save from it) that reads its
-     * text as another source than the box wrote — more than one block, the
-     * block shortened to the first — closes the box too (#50): what it wrote
-     * is in the document, and left open, applied, it would write the whole
-     * text into the first block again.
+     * text as more than this block — the block shortened to the first of
+     * several, or grown by what followed it — closes the box too (#50): what
+     * it wrote is in the document, and left open, applied, it would write the
+     * whole text into the first block again. Blank lines the parse moved into
+     * the gaps around the block leave it open (`oneBlockAsWritten`).
      */
     update(node: Node): boolean {
         if (node.type !== this.node.type) {
@@ -286,7 +300,7 @@ export class RawBlockView extends AtomView implements SourceEditor {
         }
         const underBox = this.editor !== null && !this.writing && node.attrs.src !== this.boxSource;
         const changedUnderBox = underBox && this.port.takingHostDocument();
-        const parsedApart = underBox && this.port.takingOwnParse();
+        const parsedApart = underBox && this.port.takingOwnParse() && !oneBlockAsWritten(this.boxSource, node.attrs.src as string);
         this.node = node;
         if (changedUnderBox) {
             this.closeForChangeOutside(true);
@@ -511,6 +525,11 @@ export class RawBlockView extends AtomView implements SourceEditor {
             focused,
             editor: this,
             ...(standing ? {} : { reopen: held }),
+            drawSelection: () => {
+                if (standing && this.selected && !this.editor) {
+                    this.dom.classList.add('ProseMirror-selectednode');
+                }
+            },
         });
     }
 

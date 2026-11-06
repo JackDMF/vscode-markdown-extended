@@ -530,7 +530,7 @@ suite('Editor source box and a change from outside (e2e)', () => {
         assert.deepStrictEqual(await caret(), { block: 'New para', offset: 8 });
         const said = await hint();
         assert.deepStrictEqual([said.shown, said.tone], [true, 'refusal']);
-        assert.ok(said.text.startsWith('Not applied — the source you saved now reads as other blocks. Your text is on the clipboard.'), said.text);
+        assert.ok(said.text.startsWith('Saved — it became separate blocks. What you typed after saving isn\'t in the file; the box\'s full text is on the clipboard.'), said.text);
         assert.strictEqual((await focus()).inEditor, true);
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await settle();
@@ -561,6 +561,144 @@ suite('Editor source box and a change from outside (e2e)', () => {
         assert.ok(placed.nearBlock, JSON.stringify(placed));
         await applyTheme(page, DARK_MODERN);
         await shot(page, 'source-box-parsed-apart-dark-420.png');
+    });
+
+    test('Enter at the end of the box, then a save: the parse moves the blank line into the gap, the block stays one — the box stays open with its text and the focus, nothing copied', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.keyboard.type(' x');
+        await page.keyboard.press('Enter');
+        await save();
+        const saved = (await edits()).pop();
+        assert.strictEqual(saved?.text, 'First.\n\n<div>raw</div> x\n\n\nLast.\n');
+        await showDocument(saved.text);
+        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n']);
+        assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
+        // Typing on, then the next save's parse: still one block, still open, nothing copied or said.
+        await page.keyboard.type('\n\n');
+        await save();
+        await showDocument((await edits()).pop()?.text ?? '');
+        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n\n\n']);
+        assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
+        assert.deepStrictEqual(await copied(), []);
+        assert.strictEqual((await hint()).shown, false);
+    });
+
+    test('blank lines typed at the start of the box, then a save: the block stays one, the box open', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.evaluate(() => (document.querySelector('.mep-raw-editor') as HTMLTextAreaElement).setSelectionRange(0, 0));
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        await save();
+        const saved = (await edits()).pop();
+        await showDocument(saved?.text ?? '');
+        assert.deepStrictEqual(await boxes(), ['\n\n<div>raw</div>']);
+        assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
+        assert.deepStrictEqual(await copied(), []);
+    });
+
+    test('a save from the box whose text ends with its own block after a paragraph: the box closes, its block selected and drawn so', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.evaluate(() => (document.querySelector('.mep-raw-editor') as HTMLTextAreaElement).setSelectionRange(0, 0));
+        await page.keyboard.type('Para\n\n');
+        await save();
+        const saved = (await edits()).pop();
+        assert.strictEqual(saved?.text, 'First.\n\nPara\n\n<div>raw</div>\n\nLast.\n');
+        await showDocument(saved.text);
+        assert.strictEqual(await boxOpen(), false);
+        assert.deepStrictEqual(await page.$$eval('.ProseMirror > *', els => els.map(el => el.textContent?.trim())), ['First.', 'Para', 'raw', 'Last.']);
+        const now = await focus();
+        assert.deepStrictEqual([now.inEditor, now.blockSelected], [true, true], 'the keyboard on the block, its outline drawn');
+        assert.deepStrictEqual(await copied(), []);
+    });
+
+    test('a save from the box whose text opens a comment that takes in the block after it: the box closes on its own block, selected and drawn so', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('a', editCommand('a'));
+        await page.keyboard.up(MOD);
+        await page.keyboard.type('<!-- open');
+        await save();
+        const saved = (await edits()).pop();
+        assert.strictEqual(saved?.text, 'First.\n\n<!-- open\n\nLast.\n');
+        const from = (await edits()).length;
+        await showDocument(saved.text);
+        assert.strictEqual(await boxOpen(), false);
+        assert.strictEqual(await page.$$eval('.mep-raw-block', els => els.length), 1, 'the comment took in the last paragraph');
+        const now = await focus();
+        assert.deepStrictEqual([now.inEditor, now.blockSelected], [true, true], 'the keyboard on the block, its outline drawn');
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await settle();
+        assert.ok((await edits()).slice(from).every(e => e.text === saved.text), JSON.stringify((await edits()).slice(from)));
+        assert.deepStrictEqual(await copied(), []);
+    });
+
+    test('a parse that makes another block two, while a box on a block after it holds typing: that box stays open with its typing and the focus', async function () {
+        this.timeout(30000);
+        if (!await open('First.\n\n<div>a</div>\n\n<div>b</div>\n\nLast.\n')) {
+            this.skip();
+        }
+        await openBoxAt(0);
+        await page.keyboard.type('\n\nPara A');
+        await apply();
+        await openBoxAt(1);
+        await page.keyboard.type(' typed');
+        const sent = (await edits()).pop();
+        assert.strictEqual(sent?.text, 'First.\n\n<div>a</div>\n\nPara A\n\n<div>b</div>\n\nLast.\n');
+        assert.strictEqual(sent.reparse, true);
+        await showDocument(sent.text);
+        assert.deepStrictEqual(await boxes(), [null, '<div>b</div> typed']);
+        assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
+        assert.deepStrictEqual(await copied(), []);
+        assert.strictEqual((await hint()).shown, false);
+    });
+
+    test('undo after the box closed for its parse takes the save\'s text out once, redo puts it back once', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        await openBox();
+        await page.keyboard.type('\n\nNew para');
+        await save();
+        const saved = (await edits()).pop();
+        const from = (await edits()).length;
+        await showDocument(saved?.text ?? '');
+        assert.strictEqual(await boxOpen(), false);
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('z');
+        await page.keyboard.up(MOD);
+        await settle();
+        assert.strictEqual((await edits()).pop()?.text, text, 'undo gives the file before the box\'s text');
+        await page.keyboard.down(MOD);
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('z');
+        await page.keyboard.up('Shift');
+        await page.keyboard.up(MOD);
+        await settle();
+        assert.strictEqual((await edits()).pop()?.text, saved?.text, 'redo gives the saved text');
+        await neverTwice(from, 'New para');
+        assert.strictEqual(await boxOpen(), false);
     });
 
     test('a save from the box whose text the parse leaves one source block: the box stays open with its text and the focus; Apply afterwards writes the typing once', async function () {

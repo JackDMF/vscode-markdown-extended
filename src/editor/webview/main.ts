@@ -1306,7 +1306,7 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
 }
 
 /** Why a source box closed with typing the save before did not carry (`settleParsedSourceBoxes`). */
-const PARSED_APART_HINT = 'Not applied — the source you saved now reads as other blocks. Your text is on the clipboard.';
+const PARSED_APART_HINT = 'Saved — it became separate blocks. What you typed after saving isn\'t in the file; the box\'s full text is on the clipboard.';
 
 /**
  * Where the blocks the host's parse made of a source box's block stand now —
@@ -1349,6 +1349,8 @@ function settleParsedSourceBoxes(shown: EditorView, reopen: (change: SourceParse
             const doc = shown.state.doc;
             const end = Selection.near(doc.resolve(Math.min(run.to, doc.content.size)), -1);
             shown.dispatch(shown.state.tr.setSelection(end).setMeta('addToHistory', false));
+            // The box's own block, selected since the click that opened it: ProseMirror draws nothing new for it.
+            change.drawSelection?.();
         }
     }
     if (typed.length > 0) {

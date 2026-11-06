@@ -1391,15 +1391,19 @@ block `<div>raw</div>` and a paragraph, and the re-sync handed the box's node vi
 shortened block (`update`), which left an open box alone: the box stood on the first block
 while it held the whole text, and Apply wrote the paragraph into it a second time. Now the
 host's parse of the page's own text (`changesText` false) is taken in with `takingOwnParse`
-set, and a node view whose open box stands on a block it gives another `src` than the box
-last wrote (`boxSource`), or removes (another kind: a paragraph), closes the box without
-applying and reports it (`sourceParsed`). What the box wrote is in the document, so the page
-says nothing and copies nothing; text typed after the save went and before its parse came
-back is in no document (`lostInBox` against `boxSource`), and goes on the clipboard with a
-refusal at the first of the blocks, *Not applied — the source you saved now reads as other
-blocks. Your text is on the clipboard.* A box that had the focus gives it to the end of the
-run the parse made of its block (`parsedRun`: its old place mapped through the re-sync) — the
-caret after what was typed, or the last block selected when it is a source block. A block
+set, and a node view whose open box stands on a block it gives another text than the box
+last wrote (`boxSource`) — blank lines at the start and white space at the end aside, which the
+parse moves into the gaps while the block stays one (`oneBlockAsWritten`; Enter at the box's
+end, then a save, leaves it open) — or removes (another kind: a paragraph), closes the box
+without applying and reports it (`sourceParsed`). What the box wrote is in the document, so
+the page says nothing and copies nothing; text typed after the save went and before its parse
+came back is in no document (`lostInBox` against `boxSource`), and the box's whole text goes on
+the clipboard with a refusal at the first of the blocks, *Saved — it became separate blocks.
+What you typed after saving isn't in the file; the box's full text is on the clipboard.* A box
+that had the focus gives it to the end of the run the parse made of its block (`parsedRun`: its
+old place mapped through the re-sync) — the caret after what was typed, or the last block
+selected when it is a source block, its outline drawn again where that is the box's own block
+(`drawSelection`, as for #23). Undo then takes the box's text out once. A block
 only drawn anew is opened again as for a change from outside (`reopenBox`). An `insertBlock`
 never gets here: it is refused while a box holds text not applied (`source-open`).
 

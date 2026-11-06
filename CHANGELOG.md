@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Saving (Ctrl+S, Cmd+S) with an Edit source box open whose text the file reads as more than one block — HTML, a blank line, then a paragraph — no longer leaves the box open over the first of them, where applying it wrote the paragraph into the file a second time: the box closes with its text saved, and the caret stands where that text ends. The same when the text is read as a paragraph. Anything typed in the box after the save went, before the file was read back, goes to the clipboard, and a hint says so.
+- Saving (Ctrl+S, Cmd+S) with an Edit source box open whose text becomes more than one block (or a paragraph) no longer writes part of it twice when you then apply: the box closes, its text saved, the caret where it ends. If you typed in the box after saving, before the file was read back, the box's whole text goes to the clipboard and a hint says so.
 
 ## v4.14.0 — Insertions That Stand Alone
 
