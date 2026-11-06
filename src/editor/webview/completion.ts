@@ -167,6 +167,38 @@ function offsetAt(text: string, line: number, character: number): number {
 }
 
 /**
+ * The spaces the host's text (`map`) holds right after the textblock at
+ * `path` inside top-level `block` (at `blockPos`), with their offset — where
+ * `block` is untouched (has its `src`) and that textblock reads `sent`, the
+ * text a held space was sent with; `null` otherwise.
+ */
+function sentSpaces(block: Node, blockPos: number, path: readonly number[], sent: string, map: PositionMap): { offset: number; spaces: string } | null {
+    if ((block.attrs.src ?? null) === null) {
+        return null;
+    }
+    let node = block;
+    let pos = blockPos;
+    for (const index of path) {
+        if (index >= node.childCount) {
+            break;
+        }
+        let at = pos + 1;
+        for (let k = 0; k < index; k++) {
+            at += node.child(k).nodeSize;
+        }
+        node = node.child(index);
+        pos = at;
+    }
+    if (!node.isTextblock || node.textContent !== sent) {
+        return null;
+    }
+    const end = map.sourcePositionOf(pos + node.nodeSize - 1);
+    const offset = end && !end.approximate ? offsetAt(map.text, end.line, end.character) : -1;
+    const spaces = offset < 0 ? '' : / *(?=\r|\n|$)/y.exec(map.text.slice(offset))?.[0] ?? '';
+    return spaces === '' || !map.text.startsWith(spaces, offset) ? null : { offset, spaces };
+}
+
+/**
  * Where the open list's items begin (`anchor`: what was typed since is the
  * query) and where the caret stood when the list was last asked for
  * (`asked`), both mapped through every transaction.
@@ -459,31 +491,11 @@ class CaretCompletion implements PluginView {
             }
             const block = doc.child(top);
             const blockPos = doc.resolve(0).posAtIndex(top, 0);
-            if ((block.attrs.src ?? null) === null) {
+            const found = sentSpaces(block, blockPos, place.path, sent, map);
+            if (found === null) {
                 continue;
             }
-            let node = block;
-            let pos = blockPos;
-            for (const index of place.path) {
-                if (index >= node.childCount) {
-                    break;
-                }
-                let at = pos + 1;
-                for (let k = 0; k < index; k++) {
-                    at += node.child(k).nodeSize;
-                }
-                node = node.child(index);
-                pos = at;
-            }
-            if (!node.isTextblock || node.textContent !== sent) {
-                continue;
-            }
-            const end = map.sourcePositionOf(pos + node.nodeSize - 1);
-            const offset = end && !end.approximate ? offsetAt(map.text, end.line, end.character) : -1;
-            const spaces = offset < 0 ? '' : / *(?=\r|\n|$)/y.exec(map.text.slice(offset))?.[0] ?? '';
-            if (spaces === '' || !map.text.startsWith(spaces, offset)) {
-                continue;
-            }
+            const { offset, spaces } = found;
             const edited = doc.copy(doc.content.replaceChild(top, block.type.create({ ...block.attrs, src: null }, block.content, block.marks)));
             if (this.port.textOf(edited) !== map.text.slice(0, offset) + map.text.slice(offset + spaces.length)) {
                 continue;
