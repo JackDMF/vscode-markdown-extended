@@ -65,7 +65,7 @@ import { ariaKeyshortcuts, keyLabel } from '../../keys';
 import { Said, Tip, TipPart, plainTip, saidParts, saidText } from '../../tips';
 import { macKeys } from '../hint';
 import { Tooltips, describeAs, partNode } from '../tooltip';
-import { onPointerArrival } from '../pointerArrival';
+import { onPointerArrival, restPointer } from '../pointerArrival';
 import {
     SourceContext, WRAP_LOCK, blockCommand, blockLockReason, canWrapSource, currentBlock, insertPropertiesTransaction, insertSourceTransaction, insertWrapperTransaction, isCurrent,
     markActive, markRefusal, toggleMarkup,
@@ -1877,6 +1877,8 @@ class ToolbarView implements PluginView {
         this.fitSamples(menu);
         this.place(menu);
         this.tips.hide();
+        // Opened with the keys, maybe under a pointer at rest: no entry drawn as hovered until it moves.
+        restPointer(menu.panel, focusFirst);
         if (focusFirst) {
             menu.items.find(reachable)?.focus({ preventScroll: true });
         }

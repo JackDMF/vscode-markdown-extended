@@ -659,15 +659,19 @@ img.mep-pending-range {
     user-select: none;
 }
 
-/* The entry under the pointer or the keyboard's focus, in the menu's selection colours; High Contrast outlines it. */
-.mep-menu-item:hover,
+/*
+ * The entry under the pointer or the keyboard's focus, in the menu's selection colours; High Contrast outlines it.
+ * Not the pointer's in a menu the keys opened under it at rest (`mep-pointer-rest`, `pointerArrival.ts`) until it
+ * moves: the one entry drawn selected is the one Enter runs.
+ */
+.mep-menu-item:hover:not(.mep-pointer-rest *),
 .mep-menu-item:focus {
     color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground, inherit));
     background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground, transparent));
     outline: 1px solid var(--vscode-menu-selectionBorder, transparent);
     outline-offset: -1px;
 }
-.mep-menu-item.mep-disabled:hover,
+.mep-menu-item.mep-disabled:hover:not(.mep-pointer-rest *),
 .mep-menu-item.mep-disabled:focus {
     color: inherit;
     background: none;
@@ -781,7 +785,7 @@ img.mep-pending-range {
 
 /* An admonition alias, under "More types…": the type it is drawn as, dim. */
 .mep-entry-alias { margin-left: 3px; font-size: 12px; color: var(--vscode-descriptionForeground, GrayText); }
-.mep-menu-item:is(:hover, :focus):not(.mep-disabled) .mep-entry-alias { color: inherit; opacity: 0.8; }
+.mep-menu-item:is(:hover:not(.mep-pointer-rest *), :focus):not(.mep-disabled) .mep-entry-alias { color: inherit; opacity: 0.8; }
 .mep-more-item > .mep-menu-caret { margin-left: auto; }
 
 /* The syntax column: right, mono, dim, cut first — and the selection's colour on the chosen entry. */
@@ -797,7 +801,7 @@ img.mep-pending-range {
     font-size: 12px;
     color: var(--vscode-descriptionForeground, GrayText);
 }
-.mep-menu-item:is(:hover, :focus):not(.mep-disabled) :is(.mep-entry-syntax, .mep-menu-caret, .mep-entry-detail, .mep-entry-key) { color: inherit; opacity: 0.8; }
+.mep-menu-item:is(:hover:not(.mep-pointer-rest *), :focus):not(.mep-disabled) :is(.mep-entry-syntax, .mep-menu-caret, .mep-entry-detail, .mep-entry-key) { color: inherit; opacity: 0.8; }
 /* A part's literal after its name in a bar's Remove▾ (#8, `Bold {.term}`): the code font, muted, never cut before the name. */
 .mep-entry-code {
     flex: none;
@@ -806,7 +810,7 @@ img.mep-pending-range {
     font-size: 11px;
     color: var(--vscode-descriptionForeground, GrayText);
 }
-.mep-menu-item:is(:hover, :focus):not(.mep-disabled) .mep-entry-code { color: inherit; opacity: 0.8; }
+.mep-menu-item:is(:hover:not(.mep-pointer-rest *), :focus):not(.mep-disabled) .mep-entry-code { color: inherit; opacity: 0.8; }
 
 /*
  * "…" (`toolbar.ts`, `layoutRow`): as wide as its longest entry, within the

@@ -20,6 +20,7 @@ import { MODIFIER_KEYS } from '../keys';
 import { Tip, TipPart, tipText, withoutKeys } from '../tips';
 import { HOVER_DELAY_MS } from './hover';
 import { placeTip } from './placement';
+import { arrivedMoving, onPointerArrival } from './pointerArrival';
 
 export const TOOLTIP_CLASS = 'mep-tooltip';
 
@@ -94,13 +95,22 @@ export class Tooltips {
             this.pointerLast = true;
             this.refocusing = false;
         }, true);
-        this.listen(window, 'mousemove', () => {
-            this.pointerLast = true;
+        // A move of the pointer, not the browser's synthetic one at its last place after a layout or a scroll
+        // (`pointerArrival.ts`): a pointer at rest gives no focus, and the keys' focus keeps its hover.
+        let movedFrom: { x: number; y: number } | null = null;
+        this.listen(window, 'mousemove', e => {
+            const m = e as MouseEvent;
+            if (movedFrom === null || movedFrom.x !== m.clientX || movedFrom.y !== m.clientY) {
+                this.pointerLast = true;
+            }
+            movedFrom = { x: m.clientX, y: m.clientY };
         }, true);
         // Before any control's own `mouseenter` (a menu entry focused under the pointer, `followPointer`):
         // the browser sends the pointer's arrival ahead of its move, and capturing on the window runs first.
-        this.listen(window, 'mouseover', () => {
-            this.pointerLast = true;
+        this.listen(window, 'mouseover', e => {
+            if (arrivedMoving(e as MouseEvent, e.target as Element)) {
+                this.pointerLast = true;
+            }
         }, true);
         // A scroll moves the control: the hover follows it while it is in the window
         // (the row scrolling a control focused by Tab into view), and goes once it is not.
@@ -125,7 +135,8 @@ export class Tooltips {
         if (!first) {
             return;
         }
-        el.addEventListener('mouseenter', () => {
+        // Only a pointer that moves there (`onPointerArrival`): no hover for a control that came under it at rest.
+        onPointerArrival(el, () => {
             // The pointer came: a focus it gives now (`followPointer`) is its, not the keyboard's.
             this.pointerLast = true;
             this.cancel();
