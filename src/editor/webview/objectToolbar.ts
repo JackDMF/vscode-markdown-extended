@@ -84,7 +84,8 @@ import { attributesField, attributesRemovedHint, attributesStep, goneFieldHint, 
 import { attributesTip, attributesTyped } from '../attributeLiteral';
 import { currentReadsAttrs } from '../inlineEngine';
 import { NO_INCLUDES_REFUSAL, titleOf } from './toolbar/actions';
-import { barSeparator, followPointer, onPointerArrival, selectionWantsBubble, separator } from './toolbar/toolbar';
+import { barSeparator, followPointer, selectionWantsBubble, separator } from './toolbar/toolbar';
+import { onPointerArrival } from './pointerArrival';
 import { buildMoreEntry, fitWithMore, holdFocus, moreControl, moreName, overflows } from './overflow';
 import { SourceContext, inlineSourceTransaction } from './toolbar/commands';
 import {
