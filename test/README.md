@@ -57,7 +57,16 @@ It needs Docker (Docker Desktop, or colima on macOS, started when needed). The
 image is built from `docker/Dockerfile` on first use; `node_modules` (per
 `package-lock.json`) and the downloaded VS Code stay in Docker volumes between
 runs (`mep-nm-<hash>`, `mep-vscode-test`). Two runs can go side by side. The
-suite must pass there as on macOS and Windows.
+suite must pass there as on macOS and Windows. A title that matches no test fails the run.
+
+Cleaning up: each lockfile change leaves a `mep-nm-<hash>` volume and each change of
+`docker/Dockerfile` an image behind.
+
+```bash
+docker volume ls -f name=mep-nm-             # remove the old ones: docker volume rm <name>
+docker image prune                           # dangling layers; old mep-test:<hash> images: docker rmi
+docker volume rm mep-vscode-test             # downloads VS Code again on the next run
+```
 
 ### End-to-end mermaid export test
 
