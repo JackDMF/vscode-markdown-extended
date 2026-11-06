@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Esc closes a toolbar menu you opened with a click — the row's menus and the bubble's "…" — with the caret and the selection where they were; the bubble stays. It used to close only a menu opened with the keyboard, and a click elsewhere was needed.
+
 ## v4.14.0 — Insertions That Stand Alone
 
 - A floating bar (or bubble, or field) is placed again when something appears under it while what it is about stays where it was — another extension's lens row drawn under the block, an image that finishes loading below: it no longer keeps covering the new row or image where the other side of its anchor is free. A left sidebar's bar fallen back into the column alike.

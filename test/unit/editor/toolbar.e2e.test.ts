@@ -252,6 +252,21 @@ suite('Editor toolbar (e2e)', () => {
         assert.ok((await lastEdit())?.text.includes('\n### Second paragraph here.\n'), (await lastEdit())?.text);
     });
 
+    test('a menu opened with a click closes on Esc, the focus and the selection left in the text, nothing written', async function () {
+        this.timeout(15000);
+        await showDocument(SOURCE);
+        await selectText('beta');
+        await openMenu('formatting');
+        assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('ProseMirror')), 'the click left the focus in the text');
+        const before = (await (editor as EditorPage).edits()).length;
+        await page.keyboard.press('Escape');
+        assert.strictEqual(await page.$eval(panel('formatting'), el => (el as HTMLElement).hidden), true, 'Esc closed the menu');
+        assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('ProseMirror')), 'the focus is still in the text');
+        assert.strictEqual(await page.evaluate(() => String(document.getSelection())), 'beta', 'the selection is still there');
+        await settle();
+        assert.strictEqual((await (editor as EditorPage).edits()).length, before, 'nothing written');
+    });
+
     test('the sidenote is made in place: the paragraph stays rich text, and one undo takes it back', async function () {
         this.timeout(15000);
         await showDocument(SOURCE);

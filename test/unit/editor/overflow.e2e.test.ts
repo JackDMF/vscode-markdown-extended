@@ -939,6 +939,22 @@ suite('Editor overflow: the row\'s "…" (e2e)', () => {
         assert.strictEqual(await page.$(menu), null);
     });
 
+    test('u3b the bubble\'s "…" opened with a click closes on Esc, the focus in the text; the bubble stays', async function () {
+        this.timeout(30000);
+        await resize(420, 640);
+        await showDocument();
+        await selectAndBubble('words, then', 5);
+        const menu = `${panel('bubble-more')}:not([hidden])`;
+        await page.click(`${BUBBLE} .mep-more-face`);
+        await page.waitForSelector(menu);
+        assert.ok(await focused('.ProseMirror'), 'the click left the focus in the text');
+        await page.keyboard.press('Escape');
+        await delay(100);
+        assert.strictEqual(await page.$(menu), null, 'Esc closed the menu');
+        assert.ok(await page.$(BUBBLE), 'the bubble is still there');
+        assert.ok(await focused('.ProseMirror'), 'the focus is still in the text');
+    });
+
     test('u4 the bubble\'s "…" entries draw the glyph their control draws in the bubble — sub, strike, the notes — not the Formatting menu\'s', async function () {
         this.timeout(60000);
         for (const [theme, t] of [[LIGHT_MODERN, 'light'], [DARK_MODERN, 'dark']] as const) {
