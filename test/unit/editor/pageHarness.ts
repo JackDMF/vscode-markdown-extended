@@ -288,7 +288,10 @@ export const MOUSE_ARGS = process.platform === 'linux'
  */
 async function keepTheMouse(page: puppeteer.Page): Promise<void> {
     const session = await page.createCDPSession();
+    let current: puppeteer.Viewport | null = null;
+    page.viewport = () => current;
     page.setViewport = async viewport => {
+        current = viewport;
         await session.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.deviceScaleFactor ?? 1, mobile: false });
     };
 }
