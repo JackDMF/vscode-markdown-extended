@@ -139,11 +139,27 @@ suite('Editor completion with a provider of VS Code\'s (e2e)', () => {
     let provider: vscode.Disposable;
     const asked: Asked[] = [];
     const meanwhile: { edit?: () => Thenable<unknown> } = {};
-    /** Another writer's change: "Intro" becomes "Opening" on the first line. */
-    const otherWriter = () => {
-        const edit = new vscode.WorkspaceEdit();
-        edit.replace(textDocument.uri, new vscode.Range(0, 0, 0, 5), 'Opening');
-        return vscode.workspace.applyEdit(edit);
+    /**
+     * Another writer's change: "Intro" becomes "Opening" on the first line.
+     * As a real extension writes: VS Code refuses an edit made against a
+     * version the document has left meanwhile (`applyEdit` resolves false, "has
+     * changed in the meantime") — the session's own edit may land between the
+     * edit's making and its arrival — so it is made again from the document as
+     * it now is, until it applies, a bounded number of times.
+     */
+    const otherWriter = async () => {
+        for (let attempt = 0; attempt < 20; attempt++) {
+            if (!textDocument.lineAt(0).text.startsWith('Intro')) {
+                return true;
+            }
+            const edit = new vscode.WorkspaceEdit();
+            edit.replace(textDocument.uri, new vscode.Range(0, 0, 0, 5), 'Opening');
+            if (await vscode.workspace.applyEdit(edit)) {
+                return true;
+            }
+            await delay(50);
+        }
+        throw new Error('the other writer\'s edit was refused 20 times');
     };
     const engineChanged = new vscode.EventEmitter<void>();
 
