@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Saving (Ctrl+S, Cmd+S) with an Edit source box open whose text becomes more than one block (or a paragraph) no longer writes part of it twice when you then apply: the box closes, its text saved, the caret where it ends. If you typed in the box after saving, before the file was read back, the box's whole text goes to the clipboard and a hint says so.
+- Blank lines at the start or end of an Edit source box are no longer written into the file: each save with the box open added them again (Enter at the end, then Ctrl+S three times, left three more blank lines). The box keeps showing them, and a block another extension inserts meanwhile is no longer refused for them.
 
 ## v4.14.0 — Insertions That Stand Alone
 

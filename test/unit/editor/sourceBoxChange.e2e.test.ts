@@ -563,7 +563,16 @@ suite('Editor source box and a change from outside (e2e)', () => {
         await shot(page, 'source-box-parsed-apart-dark-420.png');
     });
 
-    test('Enter at the end of the box, then a save: the parse moves the blank line into the gap, the block stays one — the box stays open with its text and the focus, nothing copied', async function () {
+    /** Ctrl+S (Cmd+S) in the box and the host's parse of that save posted back: the text saved. */
+    const saveAndParse = async () => {
+        await save();
+        const saved = (await edits()).pop();
+        assert.ok(saved?.save, 'a save went');
+        await showDocument(saved.text);
+        return saved.text;
+    };
+
+    test('Enter at the end of the box, then three saves: the blank line is not written, the file the same each time; the box stays open with its text and the focus; a block another extension inserts is not refused', async function () {
         this.timeout(30000);
         const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
         if (!await open(text)) {
@@ -572,23 +581,30 @@ suite('Editor source box and a change from outside (e2e)', () => {
         await openBox();
         await page.keyboard.type(' x');
         await page.keyboard.press('Enter');
-        await save();
-        const saved = (await edits()).pop();
-        assert.strictEqual(saved?.text, 'First.\n\n<div>raw</div> x\n\n\nLast.\n');
-        await showDocument(saved.text);
-        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n']);
-        assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
-        // Typing on, then the next save's parse: still one block, still open, nothing copied or said.
-        await page.keyboard.type('\n\n');
-        await save();
-        await showDocument((await edits()).pop()?.text ?? '');
-        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n\n\n']);
-        assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
+        const once = 'First.\n\n<div>raw</div> x\n\nLast.\n';
+        assert.strictEqual(await saveAndParse(), once);
+        assert.strictEqual(await saveAndParse(), once, 'the second save adds no blank line');
+        assert.strictEqual(await saveAndParse(), once, 'nor the third');
+        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n'], 'the box still shows the line Enter made');
+        assert.deepStrictEqual(await page.$eval('.mep-raw-editor', el => [(el as HTMLTextAreaElement).selectionStart, document.activeElement === el]), ['<div>raw</div> x\n'.length, true]);
         assert.deepStrictEqual(await copied(), []);
         assert.strictEqual((await hint()).shown, false);
+        // Nothing in the box the file does not hold: another extension's block is taken.
+        await (editor as EditorPage).send({ type: 'insertBlock', requestId: 1, src: '> Quote', focus: false });
+        await settle();
+        const answers = (await (editor as EditorPage).posted()).filter(m => m.type === 'blockInserted');
+        assert.deepStrictEqual(answers, [{ type: 'blockInserted', requestId: 1, inserted: true }]);
+        const inserted = (await edits()).pop()?.text ?? '';
+        assert.strictEqual(inserted, 'First.\n\n<div>raw</div> x\n\n> Quote\n\nLast.\n');
+        // The host's parse with the block: the box stays open; typed on its new line and applied, written once.
+        await showDocument(inserted);
+        assert.deepStrictEqual(await boxes(), ['<div>raw</div> x\n']);
+        await page.keyboard.type('<p>y</p>');
+        await apply();
+        assert.strictEqual((await edits()).pop()?.text, 'First.\n\n<div>raw</div> x\n<p>y</p>\n\n> Quote\n\nLast.\n');
     });
 
-    test('blank lines typed at the start of the box, then a save: the block stays one, the box open', async function () {
+    test('blank lines typed at the start of the box, then two saves: not written, the file as it was; the box stays open', async function () {
         this.timeout(30000);
         const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
         if (!await open(text)) {
@@ -598,12 +614,16 @@ suite('Editor source box and a change from outside (e2e)', () => {
         await page.evaluate(() => (document.querySelector('.mep-raw-editor') as HTMLTextAreaElement).setSelectionRange(0, 0));
         await page.keyboard.press('Enter');
         await page.keyboard.press('Enter');
-        await save();
-        const saved = (await edits()).pop();
-        await showDocument(saved?.text ?? '');
+        assert.strictEqual(await saveAndParse(), text);
+        assert.strictEqual(await saveAndParse(), text);
         assert.deepStrictEqual(await boxes(), ['\n\n<div>raw</div>']);
         assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
         assert.deepStrictEqual(await copied(), []);
+        // A word typed now is written without the blank lines.
+        await page.keyboard.press('End');
+        await page.keyboard.type(' y');
+        assert.strictEqual(await saveAndParse(), 'First.\n\n<div>raw</div> y\n\nLast.\n');
+        assert.deepStrictEqual(await boxes(), ['\n\n<div>raw</div> y']);
     });
 
     test('a save from the box whose text ends with its own block after a paragraph: the box closes, its block selected and drawn so', async function () {

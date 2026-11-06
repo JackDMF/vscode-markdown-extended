@@ -444,7 +444,7 @@ export class RawBlockView extends AtomView implements SourceEditor {
             return false;
         }
         const src = this.node.attrs.src as string;
-        return withSourceTerminators(area.value, src, this.port.eol()) !== src;
+        return withSourceTerminators(withoutEdgeBlankLines(area.value), src, this.port.eol()) !== src;
     }
 
     commitSource(): void {
@@ -521,7 +521,7 @@ export class RawBlockView extends AtomView implements SourceEditor {
         };
         this.stopEditing(false);
         this.port.sourceParsed({
-            typed: lostInBox(held.value, this.boxSource, null),
+            typed: lostInBox(withoutEdgeBlankLines(held.value), this.boxSource, null),
             focused,
             editor: this,
             ...(standing ? {} : { reopen: held }),
@@ -553,7 +553,9 @@ export class RawBlockView extends AtomView implements SourceEditor {
     private commit(value: string): void {
         const pos = this.getPos();
         const src = this.node.attrs.src as string;
-        const next = withSourceTerminators(value, src, this.port.eol());
+        // Blank lines at the box's start or end are not the block's: the host's parse puts them in the gaps
+        // around it, and written each time, every save from the open box would add them to the file again (#50).
+        const next = withSourceTerminators(withoutEdgeBlankLines(value), src, this.port.eol());
         if (pos === undefined || next === src) {
             return;
         }
@@ -692,6 +694,17 @@ export function editRawSourceAt(view: EditorView, pos: number): boolean {
     }
     rawView.editSource();
     return true;
+}
+
+/**
+ * A source box's text without the blank (or white-space-only) lines at its
+ * start and end, which the host's parse never keeps in the block: it puts
+ * them in the gaps around it. The last line's own trailing spaces stay (a
+ * hard break). The textarea keeps showing them; only what is written leaves
+ * them out.
+ */
+export function withoutEdgeBlankLines(value: string): string {
+    return value.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '');
 }
 
 /**

@@ -1403,7 +1403,11 @@ What you typed after saving isn't in the file; the box's full text is on the cli
 that had the focus gives it to the end of the run the parse made of its block (`parsedRun`: its
 old place mapped through the re-sync) — the caret after what was typed, or the last block
 selected when it is a source block, its outline drawn again where that is the box's own block
-(`drawSelection`, as for #23). Undo then takes the box's text out once. A block
+(`drawSelection`, as for #23). Undo then takes the box's text out once. What a box writes leaves
+out the blank lines at its start and end (`withoutEdgeBlankLines`, in `commit` and
+`holdsUnapplied`): the parse never keeps them in the block, so written each time, every save
+with the box open added them to the file again, and the box counted as holding text not
+applied (`source-open`). The textarea keeps showing them. A block
 only drawn anew is opened again as for a change from outside (`reopenBox`). An `insertBlock`
 never gets here: it is refused while a box holds text not applied (`source-open`).
 
