@@ -75,7 +75,8 @@ set -e
 rsync -a --delete --exclude node_modules --exclude .vscode-test --exclude out --exclude dist --exclude .git --exclude "*.vsix" /src/ /work/
 [ -f /src/package.json ] || { echo "test-linux: /src is empty in the container: the checkout is not under a folder Docker shares (colima shares only \$HOME)" >&2; exit 2; }
 # One run at a time installs into the shared volume, and one at a time downloads VS Code into the other
-# (flock on a file in the volume); a run that waited finds the work done.
+# (flock on the volume's mount point); a run that waited finds the work done.
+# The lock is the volume's mount point itself: npm ci empties it but cannot remove it, so every run locks the same inode.
 (
   flock 9
   if [ "$(cat node_modules/.lock-hash 2>/dev/null)" != "$LOCK_HASH" ]; then
@@ -83,7 +84,7 @@ rsync -a --delete --exclude node_modules --exclude .vscode-test --exclude out --
     npm ci --no-audit --no-fund
     echo "$LOCK_HASH" > node_modules/.lock-hash
   fi
-) 9>node_modules/.install.lock
+) 9<node_modules
 (
   flock 9
   node -e "require('@vscode/test-electron').downloadAndUnzipVSCode().then(p => console.log('VS Code:', p))"
