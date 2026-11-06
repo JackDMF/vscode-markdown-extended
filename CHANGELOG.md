@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Esc closes a toolbar menu you opened with a click — the row's menus and the bubble's "…" — with the caret and the selection where they were; the bubble stays. It used to close only a menu opened with the keyboard, and a click elsewhere was needed.
+- A toolbar menu, or a submenu, opened with the keys where the mouse pointer rests no longer has the entry under the pointer take the focus from the keys or close the submenu they opened; the menu follows the pointer once it moves.
+- On Windows and Linux, Shift+Delete on a selected source block cuts it, as Ctrl+X does (onto the clipboard, Ctrl+Z brings it back), instead of refusing it; Ctrl+Insert copies it and Shift+Insert, a paste, is refused as Ctrl+V is.
 
 ## v4.14.0 — Insertions That Stand Alone
 

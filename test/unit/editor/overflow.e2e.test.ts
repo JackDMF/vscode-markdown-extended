@@ -955,6 +955,63 @@ suite('Editor overflow: the row\'s "…" (e2e)', () => {
         assert.ok(await focused('.ProseMirror'), 'the focus is still in the text');
     });
 
+    test('u3c "…" and its submenu opened with the keys under a pointer at rest: the keys keep the focus and the submenu; a move of the pointer takes them', async function () {
+        this.timeout(30000);
+        await resize(420, 640);
+        await showDocument();
+        // A caret in a paragraph's words, where Formatting applies.
+        await clickText(page, 'words, then', 2);
+        const more = `${panel('more')}:not([hidden])`;
+        const openWithKeys = async () => {
+            await page.focus(`${ROW} .mep-more-face`);
+            await page.keyboard.press('Enter');
+            await page.waitForSelector(more);
+        };
+        const activeEntry = () => page.evaluate(() => {
+            const a = document.activeElement as HTMLElement;
+            return a.dataset.action ?? a.dataset.submenu ?? a.className;
+        });
+        // Where an entry of "…" stands, other than the one the keys start on: the pointer comes to rest there, the menu closed.
+        await openWithKeys();
+        const first = await activeEntry();
+        const rest = await page.$eval(panel('more'), (el, firstId) => {
+            const entries = Array.from(el.querySelectorAll<HTMLElement>('[data-action]')).filter(e => e.offsetParent !== null && e.dataset.action !== firstId);
+            const at = (e: HTMLElement) => {
+                const r = e.getBoundingClientRect();
+                return { id: e.dataset.action as string, x: Math.round((r.left + r.right) / 2), y: Math.round((r.top + r.bottom) / 2) };
+            };
+            return at(entries[entries.length - 1]);
+        }, first);
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(sel => document.querySelector(sel) === null, {}, more);
+        await page.mouse.move(rest.x, rest.y);
+        await delay(150);
+
+        // The menu opens under the resting pointer: the browser hovers the entry there; the keys keep their entry.
+        await openWithKeys();
+        await delay(400);
+        assert.strictEqual(await activeEntry(), first, `the keys' entry keeps the focus, not ${rest.id} under the resting pointer`);
+        // A submenu the keys open stays open, the focus in it.
+        await page.focus(`${panel('more')} [data-submenu="formatting"]`);
+        await page.keyboard.press('ArrowRight');
+        await page.waitForSelector(`${panel('formatting')}:not([hidden])`, { timeout: 3000 });
+        await delay(400);
+        assert.ok(await page.$(`${panel('formatting')}:not([hidden])`), 'the submenu stays open');
+        assert.ok(await page.evaluate(sel => (document.querySelector(sel) as HTMLElement).contains(document.activeElement), panel('formatting')), 'the focus is in the submenu');
+
+        // The pointer moving onto another entry of the submenu: the menu follows it, as before — the focus goes there.
+        const other = await page.$eval(panel('formatting'), el => {
+            const a = document.activeElement;
+            const e = Array.from(el.querySelectorAll<HTMLElement>('[data-action]')).filter(x => x.offsetParent !== null && x !== a)[1];
+            const r = e.getBoundingClientRect();
+            return { id: e.dataset.action as string, x: Math.round((r.left + r.right) / 2), y: Math.round((r.top + r.bottom) / 2) };
+        });
+        await page.mouse.move(other.x, other.y);
+        await delay(150);
+        assert.strictEqual(await activeEntry(), other.id, 'a moving pointer takes the focus to its entry');
+        await page.mouse.click(5, 630);
+    });
+
     test('u4 the bubble\'s "…" entries draw the glyph their control draws in the bubble — sub, strike, the notes — not the Formatting menu\'s', async function () {
         this.timeout(60000);
         for (const [theme, t] of [[LIGHT_MODERN, 'light'], [DARK_MODERN, 'dark']] as const) {
