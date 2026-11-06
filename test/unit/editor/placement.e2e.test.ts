@@ -62,6 +62,20 @@ suite('Editor placement (e2e)', () => {
         await delay(60);
     };
 
+    /**
+     * The caret before `needle`'s character `index` by a click, then the pointer off to the window's
+     * corner, for a test that opens the menus with the keyboard. Left on the text, the pointer rests
+     * where "…" and its submenus open at 420: the browser hovers the entry that appears under it
+     * (a synthetic mouse move after the layout, sent when the machine gets round to it), and that
+     * entry closes the submenu the keys just opened. A pointer at rest there is its own case, not
+     * what these tests measure.
+     */
+    const clickBeforeForKeys = async (needle: string, index = 0) => {
+        await clickBefore(needle, index);
+        await page.mouse.move(0, 0);
+        await delay(60);
+    };
+
     const box = (selector: string): Promise<Box | null> => page.evaluate(sel => {
         const el = document.querySelector(sel);
         if (!el) {
@@ -178,7 +192,7 @@ suite('Editor placement (e2e)', () => {
      */
     const s5 = async (card = true) => {
         await showDocument('Alpha beta gamma.\n', 'Alpha');
-        await clickBefore('beta', 1);
+        await clickBeforeForKeys('beta', 1);
         // From the keyboard; in a row too narrow for it, Formatting is in "…" (wave 2 · #2) and opens from its entry there.
         if (await page.$eval('.mep-toolbar .mep-menu-face[data-menu="formatting"]', el => (el as HTMLElement).hidden)) {
             await page.focus('.mep-toolbar .mep-more-face');
@@ -882,7 +896,7 @@ suite('Editor placement (e2e)', () => {
         // Tall enough for the admonition list under its entry also where Insert is a submenu of "…" and stands lower.
         await page.setViewport({ width: 420, height: 1100 });
         await showDocument('Alpha beta gamma.\n', 'Alpha');
-        await clickBefore('beta', 1);
+        await clickBeforeForKeys('beta', 1);
         // At 420 Insert is in "…" (wave 2 · #2): it opens from its entry there, as a submenu of "…".
         if (await page.$eval('.mep-toolbar .mep-menu-face[data-menu="insert"]', el => (el as HTMLElement).hidden)) {
             await page.focus('.mep-toolbar .mep-more-face');
@@ -920,7 +934,7 @@ suite('Editor placement (e2e)', () => {
         // Low enough that the admonition list (70vh at most) fits neither under nor over its entry.
         await page.setViewport({ width: 420, height: 400 });
         await showDocument('Alpha beta gamma.\n', 'Alpha');
-        await clickBefore('beta', 1);
+        await clickBeforeForKeys('beta', 1);
         if (await page.$eval('.mep-toolbar .mep-menu-face[data-menu="insert"]', el => (el as HTMLElement).hidden)) {
             await page.focus('.mep-toolbar .mep-more-face');
             await page.keyboard.press('Enter');

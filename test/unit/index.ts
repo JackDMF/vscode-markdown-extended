@@ -23,8 +23,14 @@ export function run(): Promise<void> {
 
             try {
                 // Run the mocha test
-                mocha.run(failures => {
-                    if (failures > 0) {
+                const runner = mocha.run(failures => {
+                    if (process.env.MOCHA_GREP && failures === 0 && runner.total === 0) {
+                        // A title that matches nothing is a mistyped title, not a green run.
+                        reject(new Error(`MOCHA_GREP="${process.env.MOCHA_GREP}" matched no test: nothing ran`));
+                    } else if (process.env.MOCHA_GREP && failures === 0 && runner.stats?.passes === 0) {
+                        // Matched, but every one skipped itself (no browser, a missing setting): green would say nothing was checked.
+                        reject(new Error(`MOCHA_GREP="${process.env.MOCHA_GREP}" matched ${runner.total} tests, all skipped (no browser, or a setting such as MEP_SHOTS_DIR unset?)`));
+                    } else if (failures > 0) {
                         reject(new Error(`${failures} tests failed.`));
                     } else {
                         resolve();

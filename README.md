@@ -128,7 +128,9 @@ This extension is built with:
 - **TypeScript**: Strongly typed source
 - **Error Handling**: Error recovery and logging
 - **Resource Management**: Cleanup, async operations, disposal of resources
-- **Tests**: Unit tests with VS Code integration
+- **Tests**: Unit tests with VS Code integration, and e2e tests of the Visual Editor's page in
+  headless Chromium; `npm test` runs them on the desktop, `npm run test:linux` in a Linux
+  container where no test window takes the focus (needs Docker)
 
 For detailed architecture documentation, see
 [ARCHITECTURE.md](https://github.com/JackDMF/vscode-markdown-extended/blob/master/ARCHITECTURE.md)

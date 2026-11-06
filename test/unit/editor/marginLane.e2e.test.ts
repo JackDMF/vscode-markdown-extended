@@ -203,6 +203,11 @@ suite('Editor margin lane (e2e)', () => {
             return { x: r.left + Math.min(20, r.width / 2), y: r.top + r.height / 2 };
         }, part);
         const transparent = 'rgba(0, 0, 0, 0)';
+        // The pairing is for a pointer that hovers (`@media (hover: hover)`, `markdown-extended.css`), as VS Code
+        // with a mouse is on every platform. Headless Chromium on Linux says `(hover: none)` unless told it has
+        // a mouse (`MOUSE_ARGS`, `pageHarness.ts`): a tripwire, so a harness that lost that fails here saying why,
+        // not as a tint that never comes.
+        assert.ok(await page.evaluate(() => matchMedia('(hover: hover)').matches), 'the page reports (hover: hover), as a mouse does (MOUSE_ARGS)');
         for (const part of ['note', 'anchor'] as const) {
             const p = await pointAtNote(part);
             await page.mouse.move(p.x, p.y);

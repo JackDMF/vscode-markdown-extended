@@ -651,6 +651,24 @@ class ToolbarView implements PluginView {
                 this.closeAll();
             }
         }, true);
+        // Esc closes a menu the pointer opened: a press on a face leaves the focus in the text, where
+        // neither the menu's keys nor the face's see the key. The menu and no more — not the bubble a "…"
+        // menu hangs from, not a note, not VS Code. A menu or face with the focus answers its own Esc.
+        this.listen(document, 'keydown', e => {
+            const key = e as KeyboardEvent;
+            if (key.key !== 'Escape' || key.isComposing || key.altKey || key.ctrlKey || key.metaKey || key.shiftKey) {
+                return;
+            }
+            const target = key.target as Node;
+            if (this.row.contains(target) || this.bubble.contains(target) || this.layer.contains(target)) {
+                return;
+            }
+            if (this.menus.some(menu => !menu.parent && !menu.panel.hidden)) {
+                key.preventDefault();
+                key.stopPropagation();
+                this.closeAll();
+            }
+        }, true);
         // Fixed menus would stay where the page scrolled away from; a menu's own
         // scrolling (a long list of admonitions) is not that.
         this.listen(window, 'scroll', e => {

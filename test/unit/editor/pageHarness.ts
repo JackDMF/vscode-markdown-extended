@@ -181,6 +181,12 @@ export interface EditorPageOptions {
      * leaves: the webview's defaults alone.
      */
     builtinMarkdown?: boolean;
+    /**
+     * `navigator.platform` as the page sees it, set before the bundle loads: ProseMirror
+     * reads it once, at module load, to choose its keymap (`macBaseKeymap`). For a test
+     * of one platform's keys on another.
+     */
+    platform?: string;
 }
 
 /** VS Code's preview stylesheet, from the VS Code the tests run in: the first sheet of the preview's cascade, loaded by default (`builtinMarkdown`); exported for a page built without this harness (`noteStyles.e2e.test.ts`). */
@@ -240,7 +246,7 @@ export async function openEditorPage(options: EditorPageOptions = {}): Promise<E
         assert.ok(fs.existsSync(sheet), `no stylesheet at ${sheet}`);
     }
 
-    const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', ...FRAME_ARGS] });
+    const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', ...FRAME_ARGS, ...MOUSE_ARGS] });
     try {
         return await preparePage(browser, bundle, extensionPath as string, sheets, options);
     } catch (error) {
@@ -262,12 +268,46 @@ export async function openEditorPage(options: EditorPageOptions = {}): Promise<E
  */
 export const FRAME_ARGS = process.platform === 'darwin' ? ['--disable-frame-rate-limit'] : [];
 
+/**
+ * A mouse, where the machine has none. Headless Chromium on Linux (the container, a
+ * server) has no pointing device and reports `(hover: none)`, `(pointer: coarse)`, as a
+ * touch screen does, and what VS Code with a mouse styles for `@media (hover: hover)`
+ * (the note's pairing with its reference) then does not apply. VS Code on every
+ * platform has a mouse, so the page is told it has one. macOS and Windows report it.
+ */
+export const MOUSE_ARGS = process.platform === 'linux'
+    ? ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']
+    : [];
+
+/**
+ * Puppeteer's `setViewport` also switches touch emulation off
+ * (`Emulation.setTouchEmulationEnabled`), which drops the blink settings of
+ * `MOUSE_ARGS` and with them `(hover: hover)`, for the page for good. On Linux the
+ * page's `setViewport` is replaced by the metrics override alone, which is all the
+ * suites use it for (a width and a height).
+ */
+async function keepTheMouse(page: puppeteer.Page): Promise<void> {
+    const session = await page.createCDPSession();
+    let current: puppeteer.Viewport | null = null;
+    page.viewport = () => current;
+    page.setViewport = async viewport => {
+        current = viewport;
+        await session.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.deviceScaleFactor ?? 1, mobile: false });
+    };
+}
+
 /** The page in `browser`: the host's page written, its stylesheets and the bundle loaded. */
 async function preparePage(browser: puppeteer.Browser, bundle: string, extensionPath: string, sheets: readonly string[], options: EditorPageOptions): Promise<EditorPage> {
     const page = await browser.newPage();
+    if (MOUSE_ARGS.length > 0) {
+        await keepTheMouse(page);
+    }
     await page.setViewport({ width: options.width ?? 1200, height: options.height ?? 900 });
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(String(error)));
+    // A navigation first: the blink settings of `MOUSE_ARGS` reach a document that was navigated to, not the
+    // blank page a new tab starts with, which `setContent` writes into.
+    await page.goto('about:blank');
     // VS Code's own webview defaults first, as it prepends them to every webview's head (`webviewDefaults.ts`).
     await page.setContent(
         `<!DOCTYPE html><html><head><style id="${WEBVIEW_DEFAULT_STYLES_ID}">${webviewDefaultStyles()}</style><meta charset="UTF-8"></head>`
@@ -296,6 +336,9 @@ async function preparePage(browser: puppeteer.Browser, bundle: string, extension
         await page.addStyleTag({ content: codicons });
     }
     await page.addStyleTag({ path: path.join(extensionPath, 'styles', 'editor.css') });
+    if (options.platform) {
+        await page.evaluate(platform => Object.defineProperty(navigator, 'platform', { get: () => platform }), options.platform);
+    }
     await page.addScriptTag({ path: bundle });
     assert.deepStrictEqual(errors, [], 'the bundle loads without a page error');
 

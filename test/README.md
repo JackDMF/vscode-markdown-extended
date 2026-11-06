@@ -39,6 +39,37 @@ npm run watch
 
 Or use the keyboard shortcut assigned to test tasks.
 
+### In Linux, in a container (`npm run test:linux`)
+
+The suite opens VS Code's test window and, for its e2e suites, headless
+Chromium, which take the focus on the desktop. `npm run test:linux` runs the
+same `npm test` in a Linux container under a virtual screen (xvfb) instead, with
+Debian's Chromium (`MTE_E2E_CHROME`) and Linux's fonts — nothing shows, and the
+checkout is copied in read-only:
+
+```bash
+npm run test:linux                            # the whole suite
+npm run test:linux -- "Editor caret (e2e)"    # suites and tests whose titles hold that text
+node scripts/test-linux.mjs --src ../other-worktree "Editor caret (e2e)"
+```
+
+It needs Docker (Docker Desktop, or colima on macOS, started when needed). The
+image is built from `docker/Dockerfile` on first use; `node_modules` (per
+`package-lock.json`) and the downloaded VS Code stay in Docker volumes between
+runs (`mep-nm-<hash>`, `mep-vscode-test`). Two runs can go side by side. The
+suite must pass there as on macOS and Windows. A title that matches no test fails the run, and so does
+one whose matching tests all skip themselves. The screenshot suites (`MEP_SHOTS_DIR`, `MEP_NOTE_FIXTURE`)
+get no such setting in the container and stay skipped there; run them on the desktop.
+
+Cleaning up: each lockfile change leaves a `mep-nm-<hash>` volume and each change of
+`docker/Dockerfile` an image behind.
+
+```bash
+docker volume ls -f name=mep-nm-             # remove the old ones: docker volume rm <name>
+docker image prune                           # dangling layers; old mep-test:<hash> images: docker rmi
+docker volume rm mep-vscode-test             # downloads VS Code again on the next run
+```
+
 ### End-to-end mermaid export test
 
 `unit/services/exporter/mermaidExport.e2e.test.ts` exercises the real export
