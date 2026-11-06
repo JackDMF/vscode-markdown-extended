@@ -3183,12 +3183,17 @@ platforms differ, the test says so, never leaves it to chance:
   and the editing commands per platform. Keys that are one platform's own —
   macOS's Emacs-style deletions Ctrl+D, Ctrl+H, Alt+D — are held as refused on a
   selected source block on macOS, and as no deletion elsewhere, where neither
-  ProseMirror's keymap nor the browser deletes with them.
+  ProseMirror's keymap nor the browser deletes with them. A page opened with
+  `platform: 'MacIntel'` (`EditorPageOptions`, set before the bundle loads, as ProseMirror
+  reads it at module load) holds the refusals on any platform.
 - **The pointer.** Headless Chromium on Linux has no pointing device: it reports
-  `(hover: none)`, and the pairing of a note with its reference on hover
-  (`@media (hover: hover)`, `markdown-extended.css`) does not apply there, as on
-  a touch screen. The margin lane's test asks the page and holds each case to
-  its own outcome; VS Code with a mouse is `(hover: hover)` everywhere.
+  `(hover: none)`, as a touch screen does, and the pairing of a note with its reference
+  on hover (`@media (hover: hover)`, `markdown-extended.css`) would not apply. VS Code
+  with a mouse is `(hover: hover)` everywhere, so the harness launches Chromium on Linux
+  with the blink settings of a mouse (`MOUSE_ARGS`, `pageHarness.ts`; they reach a page
+  that navigated, and Puppeteer's `setViewport` would drop them with its touch switch,
+  so the harness replaces it there by the metrics override alone) and the margin
+  lane's test fails, saying so, should the page report no hover.
 - **Fonts.** Linux's fonts run wider than macOS's, and a floating layer (the
   bubble, a menu) covers more of the text beside it. A test that clicks into the
   text closes the layer first, or clicks where none stands, as a person would.

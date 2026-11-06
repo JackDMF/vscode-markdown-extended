@@ -22,7 +22,8 @@
  * between runs in Docker volumes: `node_modules` per package-lock.json
  * (`mep-nm-<hash>`, filled by `npm ci` once) and the downloaded VS Code
  * (`mep-vscode-test`). Two runs side by side are fine: each has its own copy,
- * its own screen and its own VS Code profile.
+ * its own screen and its own VS Code profile; the installs into the volumes
+ * wait for each other (flock).
  *
  * Nothing here ships in the .vsix.
  */
@@ -44,6 +45,10 @@ if (srcAt >= 0) {
     }
     src = resolve(args[srcAt + 1]);
     args.splice(srcAt, 2);
+}
+// `npm run test:linux -- "title"` may arrive with its `--`: it is no part of the title.
+if (args[0] === '--') {
+    args.shift();
 }
 const grep = args.join(' ');
 
@@ -68,9 +73,21 @@ const lockHash = hash(resolve(src, 'package-lock.json'));
 const inner = `
 set -e
 rsync -a --delete --exclude node_modules --exclude .vscode-test --exclude out --exclude dist --exclude .git --exclude "*.vsix" /src/ /work/
-if [ "$(cat node_modules/.lock-hash 2>/dev/null)" != "$LOCK_HASH" ]; then
-  echo "▶ npm ci (lockfile changed)"; npm ci --no-audit --no-fund >/dev/null && echo "$LOCK_HASH" > node_modules/.lock-hash
-fi
+[ -f /src/package.json ] || { echo "test-linux: /src is empty in the container: the checkout is not under a folder Docker shares (colima shares only \$HOME)" >&2; exit 2; }
+# One run at a time installs into the shared volume, and one at a time downloads VS Code into the other
+# (flock on a file in the volume); a run that waited finds the work done.
+(
+  flock 9
+  if [ "$(cat node_modules/.lock-hash 2>/dev/null)" != "$LOCK_HASH" ]; then
+    echo "▶ npm ci (lockfile changed)"
+    npm ci --no-audit --no-fund
+    echo "$LOCK_HASH" > node_modules/.lock-hash
+  fi
+) 9>node_modules/.install.lock
+(
+  flock 9
+  node -e "require('@vscode/test-electron').downloadAndUnzipVSCode().then(p => console.log('VS Code:', p))"
+) 9>.vscode-test/.download.lock
 [ -n "$MOCHA_GREP" ] || unset MOCHA_GREP
 xvfb-run -a -s "-screen 0 1920x1080x24" npm test
 `;

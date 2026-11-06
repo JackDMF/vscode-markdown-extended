@@ -263,6 +263,25 @@ suite('Editor toolbar: Export (e2e)', () => {
         await showDiagnostics(editor as EditorPage, version, []);
     });
 
+    test('with a source box open, Esc on the Export menu opened by a click closes only the menu: the box stays open with its unapplied text, nothing is written', async function () {
+        this.timeout(20000);
+        await showDocument(SOURCE);
+        await clickAt(await centre('.ProseMirror > .mep-raw-block .mep-atom-content'));
+        await clickAt(await centre(`${SELECTED_BLOCK_BAR} [data-verb="edit-source"]`));
+        await page.waitForSelector('.mep-raw-editor');
+        await page.keyboard.press('End');
+        await page.keyboard.type('X');
+        const before = (await posted()).length;
+        await page.click(FACE);
+        await page.waitForSelector(`${PANEL}:not([hidden])`);
+        await page.keyboard.press('Escape');
+        assert.strictEqual(await page.$eval(PANEL, el => (el as HTMLElement).hidden), true, 'Esc closed the menu');
+        await delay(100);
+        assert.strictEqual(await page.$eval('.mep-raw-editor', el => (el as HTMLTextAreaElement).value), '<div>first block</div>X', 'the box is open and holds its text');
+        assert.deepStrictEqual((await posted()).slice(before).filter(m => m.type === 'edit' || m.type === 'export'), [], 'nothing written, nothing exported');
+        await page.keyboard.press('Escape');
+    });
+
     test('one export at a time: from the press until the host answers, the face names the running format and spins; the other formats are refused saying what they wait for; the settings are not', async function () {
         this.timeout(20000);
         await showDocument(SOURCE);
