@@ -57,7 +57,9 @@ It needs Docker (Docker Desktop, or colima on macOS, started when needed). The
 image is built from `docker/Dockerfile` on first use; `node_modules` (per
 `package-lock.json`) and the downloaded VS Code stay in Docker volumes between
 runs (`mep-nm-<hash>`, `mep-vscode-test`). Two runs can go side by side. The
-suite must pass there as on macOS and Windows. A title that matches no test fails the run.
+suite must pass there as on macOS and Windows. A title that matches no test fails the run, and so does
+one whose matching tests all skip themselves. The screenshot suites (`MEP_SHOTS_DIR`, `MEP_NOTE_FIXTURE`)
+get no such setting in the container and stay skipped there; run them on the desktop.
 
 Cleaning up: each lockfile change leaves a `mep-nm-<hash>` volume and each change of
 `docker/Dockerfile` an image behind.
