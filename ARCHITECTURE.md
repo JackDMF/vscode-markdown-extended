@@ -2545,12 +2545,16 @@ in a block with a `src` whose text has spaces right after its end. Which block i
 off the blocks around it, not its place (`pairedBlock` in `sharedEnds.ts`): the two documents'
 top-level blocks paired in order, as many as can be — every other block with one the same as
 `sameContent` reads it, the typed block with one that passes that check — by the shared start
-and end, then the longest common subsequence of the rest (at most `PAIRING_LIMIT`, a million
-pairs, compared). It is the block every such pairing gives the typed one; where two pairings
-give two, or one gives none — a block alike inserted right beside it, the typed block deleted
-with a twin left where it stood — none is, and the space stays in the file rather than going
-from a block written with it (review of #43, S7–S11: an insertion before it beside a twin, a
-deletion before it with an insertion after it). That block is marked edited (`src` cleared, so
+and end, then the longest common subsequence of the rest. It is the block every such pairing
+gives the typed one; where two pairings give two, or one gives none — a block alike inserted
+right beside it, the typed block deleted with a twin left where it stood — none is, and the
+space stays in the file rather than going from a block written with it (#43, from review #32
+R3: S7, S9; new S10, S11). Where the rest is more than `PAIRING_LIMIT` (a million pairs) lets
+compare — a change far above or below in a long file (the archive's `Index/Fragen.md` has about
+5,400 blocks) — the block the shared end puts right before it, or the shared start right after
+it, is taken, and only when it is the one block there that passes the check and none of the
+page's other blocks there reads the same (`pairedBeside`); a twin beside it then leaves the
+space. That block is marked edited (`src` cleared, so
 the next edit writes it by rule) only when the page then writes the text with those spaces
 taken out and nothing else changed — never a rewrite of a list or a quote beyond the space. An
 untouched block elsewhere that reads alike keeps its spaces (review 2, S1–S5).

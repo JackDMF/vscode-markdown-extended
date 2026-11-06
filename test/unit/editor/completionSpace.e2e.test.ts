@@ -124,7 +124,7 @@ suite('Editor completion: a held space and the host\'s documents (e2e)', () => {
     }
 
     /**
-     * S7, S9 and their kin (review of #43): while the question is on its way,
+     * S7, S9 and their kin (#43, from review #32 R3; new S10, S11): while the question is on its way,
      * another writer changes the text around the held space — blocks before
      * and after it come or go — and the host posts its parse. The space goes
      * from the typed block, found by the blocks around it; where the blocks

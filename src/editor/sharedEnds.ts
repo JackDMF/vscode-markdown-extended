@@ -102,7 +102,7 @@ export function insertionStandsAlone(page: Node, index: number, parsed: Node): b
     return head === index && end === index + 1 && added > 0;
 }
 
-/** How many pairs of children `pairedBlock` compares at most: past it too much changed around the block to tell, and it names none. */
+/** How many pairs of children `pairedBlock` compares at most: past it, it reads only the shared start or end (`pairedBlock`). */
 export const PAIRING_LIMIT = 1_000_000;
 
 /**
@@ -112,11 +112,15 @@ export const PAIRING_LIMIT = 1_000_000;
  * as `sameContent` reads it, child `index` with one `pairs` accepts — and the
  * child named is the one every such pairing gives `index`. `null` where they
  * leave it open: two pairings give it two children, or one gives it none (a
- * child alike standing where it stood, it gone), or more changed than
- * `PAIRING_LIMIT` lets compare. What both share at the start before `index`
- * and at the end after it is paired as it stands (`sharedEnds`); the rest by
- * the longest common subsequence, from both ends up to `index`. Without
- * `vscode` or the page (`webview/completion.ts`, a held space's block).
+ * child alike standing where it stood, it gone). What both share at the start
+ * before `index` and at the end after it is paired as it stands
+ * (`sharedEnds`); the rest by the longest common subsequence, from both ends
+ * up to `index`. Where the rest is more than `PAIRING_LIMIT` lets compare (a
+ * change far from `index` in a long file), the shortcut instead: the child
+ * the shared end puts right before it — or the shared start right after it —
+ * when that is the only one in the rest `pairs` accepts and like none of
+ * `old`'s there; else none. Without `vscode` or the page
+ * (`webview/completion.ts`, a held space's block).
  */
 export function pairedBlock(old: Node, index: number, next: Node, pairs: (child: Node, index: number) => boolean): number | null {
     const oldCount = old.childCount;
@@ -137,7 +141,7 @@ export function pairedBlock(old: Node, index: number, next: Node, pairs: (child:
     const rows = oldCount - tail - head;
     const cols = newCount - tail - head;
     if (rows * cols > PAIRING_LIMIT) {
-        return null;
+        return pairedBeside(old, index, next, pairs, head, tail);
     }
     const at = index - head;
     const same = (i: number, j: number) => sameContent(old.child(head + i), next.child(head + j));
@@ -178,4 +182,32 @@ export function pairedBlock(old: Node, index: number, next: Node, pairs: (child:
         }
     }
     return found.length === 1 && most > unpaired ? head + found[0] : null;
+}
+
+/**
+ * `pairedBlock` past `PAIRING_LIMIT`: the child of `next` the shared end
+ * (`tail`, reaching from `index` to `old`'s end) or the shared start (`head`,
+ * reaching up to `index`) puts where `index` stands — taken only when it is
+ * the one child in the run between that `pairs` accepts and none of `old`'s
+ * other children there reads the same, so neither a look-alike beside it nor
+ * one left where it stood is taken for it; else `null`. Linear, no pairing.
+ */
+function pairedBeside(old: Node, index: number, next: Node, pairs: (child: Node, index: number) => boolean, head: number, tail: number): number | null {
+    const oldCount = old.childCount;
+    const newCount = next.childCount;
+    const at = tail === oldCount - 1 - index ? newCount - 1 - tail : head === index ? head : -1;
+    if (at < head || at >= newCount - tail || !pairs(next.child(at), at)) {
+        return null;
+    }
+    for (let j = head; j < newCount - tail; j++) {
+        if (j !== at && pairs(next.child(j), j)) {
+            return null;
+        }
+    }
+    for (let i = head; i < oldCount - tail; i++) {
+        if (i !== index && sameContent(old.child(i), next.child(at))) {
+            return null;
+        }
+    }
+    return at;
 }

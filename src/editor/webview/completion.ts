@@ -478,7 +478,7 @@ class CaretCompletion implements PluginView {
      * spaces right after its end (`sentSpaces`): in the block the blocks
      * around say its block became (`pairedBlock`, from the document before,
      * `beforeDocument`) — not one at its place or merely alike, which another
-     * writer's change can have put there (S7, S9 of #43's review). Where the
+     * writer's change can have put there (#43, from review #32 R3: S7, S9). Where the
      * blocks around leave it open (a block alike right beside it, or in its
      * place with it gone), none is looked at: the space stays in the file
      * rather than going from a block written with it. The block is marked

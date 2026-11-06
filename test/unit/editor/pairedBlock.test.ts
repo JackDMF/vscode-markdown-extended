@@ -7,8 +7,8 @@ import { hostEngine } from './helpers';
 /**
  * `pairedBlock` (`sharedEnds.ts`): which block of the host's new parse a
  * block of the page's document became, read off the blocks around it — what
- * a held space's block is found by (`webview/completion.ts`, S7–S11 of #43's
- * review). The block looked for is any paragraph reading "Lies 1.".
+ * a held space's block is found by (`webview/completion.ts`, #43: S7, S9 from review #32
+ * R3, new S10, S11). The block looked for is any paragraph reading "Lies 1.".
  */
 suite('Editor: the block a block became, by the blocks around it', () => {
     const md = hostEngine();
@@ -52,13 +52,34 @@ suite('Editor: the block a block became, by the blocks around it', () => {
         assert.strictEqual(paired('Lies 1.\n', -1, 'Lies 1.\n'), null);
     });
 
-    test('far from it, a block inserted before many: found, within the limit; past it, none', () => {
-        const many = (count: number) => Array.from({ length: count }, (_, k) => `Absatz ${k}.`).join('\n\n');
-        const within = Math.floor(Math.sqrt(PAIRING_LIMIT)) - 2;
+    const many = (count: number) => Array.from({ length: count }, (_, k) => `Absatz ${k}.`).join('\n\n');
+    const within = Math.floor(Math.sqrt(PAIRING_LIMIT)) - 2;
+    const past = Math.ceil(Math.sqrt(PAIRING_LIMIT));
+
+    test('far from it, a block inserted before many, within the limit: found by pairing', () => {
         const started = Date.now();
         assert.strictEqual(paired(`${many(within)}\n\nLies 1.\n`, within, `Neu\n\n${many(within)}\n\nLies 1. \n`), within + 1);
         assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
-        const past = Math.ceil(Math.sqrt(PAIRING_LIMIT));
-        assert.strictEqual(paired(`${many(past)}\n\nLies 1.\n`, past, `Neu\n\n${many(past)}\n\nLies 1. \n`), null);
+    });
+
+    test('past the limit, the shared end reaching from it: the block before that end', () => {
+        assert.strictEqual(paired(`${many(past)}\n\nLies 1.\n`, past, `Neu\n\n${many(past)}\n\nLies 1. \n`), past + 1);
+        assert.strictEqual(paired(`${many(past)}\n\nLies 1.\n\nC\n`, past, `${many(past).replace('Absatz 0.\n\n', '')}\n\nNeu\n\nLies 1. \n\nC\n`), past);
+    });
+
+    test('past the limit, the shared start reaching up to it: the block after that start', () => {
+        assert.strictEqual(paired(`Lies 1.\n\n${many(past)}\n`, 0, `Lies 1. \n\n${many(past)}\n\nNeu\n`), 0);
+        assert.strictEqual(paired(`A\n\nLies 1.\n\n${many(past)}\n`, 1, `A\n\nLies 1. \n\n${many(past).replace('Absatz 7.\n\n', '')}\n\nNeu\n`), 1);
+    });
+
+    test('past the limit, a look-alike beside it or left where it stood, or neither end shared: none', () => {
+        // S7 far from it: the look-alike right before it, written with its space.
+        assert.strictEqual(paired(`${many(past)}\n\nLies 1.\n\nLies 1.\n`, past + 1, `Neu\n\n${many(past)}\n\nLies 1. \n\nLies 1. \n`), null);
+        // S10 far from it: the typed block gone, its look-alike before it left.
+        assert.strictEqual(paired(`${many(past)}\n\nLies 1.\n\nLies 1.\n`, past + 1, `Neu\n\n${many(past)}\n\nLies 1. \n`), null);
+        // S11 far from it: a look-alike inserted right before it.
+        assert.strictEqual(paired(`${many(past)}\n\nLies 1.\n`, past, `Neu\n\n${many(past)}\n\nLies 1. \n\nLies 1. \n`), null);
+        // Changed above and below.
+        assert.strictEqual(paired(`Alt\n\n${many(past)}\n\nLies 1.\n\nX\n`, past + 1, `Neu\n\n${many(past)}\n\nLies 1. \n\nY\n`), null);
     });
 });

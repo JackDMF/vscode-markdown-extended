@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A space typed at a paragraph's end for the completion list goes again from that paragraph also when another extension changes the file while the providers are asked. With a paragraph inserted above it and the one right before it reading the same, the space used to go from that look-alike — whose own space the file had — and stay in yours; with a paragraph deleted above it and one added below, it stayed in the file. Where the change leaves it open which of two paragraphs that read alike is yours, neither is touched: the space stays rather than going from one written with it.
+- When another extension changes the file while the completion list is being asked for, the space you typed at a paragraph's end is now taken out of your paragraph — no longer out of a paragraph above that reads the same, and also when paragraphs were removed above and added below. Where the change leaves it unclear which of two identical paragraphs is yours, the space stays in the file instead.
 
 ## v4.14.0 — Insertions That Stand Alone
 
