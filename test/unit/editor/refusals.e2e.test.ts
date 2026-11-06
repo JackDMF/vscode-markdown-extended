@@ -251,7 +251,7 @@ suite('Editor refusals: one component, one dismiss rule (e2e)', () => {
         }
     });
 
-    test('D16: by keyboard, Enter on a refused entry shows the row; ArrowDown ends it and moves to the next reachable entry', async function () {
+    test('D16: a refused entry the pointer moved onto has the focus: Enter shows the row; ArrowDown ends it and moves to the next reachable entry', async function () {
         this.timeout(30000);
         try {
             await page.setViewport({ width: 420, height: 800 });
