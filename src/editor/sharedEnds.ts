@@ -101,3 +101,81 @@ export function insertionStandsAlone(page: Node, index: number, parsed: Node): b
     }
     return head === index && end === index + 1 && added > 0;
 }
+
+/** How many pairs of children `pairedBlock` compares at most: past it too much changed around the block to tell, and it names none. */
+export const PAIRING_LIMIT = 1_000_000;
+
+/**
+ * The top-level child of `next` that `old`'s child `index` became, read off
+ * the children around it rather than its place: `old` and `next` paired child
+ * for child, in order, as many as can be — every other child with one the same
+ * as `sameContent` reads it, child `index` with one `pairs` accepts — and the
+ * child named is the one every such pairing gives `index`. `null` where they
+ * leave it open: two pairings give it two children, or one gives it none (a
+ * child alike standing where it stood, it gone), or more changed than
+ * `PAIRING_LIMIT` lets compare. What both share at the start before `index`
+ * and at the end after it is paired as it stands (`sharedEnds`); the rest by
+ * the longest common subsequence, from both ends up to `index`. Without
+ * `vscode` or the page (`webview/completion.ts`, a held space's block).
+ */
+export function pairedBlock(old: Node, index: number, next: Node, pairs: (child: Node, index: number) => boolean): number | null {
+    const oldCount = old.childCount;
+    const newCount = next.childCount;
+    if (!Number.isInteger(index) || index < 0 || index >= oldCount) {
+        return null;
+    }
+    let head = 0;
+    while (head < index && head < newCount && sameContent(old.child(head), next.child(head))) {
+        head++;
+    }
+    let tail = 0;
+    while (tail < oldCount - 1 - index && tail < newCount - head
+        && sameContent(old.child(oldCount - 1 - tail), next.child(newCount - 1 - tail))) {
+        tail++;
+    }
+    // Between: `old`'s children [head, oldCount - tail), `index` among them, and `next`'s [head, newCount - tail).
+    const rows = oldCount - tail - head;
+    const cols = newCount - tail - head;
+    if (rows * cols > PAIRING_LIMIT) {
+        return null;
+    }
+    const at = index - head;
+    const same = (i: number, j: number) => sameContent(old.child(head + i), next.child(head + j));
+    // before[j]: the most pairs of `old`'s children before `at` with `next`'s first j.
+    let before = new Int32Array(cols + 1);
+    for (let i = 0; i < at; i++) {
+        const row = new Int32Array(cols + 1);
+        for (let j = 1; j <= cols; j++) {
+            row[j] = same(i, j - 1) ? before[j - 1] + 1 : Math.max(before[j], row[j - 1]);
+        }
+        before = row;
+    }
+    // after[j]: the most pairs of `old`'s children after `at` with `next`'s from j on.
+    let after = new Int32Array(cols + 1);
+    for (let i = rows - 1; i > at; i--) {
+        const row = new Int32Array(cols + 1);
+        for (let j = cols - 1; j >= 0; j--) {
+            row[j] = same(i, j) ? after[j + 1] + 1 : Math.max(after[j], row[j + 1]);
+        }
+        after = row;
+    }
+    let unpaired = 0;
+    for (let j = 0; j <= cols; j++) {
+        unpaired = Math.max(unpaired, before[j] + after[j]);
+    }
+    let most = unpaired;
+    let found: number[] = [];
+    for (let j = 0; j < cols; j++) {
+        if (!pairs(next.child(head + j), head + j)) {
+            continue;
+        }
+        const count = before[j] + 1 + after[j + 1];
+        if (count > most) {
+            most = count;
+            found = [j];
+        } else if (count === most) {
+            found.push(j);
+        }
+    }
+    return found.length === 1 && most > unpaired ? head + found[0] : null;
+}

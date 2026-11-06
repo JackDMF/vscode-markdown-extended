@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- A space typed at a paragraph's end for the completion list goes again from that paragraph also when another extension changes the file while the providers are asked. With a paragraph inserted above it and the one right before it reading the same, the space used to go from that look-alike — whose own space the file had — and stay in yours; with a paragraph deleted above it and one added below, it stayed in the file. Where the change leaves it open which of two paragraphs that read alike is yours, neither is touched: the space stays rather than going from one written with it.
+
 ## v4.14.0 — Insertions That Stand Alone
 
 - A floating bar (or bubble, or field) is placed again when something appears under it while what it is about stays where it was — another extension's lens row drawn under the block, an image that finishes loading below: it no longer keeps covering the new row or image where the other side of its anchor is free. A left sidebar's bar fallen back into the column alike.

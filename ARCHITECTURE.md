@@ -2538,13 +2538,22 @@ rule out — a document the host parsed from a text with the space in it, anothe
 change landing while the question was on its way — reads that block as untouched, its `src`
 holding the space. So while a sent space may still be in the host's text (`spaceSent`: until a
 document comes, the caret leaves that textblock or something is typed there), the page notes
-where that textblock stands just before a document replaces the page's (`beforeDocument`: its
-top-level index from the start and from the end, and its path inside), and afterwards looks
-**only there** (`dropSentSpace`): a textblock with the text it had without the space, in a block
-with a `src` whose text has spaces right after its end. That block is marked edited (`src`
-cleared, so the next edit writes it by rule) only when the page then writes the text with
-those spaces taken out and nothing else changed — never a rewrite of a list or a quote beyond
-the space. An untouched block elsewhere that reads alike keeps its spaces (review 2, S1–S5).
+where that textblock stands just before a document replaces the page's (`beforeDocument`: the
+document then, its top-level index and its path inside), and afterwards looks **only in the
+block that one became** (`dropSentSpace`): a textblock with the text it had without the space,
+in a block with a `src` whose text has spaces right after its end. Which block it became is read
+off the blocks around it, not its place (`pairedBlock` in `sharedEnds.ts`): the two documents'
+top-level blocks paired in order, as many as can be — every other block with one the same as
+`sameContent` reads it, the typed block with one that passes that check — by the shared start
+and end, then the longest common subsequence of the rest (at most `PAIRING_LIMIT`, a million
+pairs, compared). It is the block every such pairing gives the typed one; where two pairings
+give two, or one gives none — a block alike inserted right beside it, the typed block deleted
+with a twin left where it stood — none is, and the space stays in the file rather than going
+from a block written with it (review of #43, S7–S11: an insertion before it beside a twin, a
+deletion before it with an insertion after it). That block is marked edited (`src` cleared, so
+the next edit writes it by rule) only when the page then writes the text with those spaces
+taken out and nothing else changed — never a rewrite of a list or a quote beyond the space. An
+untouched block elsewhere that reads alike keeps its spaces (review 2, S1–S5).
 Over the archive (5,002 files), 169 untouched textblocks have spaces after their end; for 112
 of them writing the block by rule would change more than the spaces, and the guard refuses.
 A save VS Code starts in the few milliseconds a question is on its way can

@@ -28,8 +28,8 @@
  * goes at once too, so another writer's change, a save or the window closing
  * meanwhile finds the file as typing alone leaves it. A document the host
  * parsed while the space was in its text marks that block edited
- * (`dropSentSpace`), so the next edit drops it there too; a save lets go
- * first.
+ * (`dropSentSpace`) — the block the blocks around it say it is, never one
+ * merely alike — so the next edit drops it there too; a save lets go first.
  *
  * **What accepting does.** Nothing on the page: the item's edit is the
  * provider's, applied by the host to the source (`applyCompletion`), and the
@@ -43,6 +43,7 @@ import { EditorView } from 'prosemirror-view';
 import { WORD_CHARACTER } from '../../syntax/markers';
 import { PositionMap, caretOf } from '../positions';
 import type { AcceptOnEnter, CompletionEntry, HostMessage, WebviewMessage } from '../protocol';
+import { pairedBlock } from '../sharedEnds';
 import { CompletionListView } from './completionList';
 import { showHint } from './hint';
 import { placeLayer } from './placement';
@@ -252,8 +253,13 @@ class CaretCompletion implements PluginView {
      * (`dropSentSpace`).
      */
     private spaceSent: string | null = null;
-    /** Where the textblock at `asked` stood just before a document came (`beforeDocument`), by index: what a resync that replaced its block keeps. */
-    private sentPlace: { top: number; fromEnd: number; path: number[] } | null = null;
+    /**
+     * Where the textblock at `asked` stood just before a document came
+     * (`beforeDocument`): the document then, the index of its top-level block
+     * and the index path inside that block — what a resync that replaced its
+     * block keeps.
+     */
+    private sentPlace: { doc: Node; top: number; path: number[] } | null = null;
     private seq = 0;
     private readonly mount: HTMLElement;
     private readonly onBeforeInput = (e: Event) => this.input(e as InputEvent);
@@ -336,7 +342,7 @@ class CaretCompletion implements PluginView {
         for (let d = 1; d < $pos.depth; d++) {
             path.push($pos.index(d));
         }
-        this.sentPlace = { top: $pos.index(0), fromEnd: state.doc.childCount - 1 - $pos.index(0), path };
+        this.sentPlace = { doc: state.doc, top: $pos.index(0), path };
     }
 
     destroy(): void {
@@ -468,12 +474,17 @@ class CaretCompletion implements PluginView {
      * A document the host parsed from a text with a held space in it reads
      * that block as untouched, its `src` holding the space, which the save
      * would then write. Only the textblock the space was sent for is looked
-     * at: at the place it stood (`beforeDocument`) — counted from the start,
-     * or from the end where a change before it moved it — with the text it
-     * had without the space, the host's text holding spaces right after its
-     * end. Its block is marked edited (`src` cleared) only when the page then
-     * writes the text with those spaces taken out and nothing else changed;
-     * the next edit carries that.
+     * at, with the text it had without the space and the host's text holding
+     * spaces right after its end (`sentSpaces`): in the block the blocks
+     * around say its block became (`pairedBlock`, from the document before,
+     * `beforeDocument`) — not one at its place or merely alike, which another
+     * writer's change can have put there (S7, S9 of #43's review). Where the
+     * blocks around leave it open (a block alike right beside it, or in its
+     * place with it gone), none is looked at: the space stays in the file
+     * rather than going from a block written with it. The block is marked
+     * edited (`src` cleared) only when the page then writes the text with
+     * those spaces taken out and nothing else changed; the next edit carries
+     * that.
      */
     private dropSentSpace(): void {
         const sent = this.spaceSent;
@@ -482,27 +493,28 @@ class CaretCompletion implements PluginView {
         this.sentPlace = null;
         const doc = this.view.state.doc;
         const map = this.port.map();
-        if (sent === null || place === null || !map) {
+        if (sent === null || place === null || !map || place.top >= place.doc.childCount) {
             return;
         }
-        for (const top of new Set([place.top, doc.childCount - 1 - place.fromEnd])) {
-            if (top < 0 || top >= doc.childCount) {
-                continue;
-            }
-            const block = doc.child(top);
-            const blockPos = doc.resolve(0).posAtIndex(top, 0);
-            const found = sentSpaces(block, blockPos, place.path, sent, map);
-            if (found === null) {
-                continue;
-            }
-            const { offset, spaces } = found;
-            const edited = doc.copy(doc.content.replaceChild(top, block.type.create({ ...block.attrs, src: null }, block.content, block.marks)));
-            if (this.port.textOf(edited) !== map.text.slice(0, offset) + map.text.slice(offset + spaces.length)) {
-                continue;
-            }
-            this.view.dispatch(this.view.state.tr.setNodeMarkup(blockPos, undefined, { ...block.attrs, src: null }).setMeta('addToHistory', false));
+        const offsets: number[] = [];
+        doc.forEach((_, offset) => offsets.push(offset));
+        const type = place.doc.child(place.top).type;
+        const spacesOf = (block: Node, top: number) => (block.type === type ? sentSpaces(block, offsets[top], place.path, sent, map) : null);
+        const top = pairedBlock(place.doc, place.top, doc, (block, index) => spacesOf(block, index) !== null);
+        if (top === null) {
             return;
         }
+        const block = doc.child(top);
+        const found = spacesOf(block, top);
+        if (found === null) {
+            return;
+        }
+        const { offset, spaces } = found;
+        const edited = doc.copy(doc.content.replaceChild(top, block.type.create({ ...block.attrs, src: null }, block.content, block.marks)));
+        if (this.port.textOf(edited) !== map.text.slice(0, offset) + map.text.slice(offset + spaces.length)) {
+            return;
+        }
+        this.view.dispatch(this.view.state.tr.setNodeMarkup(offsets[top], undefined, { ...block.attrs, src: null }).setMeta('addToHistory', false));
     }
 
     /**

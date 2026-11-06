@@ -122,4 +122,38 @@ suite('Editor completion: a held space and the host\'s documents (e2e)', () => {
             assert.deepStrictEqual(await edits(before), [expected]);
         });
     }
+
+    /**
+     * S7, S9 and their kin (review of #43): while the question is on its way,
+     * another writer changes the text around the held space — blocks before
+     * and after it come or go — and the host posts its parse. The space goes
+     * from the typed block, found by the blocks around it; where the blocks
+     * leave it open which of two alike it is, no block is rewritten: a space
+     * left standing is better than one taken from a block written with it.
+     */
+    for (const [name, source, typed, change, expected] of [
+        ['S7 a block inserted before, a twin right before it', 'Lies 1. \n\nLies 1.\n', '.ProseMirror > p:last-of-type',
+            (t: string) => 'Neu\n\n' + t, ['Neu\n\nLies 1. \n\nLies 1.\n']],
+        ['S9 a block deleted before, one inserted after', 'A\n\nB\n\nLies 1.\n\nC\n', '.ProseMirror > p:nth-of-type(3)',
+            (t: string) => t.replace('A\n\n', '').replace('C\n', 'C\n\nD\n'), ['B\n\nLies 1.\n\nC\n\nD\n']],
+        ['S9 in a list item', 'A\n\n* eins\n* Lies 1.\n\nC\n', '.ProseMirror li:last-of-type p',
+            (t: string) => t.replace('A\n\n', '').replace('C\n', 'C\n\nD\n'), ['* eins\n* Lies 1.\n\nC\n\nD\n']],
+        ['S10 the typed paragraph deleted, its twin with a space left', 'Lies 1. \n\nLies 1.\n', '.ProseMirror > p:last-of-type',
+            () => 'Lies 1. \n', []],
+        ['S11 a twin with a space inserted right before it', 'Lies 1.\n', '.ProseMirror > p',
+            (t: string) => 'Lies 1. \n\n' + t, []],
+    ] as const) {
+        test(`${name}: the space goes from the typed block, or from none`, async function () {
+            this.timeout(20000);
+            await show(source);
+            await page.waitForSelector('.ProseMirror');
+            await toEndOf(typed);
+            const { asked, sent } = await space();
+            const before = await count();
+            await show(change(sent));
+            await (editor as EditorPage).send({ type: 'completions', requestId: asked.requestId, version: version - 1, incomplete: false, items: [] });
+            await settle();
+            assert.deepStrictEqual(await edits(before), expected, `sent ${JSON.stringify(sent)}`);
+        });
+    }
 });
