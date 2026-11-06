@@ -17,9 +17,11 @@ esbuild.js
 eslint.config.js
 vsc-extension-quickstart.md
 
-# Development tooling: the release guard and the documentation screenshot
-# generator. Neither is reachable from the extension at runtime.
+# Development tooling: the release guard, the documentation screenshot
+# generator and the Linux test container. None is reachable from the extension
+# at runtime.
 scripts/**
+docker/**
 
 # Contributor documentation and test fixtures. ARCHITECTURE.md is written for
 # people working ON the extension, not with it; the README links to it on GitHub

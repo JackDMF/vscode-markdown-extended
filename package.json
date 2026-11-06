@@ -738,6 +738,7 @@
     "release:publish": "node scripts/release.mjs --publish",
     "release:local-publish": "node scripts/release.mjs --local-publish",
     "test:unit": "npm run test",
+    "test:linux": "node scripts/test-linux.mjs",
     "lint": "eslint src --ext ts",
     "lint:fix": "eslint src --ext ts --fix",
     "screenshots": "node scripts/screenshots.mjs",

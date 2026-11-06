@@ -3167,6 +3167,13 @@ The toolbar's samples are drawn inside that body for the same reason (see above)
 - **Coverage:** 65+ unit tests across 10+ test suites
 - **CI/CD Ready:** Tests run via `npm run test:unit`
 
+### Platforms
+
+The suite runs on macOS, Windows and Linux; `npm run test:linux`
+(`scripts/test-linux.mjs`, `docker/Dockerfile`) runs it in a Linux container
+under xvfb, so no test window takes the focus on the desktop (`test/README.md`). It
+has to pass there as on macOS and Windows.
+
 ### Test Structure
 
 ``` text

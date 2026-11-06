@@ -39,6 +39,26 @@ npm run watch
 
 Or use the keyboard shortcut assigned to test tasks.
 
+### In Linux, in a container (`npm run test:linux`)
+
+The suite opens VS Code's test window and, for its e2e suites, headless
+Chromium, which take the focus on the desktop. `npm run test:linux` runs the
+same `npm test` in a Linux container under a virtual screen (xvfb) instead, with
+Debian's Chromium (`MTE_E2E_CHROME`) and Linux's fonts — nothing shows, and the
+checkout is copied in read-only:
+
+```bash
+npm run test:linux                            # the whole suite
+npm run test:linux -- "Editor caret (e2e)"    # suites and tests whose titles hold that text
+node scripts/test-linux.mjs --src ../other-worktree "Editor caret (e2e)"
+```
+
+It needs Docker (Docker Desktop, or colima on macOS, started when needed). The
+image is built from `docker/Dockerfile` on first use; `node_modules` (per
+`package-lock.json`) and the downloaded VS Code stay in Docker volumes between
+runs (`mep-nm-<hash>`, `mep-vscode-test`). Two runs can go side by side. The
+suite must pass there as on macOS and Windows.
+
 ### End-to-end mermaid export test
 
 `unit/services/exporter/mermaidExport.e2e.test.ts` exercises the real export
