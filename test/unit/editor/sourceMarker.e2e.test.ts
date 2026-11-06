@@ -201,6 +201,74 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
         assert.deepStrictEqual(flips, [], `the bar never hid while the focus came back: ${JSON.stringify(flips)}`);
     });
 
+    /**
+     * The copies and cuts from now on, read off each event after the editor handled it: whether it
+     * wrote the clipboard itself, and whether the block is in what it wrote (its HTML: a source
+     * block has no text of its own, `clipboardTextSerializer`).
+     */
+    const watchClipboard = () => page.evaluate(() => {
+        const w = window as unknown as { clipped: string[]; clipWatch?: true };
+        w.clipped = [];
+        if (!w.clipWatch) {
+            w.clipWatch = true;
+            for (const type of ['copy', 'cut']) {
+                document.addEventListener(type, e => {
+                    const html = (e as ClipboardEvent).clipboardData?.getData('text/html') ?? '';
+                    w.clipped.push(`${type}${e.defaultPrevented ? ' by the editor' : ''}${html.includes('A sentence with an abbreviation') ? ', the block in it' : ''}`);
+                });
+            }
+        }
+    });
+    const clipped = () => page.evaluate(() => (window as unknown as { clipped: string[] }).clipped);
+
+    // Windows' and Linux's own editing keys (Chromium's, as VS Code's): Shift+Delete cuts, Ctrl+Insert
+    // copies, Shift+Insert pastes. A Mac has no Insert key, and its Shift+Delete is a deletion, refused.
+    if (mac) {
+        test('Shift+Delete on it is refused (a deletion on macOS)', async function () {
+            this.timeout(10000);
+            await selectSourceBlock();
+            const before = (await (editor as EditorPage).edits()).length;
+            await chord('Shift', 'Delete');
+            await assertRefused(before, 'Shift+Delete');
+        });
+    } else {
+        test('Shift+Delete on it cuts it, as Ctrl+X does: onto the clipboard, no refusal, and undo brings it back', async function () {
+            this.timeout(10000);
+            await selectSourceBlock();
+            await watchClipboard();
+            await chord('Shift', 'Delete');
+            await settle();
+            assert.strictEqual(await sourceBlocks(), 1, 'the block is cut');
+            assert.ok(!(await (editor as EditorPage).edits()).pop()?.text.includes('A sentence with an abbreviation'), 'the file no longer holds it');
+            assert.deepStrictEqual(await clipped(), ['cut by the editor, the block in it'], 'the block on the clipboard');
+            assert.strictEqual(await page.$eval('.mep-hint', el => (el as HTMLElement).dataset.tone === 'refusal' && !(el as HTMLElement).hidden), false, 'no refusal');
+            await undo();
+            assert.strictEqual((await (editor as EditorPage).edits()).pop()?.text, ABBREVIATED, 'undo brings it back');
+            assert.strictEqual(await sourceBlocks(), 2);
+        });
+
+        test('Ctrl+Insert on it copies it and changes nothing', async function () {
+            this.timeout(10000);
+            await selectSourceBlock();
+            await watchClipboard();
+            const before = (await (editor as EditorPage).edits()).length;
+            await chord('Control', 'Insert');
+            await settle();
+            assert.deepStrictEqual(await clipped(), ['copy by the editor, the block in it'], 'the block on the clipboard');
+            assert.deepStrictEqual((await (editor as EditorPage).edits()).slice(before).filter(e => e.text !== ABBREVIATED).map(e => e.text), [], 'the file is not changed');
+            assert.strictEqual(await sourceBlocks(), 2, 'both source blocks stand');
+            assert.ok(await page.$('.ProseMirror > .mep-raw-block.ProseMirror-selectednode'), 'the block is still selected');
+        });
+
+        test('Shift+Insert over it is refused, as a paste is', async function () {
+            this.timeout(10000);
+            await selectSourceBlock();
+            const before = (await (editor as EditorPage).edits()).length;
+            await chord('Shift', 'Insert');
+            await assertRefused(before, 'Shift+Insert');
+        });
+    }
+
     test('cut takes it, onto the clipboard, and undo brings it back', async function () {
         this.timeout(10000);
         await selectSourceBlock();
