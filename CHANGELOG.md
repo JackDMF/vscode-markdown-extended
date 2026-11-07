@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## v4.15.0 — Saving, Menus and the Clipboard
 
 - When another extension changes the file while the completion list is being asked for, the space you typed at a paragraph's end is now taken out of your paragraph — no longer out of a paragraph above that reads the same, and also when paragraphs were removed above and added below. Where the change leaves it unclear which of two identical paragraphs is yours, the space stays in the file instead.
 - Saving (Ctrl+S, Cmd+S) with an Edit source box open whose text becomes more than one block (or a paragraph) no longer writes part of it twice when you then apply: the box closes, its text saved, the caret where it ends. If you typed in the box after saving, before the file was read back, the box's whole text goes to the clipboard and a hint says so.
