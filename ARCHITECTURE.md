@@ -3579,7 +3579,9 @@ npm run release:publish  # the same, then tag and push — GitHub Actions publis
 `scripts/release.mjs` checks, in this order: working tree clean · branch not behind
 `origin` · the version in `package.json` is committed (not merely on disk) ·
 `CHANGELOG.md` has a `## vX.Y.Z` section · that tag does not exist yet. Then lint
-and the full test suite run, and the package is built **once**.
+and the full test suite run, and the package is built **once**. On macOS the suite runs
+in the Linux container (`npm run test:linux`, see test/README.md), so no test window takes
+the focus; on Windows and Linux it is `npm test` as before.
 
 Each check comes from a mistake that actually happened. v3.0.2 was first built
 from a tree two commits behind the remote, so the Puppeteer `setContent` fix

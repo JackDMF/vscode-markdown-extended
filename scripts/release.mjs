@@ -15,7 +15,7 @@
  *   3. version committed             — package.json's version is in HEAD, not just on disk
  *   4. CHANGELOG has this version    — the release is described before it ships
  *   5. tag free                      — this version was not released before
- *   6. lint and the full test suite
+ *   6. lint and the full test suite (on macOS in the Linux container, `npm run test:linux`)
  *   7. package locally — a smoke test of the packaging; the file that goes to the
  *      Marketplace is built again by the workflow from the tag (build job)
  *
@@ -123,8 +123,13 @@ schritt('Lint');
 lauf('npm', ['run', 'lint']);
 gut('Lint durch');
 
-schritt('Tests');
-lauf('npm', ['test']);
+// Auf dem Mac im Linux-Container (`npm run test:linux`): die Testfenster des Desktops nehmen
+// den Fokus. Windows und Linux laufen wie bisher mit `npm test`.
+const imContainer = process.platform === 'darwin';
+// Eine exportierte Auswahl liefe sonst nur einen Teil der Suite.
+delete process.env.MOCHA_GREP;
+schritt(imContainer ? 'Tests (Linux-Container)' : 'Tests');
+lauf('npm', ['run', imContainer ? 'test:linux' : 'test']);
 gut('Tests durch');
 
 // ---------------------------------------------------------------- 7: Paket
