@@ -126,6 +126,8 @@ gut('Lint durch');
 // Auf dem Mac im Linux-Container (`npm run test:linux`): die Testfenster des Desktops nehmen
 // den Fokus. Windows und Linux laufen wie bisher mit `npm test`.
 const imContainer = process.platform === 'darwin';
+// Eine exportierte Auswahl liefe sonst nur einen Teil der Suite.
+delete process.env.MOCHA_GREP;
 schritt(imContainer ? 'Tests (Linux-Container)' : 'Tests');
 lauf('npm', ['run', imContainer ? 'test:linux' : 'test']);
 gut('Tests durch');
