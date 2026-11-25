@@ -126,8 +126,18 @@ body.vscode-dark table tr:nth-child(2n) { background-color: #161b22; }
 @media print {
     body.markdown-body { max-width: none; padding: 0; font-size: 11pt; }
     .markdown-body pre,
-    .markdown-body table,
     .markdown-body blockquote,
     .markdown-body img { break-inside: avoid; }
+    /* A table taller than the rest of the page used to jump whole to the next one, leaving the page it
+       left empty: it breaks between rows now, repeats its header, and a heading stays with what follows. */
+    .markdown-body table { break-inside: auto; overflow: visible; }
+    .markdown-body tr { break-inside: avoid; }
+    .markdown-body thead { display: table-header-group; }
+    .markdown-body h1,
+    .markdown-body h2,
+    .markdown-body h3,
+    .markdown-body h4,
+    .markdown-body h5,
+    .markdown-body h6 { break-after: avoid; }
     .markdown-body a { color: inherit; }
 }

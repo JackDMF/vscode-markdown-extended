@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- PDF export: a long table now continues on the next page instead of jumping there whole (which left the page it skipped empty), its header row repeats on each page, and a heading stays with what follows it.
+
 ## v4.15.0 — Saving, Menus and the Clipboard
 
 - When another extension changes the file while the completion list is being asked for, the space you typed at a paragraph's end is now taken out of your paragraph — no longer out of a paragraph above that reads the same, and also when paragraphs were removed above and added below. Where the change leaves it unclear which of two identical paragraphs is yours, the space stays in the file instead.
