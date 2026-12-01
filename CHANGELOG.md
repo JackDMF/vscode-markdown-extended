@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings descriptions are English only: the partial Simplified Chinese translation (55 of 64 settings) is removed, and VS Code shows the English text in every display language.
 - PDF export: a long table now continues on the next page instead of jumping there whole (which left the page it skipped empty), its header row repeats on each page, and a heading stays with what follows it.
 
 ## v4.15.0 — Saving, Menus and the Clipboard
