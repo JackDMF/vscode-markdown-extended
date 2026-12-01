@@ -192,7 +192,7 @@ The export files are organized in `out` directory in the root of workspace folde
 Configure exports in **Settings** (search "Markdown Extended"). Settings are grouped under **pdf**, **image**, **export**, **plugins**, and **toc**. Highlights:
 
 - `markdownExtended.export.theme` — `light`, `dark`, or `auto` (follows your VS Code theme; default)
-- `markdownExtended.export.defaultStyles` — apply a built-in accessible base stylesheet to exports. `true` (default): **skipped when you set your own `markdown.styles`**; `"always"`: applied first, with your `markdown.styles` after it so your rules win; `false`: never
+- `markdownExtended.export.defaultStyles` — apply a built-in accessible base stylesheet to exports. `true` (default): **skipped when you set your own `markdown.styles`**; `"always"`: applied in a cascade layer under your `markdown.styles`, so your rules win whatever their specificity; `false`: never
 - `markdownExtended.export.embedFiles` — which files the document names an export and **Copy HTML** / **Copy HTML & Styles** copy in: its images, the stylesheets it links with `<link>`, and the fonts and images those stylesheets name with `url()`. `workspace` (default) embeds only files whose real path lies in a workspace folder, or in the document's folder when it lies in none — the folders the Visual Editor shows its images from; a symlink or junction leading out is followed, but its target is not embedded, and a broad document folder (a drive's root, your home folder) makes `workspace` broad. `machine` embeds any readable file of a type that can be embedded; `none` embeds no file the document names and leaves every local address as written. `markdown.styles` and the styles other extensions contribute are configuration and are embedded in every mode. A network path as written (`\\host\share`) is never opened, nor a path a symlink or junction along which leads to one. Web images and stylesheets (`https://…`) are never downloaded: they are shown but not embedded, so an HTML export needs to be online to show them. What is left out is named, with the reason, in the *MDExtended* output panel. An untitled document has no folder of its own, so a relative path in it finds nothing
 - `markdownExtended.pdf.*` / `markdownExtended.image.*` — page format, margins, image quality, and more
 - `markdownExtended.pdf.locale` — the locale of the print date in the PDF header/footer templates (BCP 47, e.g. `de-DE`); empty follows VS Code's display language. The element you mark with class `date` is printed with class `print-date` instead
@@ -1214,7 +1214,8 @@ setting `markdown.styles` also switches off the built-in export theme (see
 `markdownExtended.export.defaultStyles`), so your file then owns the whole export
 appearance. To keep the built-in theme and only add a few rules of your own, set
 `"markdownExtended.export.defaultStyles": "always"`: the built-in stylesheet then
-loads first and your `markdown.styles` after it, so your rules win.
+goes into a cascade layer under your `markdown.styles`, so your rules win whatever
+their specificity.
 
 Custom properties you can override. Declare the colours on `body`, **not** `:root` -
 custom properties inherit from the nearest ancestor that sets them, and the note
@@ -1571,8 +1572,8 @@ Two things to know before you set `markdown.styles`:
   Bootstrap 3 spells it `col-sm-6`/`col-xs-6`, and Bootstrap 4 removed the `-xs`
   infix altogether. A snippet copied from the wrong major version silently
   produces full-width rows instead of columns.
-- **Setting `markdown.styles` switches off the built-in export theme.**
-  `markdownExtended.export.defaultStyles` applies only when you have *not* set
+- **By default, setting `markdown.styles` switches off the built-in export theme.**
+  `markdownExtended.export.defaultStyles` by default applies only when you have *not* set
   your own styles, so your CSS then owns the entire export appearance — including
   the base typography and light/dark colors the built-in sheet would otherwise
   provide. Set it to `"always"` to keep the built-in sheet under your own rules.

@@ -50,7 +50,8 @@
  * Add your own CSS to the "markdown.styles" setting; it loads after this file
  * and wins. Note that, by default, setting "markdown.styles" also disables the
  * built-in export theme (see `markdownExtended.export.defaultStyles`, whose value
- * "always" keeps it under your rules), so your file then owns the whole export
+ * "always" puts the theme in a cascade layer under your rules, so they win
+ * whatever their specificity), so your file then owns the whole export
  * appearance.
  *
  *   "markdown.styles": ["./my-custom-styles.css"]

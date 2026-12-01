@@ -6,12 +6,17 @@ import { cssFileToDataUri, fileToDataUri, UNRESTRICTED } from '../common/dataUri
  * create contribute item of given file
  * @param file file to read
  * @param isStyle specifies the file is style or not
+ * @param layer for a style: the name of the cascade layer to put the sheet in,
+ * so that every unlayered rule of the page wins over it whatever its
+ * specificity. Left out, the sheet is a plain `<link>`, as it always was.
  */
-export function readContributeFile(file: string, isStyle: boolean): string {
+export function readContributeFile(file: string, isStyle: boolean, layer?: string): string {
     if (!fs.existsSync(file))
         {return "";}
     const cmt = `<!-- ${path.basename(file)} -->\n`;
     // A configured or contributed stylesheet is configuration, embedded in every mode.
+    if (isStyle && layer)
+        {return cmt + `<style>@import url("${cssFileToDataUri(file, UNRESTRICTED)}") layer(${layer});</style>`;}
     if (isStyle)
         {return cmt + `<link rel="stylesheet" type="text/css" href="${cssFileToDataUri(file, UNRESTRICTED)}"/>`;}
     return cmt + `<script type="text/javascript" src="${fileToDataUri(file)}"/></script>`;

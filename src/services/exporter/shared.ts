@@ -124,32 +124,41 @@ function getStyles(uri: vscode.Uri, injectStyle?: string): string {
     styles.push(...layerDefaultAndUserStyles(
         Config.instance.scoped(uri).exportDefaultStyles,
         user,
-        () => readContributeFile(
-            ExtensionContext.current.vsContext.asAbsolutePath('styles/markdown-extended-default.css'), true),
+        layer => readContributeFile(
+            ExtensionContext.current.vsContext.asAbsolutePath('styles/markdown-extended-default.css'), true, layer),
     ));
     styles.push("");
     return styles.join('\n');
 }
 
+/** The cascade layer the built-in sheet is put in under `always`. */
+export const DEFAULT_STYLES_LAYER = 'markdown-extended-default';
+
 /**
  * The built-in base stylesheet and the user's `markdown.styles` as the lines the
- * page carries. The built-in sheet always comes first, so any rule of the user's
- * wins over it. By default (`auto`) it is a *fallback*, used only when the user
- * has NOT provided their own `markdown.styles`: then their CSS fully controls the
- * export and we stay out of the way (our body layout/theme rules would fight a
- * custom stylesheet). `always` is the user's choice to keep it under their own
- * rules; `never` leaves it out. Set via `markdownExtended.export.defaultStyles`.
+ * page carries. The built-in sheet always comes first. By default (`auto`) it is
+ * a *fallback*, used only when the user has NOT provided their own
+ * `markdown.styles`: then their CSS fully controls the export and we stay out of
+ * the way (our body layout/theme rules would fight a custom stylesheet).
+ * `always` is the user's choice to keep it under their own rules: the sheet goes
+ * into a cascade layer, and a layer loses against every unlayered rule whatever
+ * its specificity, so the user's plain `body {}` or `a {}` wins over the sheet's
+ * `body.markdown-body` or `body.vscode-light a` (source order alone would not
+ * decide that). `never` leaves it out. Set via
+ * `markdownExtended.export.defaultStyles`.
  *
- * @param readDefault reads the built-in sheet; only called when it is applied
+ * @param readDefault reads the built-in sheet, in the named cascade layer when
+ * one is given; only called when the sheet is applied, and given no layer
+ * unless the mode is `always`, so the other modes stay exactly as they were
  */
 export function layerDefaultAndUserStyles(
     mode: DefaultStylesMode,
     user: string,
-    readDefault: () => string,
+    readDefault: (layer?: string) => string,
 ): string[] {
     const lines: string[] = [];
     if (mode === 'always' || (mode === 'auto' && !user)) {
-        const defaultStyles = readDefault();
+        const defaultStyles = mode === 'always' ? readDefault(DEFAULT_STYLES_LAYER) : readDefault();
         if (defaultStyles) {
             lines.push("");
             lines.push("<!-- markdown-extended default styles start -->");

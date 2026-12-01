@@ -253,8 +253,14 @@ suite('resolveDefaultStyles', () => {
         assert.strictEqual(resolveDefaultStyles('always'), 'always');
     });
 
+    test('"always" in any case and with stray spaces is always, as embedFiles reads its values', () => {
+        for (const value of ['Always', 'ALWAYS', ' always ', '\talways\n']) {
+            assert.strictEqual(resolveDefaultStyles(value), 'always', JSON.stringify(value));
+        }
+    });
+
     test('a value nobody defined behaves like the default true', () => {
-        for (const value of ['yes', 'Always', '', 'false', 'never', 'auto', 0, 1, null, {}, []]) {
+        for (const value of ['yes', '', 'false', 'never', 'auto', 0, 1, null, {}, []]) {
             assert.strictEqual(resolveDefaultStyles(value), 'auto', JSON.stringify(value));
         }
     });

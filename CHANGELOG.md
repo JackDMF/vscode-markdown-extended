@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Export: `markdownExtended.export.defaultStyles` accepts `"always"`: the built-in export stylesheet is then applied first and your `markdown.styles` after it, so a few rules of your own no longer cost you the built-in look; `true` (the default) and `false` behave as before.
+- Export: `markdownExtended.export.defaultStyles` accepts `"always"`: the built-in export stylesheet then goes into a cascade layer under your `markdown.styles`, so your rules win whatever their specificity and a few rules of your own no longer cost you the built-in look; `true` (the default) and `false` behave as before.
 - PDF export: a long table now continues on the next page instead of jumping there whole (which left the page it skipped empty), its header row repeats on each page, and a heading stays with what follows it.
 
 ## v4.15.0 — Saving, Menus and the Clipboard

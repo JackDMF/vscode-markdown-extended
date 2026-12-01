@@ -391,13 +391,14 @@ export function resolveExportTheme(value: string | undefined, isDark: boolean): 
 export type DefaultStylesMode = 'auto' | 'always' | 'never';
 
 /**
- * `markdownExtended.export.defaultStyles` as read: `"always"` and `false` mean
- * what they say, and anything else, `true` and the unset default included,
- * is `auto` - so a configuration written before `"always"` existed, or one
- * hand-edited to a value nobody defined, behaves as it always did.
+ * `markdownExtended.export.defaultStyles` as read: `"always"` (in any case, as
+ * `embedFiles` reads its values) and `false` mean what they say, and anything
+ * else, `true` and the unset default included, is `auto` - so a configuration
+ * written before `"always"` existed, or one hand-edited to a value nobody
+ * defined, behaves as it always did.
  */
 export function resolveDefaultStyles(value: unknown): DefaultStylesMode {
-    if (value === 'always') {
+    if (typeof value === 'string' && value.trim().toLowerCase() === 'always') {
         return 'always';
     }
     return value === false ? 'never' : 'auto';
