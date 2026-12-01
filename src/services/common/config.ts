@@ -10,7 +10,7 @@ import { EMBED_FILES, EmbedFiles } from './dataUri';
 /** Export settings resolved for one document — see Config.scoped(). */
 export interface ScopedExportConfig {
     exportOutDirName: string;
-    exportDefaultStyles: boolean;
+    exportDefaultStyles: DefaultStylesMode;
     exportTheme: 'light' | 'dark';
     /** `markdownExtended.pdf.locale`: the print date's locale; empty for VS Code's language. */
     pdfLocale: string;
@@ -178,12 +178,12 @@ export class Config extends ConfigReader {
     }
 
     /**
-     * Whether to apply the built-in accessible base stylesheet to exports.
+     * When to apply the built-in accessible base stylesheet to exports.
      * Layered beneath the user's own `markdown.styles`, so user CSS wins.
      *
-     * @returns true unless explicitly disabled
+     * @returns `auto` (only without `markdown.styles`) unless set to `always` or `never`
      */
-    get exportDefaultStyles(): boolean {
+    get exportDefaultStyles(): DefaultStylesMode {
         return this.scoped().exportDefaultStyles;
     }
 
@@ -207,7 +207,7 @@ export class Config extends ConfigReader {
             || kind === vscode.ColorThemeKind.HighContrast;
         return {
             exportOutDirName: read<string>('export.outDirName', 'exportOutDirName'),
-            exportDefaultStyles: conf.get<boolean>('export.defaultStyles') !== false,
+            exportDefaultStyles: resolveDefaultStyles(conf.get<unknown>('export.defaultStyles')),
             exportTheme: resolveExportTheme(read<string>('export.theme', 'exportTheme'), isDark),
             pdfLocale: conf.get<string>('pdf.locale') ?? '',
             exportEmbedFiles: embedFiles(conf.get<string>('export.embedFiles')),
@@ -382,6 +382,25 @@ export function resolveExportTheme(value: string | undefined, isDark: boolean): 
         default:
             return 'light';
     }
+}
+
+/**
+ * When the built-in export stylesheet applies: `auto` only without the user's
+ * own `markdown.styles`, `always` before them, `never` not at all.
+ */
+export type DefaultStylesMode = 'auto' | 'always' | 'never';
+
+/**
+ * `markdownExtended.export.defaultStyles` as read: `"always"` and `false` mean
+ * what they say, and anything else, `true` and the unset default included,
+ * is `auto` - so a configuration written before `"always"` existed, or one
+ * hand-edited to a value nobody defined, behaves as it always did.
+ */
+export function resolveDefaultStyles(value: unknown): DefaultStylesMode {
+    if (value === 'always') {
+        return 'always';
+    }
+    return value === false ? 'never' : 'auto';
 }
 
 /**

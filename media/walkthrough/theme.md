@@ -3,7 +3,7 @@
 **Export appearance**
 
 - `markdownExtended.export.theme` — `light` (default), `dark`, or `auto` (follow your active VS Code theme).
-- `markdownExtended.export.defaultStyles` — a built-in, accessible base stylesheet, applied **only when you haven't set your own** `markdown.styles`.
+- `markdownExtended.export.defaultStyles` — a built-in, accessible base stylesheet, applied **only when you haven't set your own** `markdown.styles` — unless you set it to `"always"`, which applies it first and your `markdown.styles` after it.
 - `markdown.styles` (built-in VS Code setting) — point it at your own CSS to fully control exports. A local file is inlined into every export; an `https://` URL is linked instead, so the export then needs that URL to be reachable.
 
 **Editor highlighting**

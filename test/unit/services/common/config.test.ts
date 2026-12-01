@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 import * as sinon from 'sinon';
-import { Config, resolveExportTheme } from '../../../../src/services/common/config';
+import { Config, resolveDefaultStyles, resolveExportTheme } from '../../../../src/services/common/config';
 
 /**
  * Build a mock WorkspaceConfiguration backed by a value map, supporting the
@@ -227,12 +227,35 @@ suite('Config Tests', () => {
         assert.strictEqual(config.pdfFormat, 'Ledger', 'new grouped key wins over legacy');
     });
 
-    test('exportDefaultStyles is on by default and can be disabled', () => {
+    test('exportDefaultStyles is auto by default, never when disabled, always when asked', () => {
         getConfigurationStub.withArgs('markdownExtended').returns(mockConf({}));
-        assert.strictEqual(config.exportDefaultStyles, true, 'defaults on when unset');
+        assert.strictEqual(config.exportDefaultStyles, 'auto', 'unset is the default: only without markdown.styles');
+
+        getConfigurationStub.withArgs('markdownExtended')
+            .returns(mockConf({ 'export.defaultStyles': true }));
+        assert.strictEqual(config.exportDefaultStyles, 'auto', 'true keeps its meaning');
 
         getConfigurationStub.withArgs('markdownExtended')
             .returns(mockConf({ 'export.defaultStyles': false }));
-        assert.strictEqual(config.exportDefaultStyles, false, 'can be turned off');
+        assert.strictEqual(config.exportDefaultStyles, 'never', 'can be turned off');
+
+        getConfigurationStub.withArgs('markdownExtended')
+            .returns(mockConf({ 'export.defaultStyles': 'always' }));
+        assert.strictEqual(config.exportDefaultStyles, 'always', 'can be kept under the user styles');
+    });
+});
+
+suite('resolveDefaultStyles', () => {
+    test('true and unset are auto, false is never, "always" is always', () => {
+        assert.strictEqual(resolveDefaultStyles(true), 'auto');
+        assert.strictEqual(resolveDefaultStyles(undefined), 'auto');
+        assert.strictEqual(resolveDefaultStyles(false), 'never');
+        assert.strictEqual(resolveDefaultStyles('always'), 'always');
+    });
+
+    test('a value nobody defined behaves like the default true', () => {
+        for (const value of ['yes', 'Always', '', 'false', 'never', 'auto', 0, 1, null, {}, []]) {
+            assert.strictEqual(resolveDefaultStyles(value), 'auto', JSON.stringify(value));
+        }
     });
 });
