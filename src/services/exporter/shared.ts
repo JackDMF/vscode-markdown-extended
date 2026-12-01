@@ -4,7 +4,7 @@ import { ExtensionContext } from '../common/extensionContext';
 import { MarkdownDocument } from '../common/markdownDocument';
 import { ContributesService } from '../contributes/contributesService';
 import { MarkdownItEnv } from '../common/interfaces';
-import { Config } from '../common/config';
+import { Config, DefaultStylesMode } from '../common/config';
 import { readContributeFile } from '../contributes/tools';
 import { slugBuilder } from '../../syntax/headingSlug';
 
@@ -119,30 +119,60 @@ function getStyles(uri: vscode.Uri, injectStyle?: string): string {
         styles.push(thirdParty);
         styles.push("<!-- third party styles end -->");
     }
-    // Built-in accessible base stylesheet (export only) — a *fallback* used only
-    // when the user has NOT provided their own `markdown.styles`. If they have,
-    // their CSS fully controls the export and we stay out of the way (otherwise our
-    // body layout/theme rules would fight a custom stylesheet). Toggle via
-    // `markdownExtended.export.defaultStyles`.
-    if (Config.instance.scoped(uri).exportDefaultStyles && !user) {
-        const cssPath = ExtensionContext.current.vsContext
-            .asAbsolutePath('styles/markdown-extended-default.css');
-        const defaultStyles = readContributeFile(cssPath, true);
+    // Built-in accessible base stylesheet (export only) and the user's own
+    // `markdown.styles`, in that order — see layerDefaultAndUserStyles.
+    styles.push(...layerDefaultAndUserStyles(
+        Config.instance.scoped(uri).exportDefaultStyles,
+        user,
+        layer => readContributeFile(
+            ExtensionContext.current.vsContext.asAbsolutePath('styles/markdown-extended-default.css'), true, layer),
+    ));
+    styles.push("");
+    return styles.join('\n');
+}
+
+/** The cascade layer the built-in sheet is put in under `always`. */
+export const DEFAULT_STYLES_LAYER = 'markdown-extended-default';
+
+/**
+ * The built-in base stylesheet and the user's `markdown.styles` as the lines the
+ * page carries. The built-in sheet always comes first. By default (`auto`) it is
+ * a *fallback*, used only when the user has NOT provided their own
+ * `markdown.styles`: then their CSS fully controls the export and we stay out of
+ * the way (our body layout/theme rules would fight a custom stylesheet).
+ * `always` is the user's choice to keep it under their own rules: the sheet goes
+ * into a cascade layer, and a layer loses against every unlayered rule whatever
+ * its specificity, so the user's plain `body {}` or `a {}` wins over the sheet's
+ * `body.markdown-body` or `body.vscode-light a` (source order alone would not
+ * decide that). `never` leaves it out. Set via
+ * `markdownExtended.export.defaultStyles`.
+ *
+ * @param readDefault reads the built-in sheet, in the named cascade layer when
+ * one is given; only called when the sheet is applied, and given no layer
+ * unless the mode is `always`, so the other modes stay exactly as they were
+ */
+export function layerDefaultAndUserStyles(
+    mode: DefaultStylesMode,
+    user: string,
+    readDefault: (layer?: string) => string,
+): string[] {
+    const lines: string[] = [];
+    if (mode === 'always' || (mode === 'auto' && !user)) {
+        const defaultStyles = mode === 'always' ? readDefault(DEFAULT_STYLES_LAYER) : readDefault();
         if (defaultStyles) {
-            styles.push("");
-            styles.push("<!-- markdown-extended default styles start -->");
-            styles.push(defaultStyles);
-            styles.push("<!-- markdown-extended default styles end -->");
+            lines.push("");
+            lines.push("<!-- markdown-extended default styles start -->");
+            lines.push(defaultStyles);
+            lines.push("<!-- markdown-extended default styles end -->");
         }
     }
     if (user) {
-        styles.push("");
-        styles.push("<!-- user styles start -->");
-        styles.push(user);
-        styles.push("<!-- user styles end -->");
+        lines.push("");
+        lines.push("<!-- user styles start -->");
+        lines.push(user);
+        lines.push("<!-- user styles end -->");
     }
-    styles.push("");
-    return styles.join('\n');
+    return lines;
 }
 function getScripts(): string {
     const scripts: string[] = [];

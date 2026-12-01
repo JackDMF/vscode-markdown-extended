@@ -351,8 +351,21 @@
           "restricted": true
         },
         "markdownExtended.export.defaultStyles": {
-          "type": "boolean",
+          "type": [
+            "boolean",
+            "string"
+          ],
           "default": true,
+          "enum": [
+            true,
+            false,
+            "always"
+          ],
+          "enumDescriptions": [
+            "%markdownExtended.configuration.exportDefaultStyles.auto%",
+            "%markdownExtended.configuration.exportDefaultStyles.never%",
+            "%markdownExtended.configuration.exportDefaultStyles.always%"
+          ],
           "description": "%markdownExtended.configuration.exportDefaultStyles%",
           "order": 4,
           "scope": "resource"
