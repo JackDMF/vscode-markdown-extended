@@ -1,10 +1,10 @@
 # Change Log
 
-## Unreleased
+## v4.16.0 — Export Styles You Control
 
-- Export: `markdownExtended.export.defaultStyles` accepts `"always"`: the built-in export stylesheet then goes into a cascade layer under your `markdown.styles`, so your rules win whatever their specificity and a few rules of your own no longer cost you the built-in look; `true` (the default) and `false` behave as before.
-- Settings descriptions are English only: the partial Simplified Chinese translation (55 of 64 settings) is removed, and VS Code shows the English text in every display language.
-- PDF export: a long table now continues on the next page instead of jumping there whole (which left the page it skipped empty), its header row repeats on each page, and a heading stays with what follows it.
+- Export: `markdownExtended.export.defaultStyles: "always"` keeps the built-in stylesheet beneath your `markdown.styles`, so your rules always win.
+- Settings descriptions are English only; the partial Simplified Chinese translation is removed.
+- PDF export: long tables continue across pages with a repeated header row, and headings stay with the text that follows.
 
 ## v4.15.0 — Saving, Menus and the Clipboard
 
