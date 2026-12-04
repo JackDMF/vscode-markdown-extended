@@ -404,7 +404,9 @@ export class CompletionController {
             return null;
         }
         const key = insertKey(chosen.item);
-        const match = (list?.items ?? []).find(i => labelOf(i) === labelOf(chosen.item) && insertKey(i) === key);
+        // A word of the document with the same label and text is not the provider's item (`isWordSuggestion`).
+        const chosenWord = isWordSuggestion(chosen.item);
+        const match = (list?.items ?? []).find(i => labelOf(i) === labelOf(chosen.item) && insertKey(i) === key && (chosenWord || !isWordSuggestion(i)));
         return match ? { edits: match.additionalTextEdits ?? [], command: match.command, now: true } : fallback;
     }
 

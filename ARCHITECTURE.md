@@ -2559,7 +2559,7 @@ running to the caret the page sent, as the text editor's replace range grows as 
 The caret anchors it, not a common prefix and suffix of the two texts: a typed character
 equal to the one after the range would put such a diff after the range. VS Code resolves
 only the first 20 items of an answer; an item further down is asked for again at accept
-time, resolving up to it, and found by its label and what it inserts, for its
+time, resolving up to it, and found by its label and what it inserts (a word-based item never stands in for a provider's), for its
 `additionalTextEdits` and command. The item's range and its additional edits (one
 overlapping the range refuses the item) go into one `WorkspaceEdit`, line breaks in the
 document's own ending; then the session posts the document (`repost`, from inside the

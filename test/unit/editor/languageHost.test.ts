@@ -621,6 +621,40 @@ suite('Editor host: completion, diagnostics and hover', () => {
         await reset();
     });
 
+    test('asked again at accept time, a word of the document with the chosen item\'s label and text is not taken for it', async function () {
+        this.timeout(10000);
+        let calls = 0;
+        answers.set('vscode.executeCompletionItemProvider', () => {
+            calls++;
+            const fillers = Array.from({ length: 25 }, (_, k) => {
+                const item = new vscode.CompletionItem(`Item ${k}`, vscode.CompletionItemKind.Reference);
+                item.sortText = `b${String(k).padStart(2, '0')}`;
+                return item;
+            });
+            // The provider's 26th item, listed first by its sortText.
+            const book = new vscode.CompletionItem('Mose', vscode.CompletionItemKind.Reference);
+            book.range = new vscode.Range(2, 4, 2, 8);
+            book.sortText = 'a';
+            if (calls === 1) {
+                return new vscode.CompletionList([...fillers, book]);
+            }
+            book.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(4, 0), 'Resolved: ')];
+            // Asked again, VS Code's words come first: one reads "Mose" too.
+            const word = new vscode.CompletionItem('Mose', vscode.CompletionItemKind.Text);
+            word.insertText = 'Mose';
+            word.sortText = 'Mose';
+            return new vscode.CompletionList([word, ...fillers, book]);
+        });
+        webview.send({ type: 'complete', requestId: 35, baseVersion: version(), position: { line: 2, character: 8 }, manual: true });
+        const answer = await until(() => webview.last('completions', m => m.requestId === 35), 8000);
+        assert.strictEqual(answer?.items[0].label, 'Mose');
+        webview.send({ type: 'applyCompletion', requestId: 35, index: 0, baseVersion: version(), position: { line: 2, character: 8 } });
+        assert.ok(await until(() => webview.last('completionApplied', m => m.requestId === 35), 8000));
+        assert.strictEqual(calls, 2, 'asked again at accept time');
+        assert.strictEqual(document.getText(), SOURCE.replace('See FRS- for', 'See Mose for').replace('A second', 'Resolved: A second'), 'the provider\'s item, with its additional edit');
+        await reset();
+    });
+
     test('the count\'s click shows the Problems view', async function () {
         this.timeout(10000);
         webview.send({ type: 'showProblems' });

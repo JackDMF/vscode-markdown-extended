@@ -602,6 +602,7 @@ class CaretCompletion implements PluginView {
             return;
         }
         if (this.inFlight) {
+            // The newest question wins: a Ctrl+Space waiting here is replaced by a character typed after it, as typing goes on.
             this.queued = { trigger, manual };
             return;
         }
