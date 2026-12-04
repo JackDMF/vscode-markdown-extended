@@ -423,6 +423,8 @@ suite('Editor completion with a provider of VS Code\'s (e2e)', () => {
         await withWords(async () => {
             await toSiehe();
             const before = bridge.sent.length;
+            // Documentation, not proof of the filter: a provider of the Markdown group answers here, so VS Code
+            // never asks the word-based one (it is in the last group asked) — this half passes without the filter too.
             await page.keyboard.type(' 1. ');
             await page.waitForSelector('.mep-caret-completions .mep-completion');
             assert.deepStrictEqual(await rows(), BOOKS, 'a provider\'s own items after a space, no words beside them');
@@ -446,13 +448,14 @@ suite('Editor completion with a provider of VS Code\'s (e2e)', () => {
         });
     });
 
-    test('word-based suggestions on: a letter in an incomplete list a typed character opened asks again, still without the words', async function () {
+    test('word-based suggestions on: a letter in an incomplete list a typed character opened, which no Markdown provider answers, lists no words', async function () {
         this.timeout(30000);
         await open(this, 'off');
-        // A provider of its own on ":", its list incomplete: every letter asks again.
+        // A provider of its own on ":", its list incomplete: every letter asks again. It answers ":" and ":K…" only —
+        // so after ":j" no provider of the Markdown group answers, and VS Code goes on to the word-based one.
         const chapters = vscode.languages.registerCompletionItemProvider({ language: 'markdown' }, {
             provideCompletionItems(document, position) {
-                const m = /:(\p{L}*)$/u.exec(document.lineAt(position.line).text.slice(0, position.character));
+                const m = /:(K\p{L}*)?$/u.exec(document.lineAt(position.line).text.slice(0, position.character));
                 if (!m) {
                     return undefined;
                 }
@@ -464,20 +467,23 @@ suite('Editor completion with a provider of VS Code\'s (e2e)', () => {
         try {
             await withWords(async () => {
                 await toSiehe();
-                const before = bridge.sent.length;
                 await page.keyboard.type(':');
                 await page.waitForSelector('.mep-caret-completions .mep-completion');
-                assert.ok((await rows()).includes('Kapitel'), 'the provider\'s own item');
+                assert.deepStrictEqual(await rows(), ['Kapitel'], 'the provider\'s own item, no words beside it');
                 const letter = bridge.sent.length;
-                await page.keyboard.type('K');
+                // "j": in no snippet's prefix either (Markdown's own "quote" answers "q"), so only the words could answer.
+                await page.keyboard.type('j');
                 await until(() => (answersSince(letter).length > 0 ? true : undefined), 'the question asked again');
                 await settled();
-                const all = answersSince(before);
-                assert.ok(all.length >= 2, `asked again: ${all.length}`);
-                // Asked again with no trigger, VS Code asks every provider as for Ctrl+Space (snippets too); the words stay out.
-                assert.ok(all.every(m => m.items.some(i => i.label === 'Kapitel')), `the provider's item in every answer: ${JSON.stringify(all.map(m => m.items.map(i => i.label)))}`);
-                assert.ok(all.every(m => m.items.every(i => i.kind !== 'text')), `no word of the document in any answer: ${JSON.stringify(all.map(m => m.items.map(i => [i.label, i.kind])))}`);
-                assert.ok((await rows()).includes('Kapitel'));
+                const again = answersSince(letter);
+                assert.deepStrictEqual(again.map(m => m.items), again.map(() => []), `nothing but the document's words: nothing — ${JSON.stringify(again.map(m => m.items.map(i => [i.label, i.kind])))}`);
+                assert.strictEqual(await page.$('.mep-caret-completions .mep-completion'), null, 'no list');
+                // The same question put to VS Code directly (asked again: no trigger): it does answer with the words.
+                assert.strictEqual(textDocument.lineAt(2).text, 'Siehe:j');
+                const direct = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', textDocument.uri, new vscode.Position(2, 'Siehe:j'.length));
+                const words = direct.items.filter(isWordSuggestion).map(i => i.label);
+                assert.ok(words.includes('paragraph') && words.includes('Intro'), `VS Code answers with the words: ${JSON.stringify(direct.items.map(i => [i.label, i.kind]))}`);
+                assert.ok(direct.items.filter(i => i.kind === vscode.CompletionItemKind.Text).every(isWordSuggestion), 'every Text item VS Code answers here reads as a word-based one');
                 await page.keyboard.press('Escape');
             });
         } finally {
