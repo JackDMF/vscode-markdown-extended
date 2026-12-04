@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- In the Visual Editor, typing a space or a punctuation mark no longer opens a list of words from the document (VS Code's word-based suggestions); Ctrl+Space still lists them, as in the text editor. Suggestions from extensions — the Studienhilfe's books after "1. ", the built-in Markdown's paths — come as before.
+
 ## v4.16.0 — Export Styles You Control
 
 - Export: `markdownExtended.export.defaultStyles: "always"` keeps the built-in stylesheet beneath your `markdown.styles`, so your rules always win.

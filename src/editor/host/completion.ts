@@ -189,10 +189,51 @@ export interface OrderedItem {
     k: number;
 }
 
-/** The items as the page lists them: VS Code's order for an empty word — `sortText`, else the label — capped. */
-export function orderedItems(items: readonly vscode.CompletionItem[]): OrderedItem[] {
+/**
+ * Whether an item is one of VS Code's word-based suggestions
+ * (`editor.wordBasedSuggestions`): the words of the document — or of the open
+ * ones — that the workbench's own provider (`WordBasedCompletionItemProvider`,
+ * `_debugDisplayName` `wordbasedCompletions`) answers with whenever no provider
+ * of the language does. Its items carry nothing but a word (VS Code 1.145's
+ * bundle: `{ kind: Text, label: w, insertText: w, range: { insert, replace } }`);
+ * `provideSuggestionItems` then gives every item without a `sortText` its label
+ * as one. So: kind `Text`, the word as a plain label and as the text inserted,
+ * no `sortText` but the label, no detail, documentation, `filterText`, command
+ * or additional edits. `executeCompletionItemProvider` hands items without the
+ * provider they came from, so their shape is all there is to go by. The text
+ * editor never asks that provider on a trigger character — it asks only the
+ * providers registered for the character — but `executeCompletionItemProvider`
+ * asks every provider.
+ *
+ * The limit: another extension's item shaped the same — kind `Text`, a bare
+ * word and nothing else — reads as one too, and is left out of a list a typed
+ * character opens; one that says anything more about itself (a detail, a sort
+ * key of its own…) is kept. The Studienhilfe (`Reference`, `EnumMember`), the
+ * built-in Markdown (`File`, `Folder`, `Reference`…) and Markdown All in One
+ * answer with no `Text` items at all.
+ */
+export function isWordSuggestion(item: vscode.CompletionItem): boolean {
+    const insert = item.insertText;
+    return item.kind === vscode.CompletionItemKind.Text
+        && typeof item.label === 'string'
+        && (insert === undefined || insert === item.label)
+        && item.detail === undefined
+        && item.documentation === undefined
+        && (item.sortText === undefined || item.sortText === item.label)
+        && item.filterText === undefined
+        && item.command === undefined
+        && (item.additionalTextEdits?.length ?? 0) === 0;
+}
+
+/**
+ * The items as the page lists them: VS Code's order for an empty word —
+ * `sortText`, else the label — capped; those `keep` refuses are left out before
+ * the cap. `k` stays the item's place in the provider's answer.
+ */
+export function orderedItems(items: readonly vscode.CompletionItem[], keep: (item: vscode.CompletionItem) => boolean = () => true): OrderedItem[] {
     return items
         .map((item, k) => ({ item, k, key: item.sortText ?? labelOf(item) }))
+        .filter(o => keep(o.item))
         .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.k - b.k))
         .slice(0, COMPLETION_CAP)
         .map(({ item, k }) => ({ item, k }));
@@ -280,12 +321,17 @@ export class CompletionController {
         return baseVersion === this.host.postedVersion() && this.host.port.pageHolds(this.host.port.document.getText());
     }
 
-    /** Answer `complete`: never throws, always answers, if only with nothing. */
-    async answer(requestId: number, baseVersion: number, position: SourcePosition, triggerCharacter: string | undefined): Promise<void> {
+    /**
+     * Answer `complete`: never throws, always answers, if only with nothing.
+     * `manual` is a list asked for by hand (`Ctrl+Space`): only that one lists
+     * VS Code's word-based suggestions, as the text editor's does — a list a
+     * typed character opens leaves them out (`isWordSuggestion`).
+     */
+    async answer(requestId: number, baseVersion: number, position: SourcePosition, triggerCharacter: string | undefined, manual = false): Promise<void> {
         let items: CompletionEntry[] = [];
         let incomplete = false;
         try {
-            const result = await this.complete(requestId, baseVersion, position, triggerCharacter);
+            const result = await this.complete(requestId, baseVersion, position, triggerCharacter, manual);
             items = result.items;
             incomplete = result.incomplete;
         } catch (error) {
@@ -294,7 +340,7 @@ export class CompletionController {
         await this.host.send({ type: 'completions', requestId, version: baseVersion, items, incomplete });
     }
 
-    private async complete(requestId: number, baseVersion: number, position: SourcePosition, triggerCharacter: string | undefined): Promise<{ items: CompletionEntry[]; incomplete: boolean }> {
+    private async complete(requestId: number, baseVersion: number, position: SourcePosition, triggerCharacter: string | undefined, manual: boolean): Promise<{ items: CompletionEntry[]; incomplete: boolean }> {
         const none = { items: [], incomplete: false };
         if (!this.current(baseVersion)) {
             return none;
@@ -312,7 +358,9 @@ export class CompletionController {
             return none;
         }
         this.latestAnswered = requestId;
-        const items = orderedItems(list?.items ?? []).map(o => ({ ...o, range: rangeOf(o.item, document, at) }));
+        // Typed, not asked for by hand: no words of the document (`isWordSuggestion`); nothing else left closes the list.
+        const keep = manual ? undefined : (item: vscode.CompletionItem) => !isWordSuggestion(item);
+        const items = orderedItems(list?.items ?? [], keep).map(o => ({ ...o, range: rangeOf(o.item, document, at) }));
         this.offered = { requestId, version, text, position: at, trigger, items };
         return { items: items.map(o => completionEntry(o.item, o.range)), incomplete: list?.isIncomplete === true };
     }

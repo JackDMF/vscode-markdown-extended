@@ -78,7 +78,7 @@ export class LanguageFeatures implements vscode.Disposable {
                 // In the queue, behind the edit the page flushed before asking;
                 // the providers are not waited for there.
                 this.host.enqueue(async () => {
-                    void this.completion.answer(msg.requestId, msg.baseVersion, msg.position, msg.triggerCharacter);
+                    void this.completion.answer(msg.requestId, msg.baseVersion, msg.position, msg.triggerCharacter, msg.manual === true);
                 });
                 break;
             case 'applyCompletion':

@@ -117,6 +117,7 @@ suite('Editor completion, diagnostics and hover (e2e)', () => {
         await page.keyboard.type('RS-');
         const asked = await waitFor('complete', before);
         assert.strictEqual(asked.triggerCharacter, '-');
+        assert.strictEqual(asked.manual, undefined, 'a character typed: not asked for by hand');
         assert.strictEqual(asked.baseVersion, version);
         assert.deepStrictEqual(asked.position, { line: 2, character: LINE_2.length + 5 });
         const types = (await posted()).slice(before).map(m => m.type);
@@ -201,13 +202,47 @@ suite('Editor completion, diagnostics and hover (e2e)', () => {
         await page.keyboard.up('Control');
         const asked = await waitFor('complete', before);
         assert.strictEqual(asked.triggerCharacter, undefined);
+        assert.strictEqual(asked.manual, true, 'asked for by hand: the host keeps VS Code\'s word-based suggestions');
         const at = { line: 2, character: LINE_2.length };
-        await send({ type: 'completions', requestId: asked.requestId, version, incomplete: false, items: [{ label: 'one', insertText: 'one', range: { start: at, end: at } }] });
+        await send({ type: 'completions', requestId: asked.requestId, version, incomplete: true, items: [{ label: 'one', insertText: 'one', range: { start: at, end: at } }] });
         await page.waitForSelector('.mep-caret-completions');
+        // A letter in a list a provider said is incomplete asks again — as the list was asked for.
+        const beforeLetter = await count();
+        await page.keyboard.type('o');
+        const again = await waitFor('complete', beforeLetter);
+        assert.deepStrictEqual([again.triggerCharacter, again.manual], [undefined, true], 'asked again for a list asked for by hand: by hand');
+        await send({ type: 'completions', requestId: again.requestId, version, incomplete: false, items: [{ label: 'one', insertText: 'one', range: { start: at, end: { line: 2, character: LINE_2.length + 1 } } }] });
+        await page.waitForSelector('.mep-caret-completions .mep-completion');
         await page.keyboard.press('Escape');
         assert.strictEqual(await page.$('.mep-caret-completions'), null);
         await delay(100);
         assert.ok(!(await posted()).slice(before).some(m => m.type === 'applyCompletion'));
+        await page.keyboard.press('Backspace');
+        await settle();
+    });
+
+    test('a letter in an incomplete list a typed character opened asks again as typed, not by hand', async function () {
+        this.timeout(20000);
+        await showText(SOURCE);
+        await page.waitForFunction(t => document.querySelector('.ProseMirror > p')?.textContent === t, {}, LINE_2);
+        await page.click('.ProseMirror > p');
+        await page.keyboard.press('End');
+        const before = await count();
+        await page.keyboard.type(':');
+        const asked = await waitFor('complete', before);
+        assert.deepStrictEqual([asked.triggerCharacter, asked.manual], [':', undefined]);
+        const at = { line: 2, character: LINE_2.length + 1 };
+        await send({ type: 'completions', requestId: asked.requestId, version, incomplete: true, items: [{ label: 'smile', insertText: 'smile', kind: 'enummember', range: { start: at, end: at } }] });
+        await page.waitForSelector('.mep-caret-completions .mep-completion');
+        const beforeLetter = await count();
+        await page.keyboard.type('s');
+        const again = await waitFor('complete', beforeLetter);
+        assert.deepStrictEqual([again.triggerCharacter, again.manual], [undefined, undefined], 'asked again for a list a character opened: no words of the document');
+        await send({ type: 'completions', requestId: again.requestId, version, incomplete: false, items: [] });
+        await page.waitForFunction(() => document.querySelector('.mep-caret-completions') === null);
+        await page.keyboard.press('Backspace');
+        await page.keyboard.press('Backspace');
+        await settle();
     });
 
     test('an answer to an older question, or for another document, opens nothing', async function () {

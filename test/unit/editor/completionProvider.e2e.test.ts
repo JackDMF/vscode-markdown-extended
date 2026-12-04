@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as puppeteer from 'puppeteer';
 import * as vscode from 'vscode';
+import { isWordSuggestion } from '../../../src/editor/host/completion';
 import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { SessionWebview, VisualEditorSession } from '../../../src/editor/host/session';
 import { AcceptOnEnter, HostMessage, WebviewMessage } from '../../../src/editor/protocol';
@@ -371,5 +372,116 @@ suite('Editor completion with a provider of VS Code\'s (e2e)', () => {
         await settled();
         assert.deepStrictEqual(await paragraphs(), ['Intro paragraph.', 'Siehe 1. Mose 1. Samuel', '', 'Last paragraph.'], 'accepting would change nothing: Enter is the new line');
         assert.strictEqual((await (editor as EditorPage).posted()).filter(m => m.type === 'applyCompletion').length, 1, 'only the first Enter accepted');
+    });
+
+    /** The host's answers sent since `from`. */
+    const answersSince = (from: number) => bridge.sent.slice(from).filter((m): m is Extract<HostMessage, { type: 'completions' }> => m.type === 'completions');
+    /** VS Code's word-based suggestions on for Markdown while `body` runs — VS Code's default, off in the rest of this suite. */
+    const withWords = async (body: () => Promise<void>) => {
+        await markdownEditor().update('wordBasedSuggestions', 'currentDocument', vscode.ConfigurationTarget.Global, true);
+        try {
+            await body();
+        } finally {
+            await markdownEditor().update('wordBasedSuggestions', 'off', vscode.ConfigurationTarget.Global, true);
+        }
+    };
+
+    test('word-based suggestions on: a space typed mid-sentence or at a paragraph\'s end opens no list of the document\'s words', async function () {
+        this.timeout(30000);
+        await open(this, 'off');
+        await withWords(async () => {
+            await toSiehe();
+            await page.keyboard.press('Home');
+            const before = bridge.sent.length;
+            await page.keyboard.type('Dann, ');
+            await until(() => asked.find(a => a.before === 'Dann, ' && a.triggerCharacter === ' '), 'the space asks VS Code');
+            await until(() => (answersSince(before).length > 0 ? true : undefined), 'the host\'s answer');
+            await settled();
+            assert.deepStrictEqual(answersSince(before).map(m => m.items), answersSince(before).map(() => []), 'nothing but the document\'s words: nothing');
+            assert.strictEqual(await page.$('.mep-caret-completions'), null, 'no list mid-sentence');
+            // The same question put to VS Code directly: its word-based provider does answer it, with the document's words.
+            const direct = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', textDocument.uri, new vscode.Position(2, 'Dann, '.length), ' ');
+            const words = direct.items.filter(isWordSuggestion).map(i => i.label);
+            assert.ok(words.includes('paragraph') && words.includes('Intro'), `VS Code answers with the words: ${JSON.stringify(direct.items.map(i => [i.label, i.kind]))}`);
+            assert.ok(direct.items.filter(i => i.kind === vscode.CompletionItemKind.Text).every(isWordSuggestion), 'every Text item VS Code answers here reads as a word-based one');
+
+            await page.keyboard.press('End');
+            const atEnd = bridge.sent.length;
+            await page.keyboard.type(' ');
+            await until(() => asked.find(a => a.before === 'Dann, Siehe '), 'the space at the paragraph\'s end reaches VS Code');
+            await until(() => (answersSince(atEnd).length > 0 ? true : undefined), 'the host\'s answer');
+            await settled();
+            assert.deepStrictEqual(answersSince(atEnd).map(m => m.items), answersSince(atEnd).map(() => []));
+            assert.strictEqual(await page.$('.mep-caret-completions'), null, 'no list at the paragraph\'s end');
+            assert.strictEqual(textDocument.getText(), 'Intro paragraph.\n\nDann, Siehe\n\nLast paragraph.\n');
+        });
+    });
+
+    test('word-based suggestions on: "1. " lists the books alone; Ctrl+Space lists the document\'s words, as VS Code\'s own list does', async function () {
+        this.timeout(30000);
+        await open(this, 'off');
+        await withWords(async () => {
+            await toSiehe();
+            const before = bridge.sent.length;
+            await page.keyboard.type(' 1. ');
+            await page.waitForSelector('.mep-caret-completions .mep-completion');
+            assert.deepStrictEqual(await rows(), BOOKS, 'a provider\'s own items after a space, no words beside them');
+            const books = answersSince(before).pop();
+            assert.deepStrictEqual(books?.items.map(i => i.kind), BOOKS.map(() => 'reference'));
+            await page.keyboard.press('Escape');
+            await settled();
+
+            const manual = bridge.sent.length;
+            // Ctrl, not ⌘, on every platform: VS Code's own key for suggestions (`completion.ts`).
+            await page.keyboard.down('Control');
+            await page.keyboard.press('Space');
+            await page.keyboard.up('Control');
+            await page.waitForSelector('.mep-caret-completions .mep-completion');
+            const listed = await rows();
+            assert.ok(['Intro', 'paragraph', 'Siehe', 'Last'].every(w => listed.includes(w)), `the document's words: ${JSON.stringify(listed)}`);
+            assert.ok(answersSince(manual).pop()?.items.some(i => i.kind === 'text'), 'asked for by hand: the word-based items kept');
+            await page.keyboard.press('Escape');
+            await settled();
+            assert.strictEqual(textDocument.getText(), 'Intro paragraph.\n\nSiehe 1.\n\nLast paragraph.\n', 'nothing accepted');
+        });
+    });
+
+    test('word-based suggestions on: a letter in an incomplete list a typed character opened asks again, still without the words', async function () {
+        this.timeout(30000);
+        await open(this, 'off');
+        // A provider of its own on ":", its list incomplete: every letter asks again.
+        const chapters = vscode.languages.registerCompletionItemProvider({ language: 'markdown' }, {
+            provideCompletionItems(document, position) {
+                const m = /:(\p{L}*)$/u.exec(document.lineAt(position.line).text.slice(0, position.character));
+                if (!m) {
+                    return undefined;
+                }
+                const item = new vscode.CompletionItem('Kapitel', vscode.CompletionItemKind.EnumMember);
+                item.range = new vscode.Range(position.line, m.index + 1, position.line, position.character);
+                return new vscode.CompletionList([item], true);
+            },
+        }, ':');
+        try {
+            await withWords(async () => {
+                await toSiehe();
+                const before = bridge.sent.length;
+                await page.keyboard.type(':');
+                await page.waitForSelector('.mep-caret-completions .mep-completion');
+                assert.ok((await rows()).includes('Kapitel'), 'the provider\'s own item');
+                const letter = bridge.sent.length;
+                await page.keyboard.type('K');
+                await until(() => (answersSince(letter).length > 0 ? true : undefined), 'the question asked again');
+                await settled();
+                const all = answersSince(before);
+                assert.ok(all.length >= 2, `asked again: ${all.length}`);
+                // Asked again with no trigger, VS Code asks every provider as for Ctrl+Space (snippets too); the words stay out.
+                assert.ok(all.every(m => m.items.some(i => i.label === 'Kapitel')), `the provider's item in every answer: ${JSON.stringify(all.map(m => m.items.map(i => i.label)))}`);
+                assert.ok(all.every(m => m.items.every(i => i.kind !== 'text')), `no word of the document in any answer: ${JSON.stringify(all.map(m => m.items.map(i => [i.label, i.kind])))}`);
+                assert.ok((await rows()).includes('Kapitel'));
+                await page.keyboard.press('Escape');
+            });
+        } finally {
+            chapters.dispose();
+        }
     });
 });

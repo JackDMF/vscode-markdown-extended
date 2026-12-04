@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { commandLinkAllowed, hoverParts, parseCommandLink, renderHoverParts } from '../../../src/editor/host/hover';
-import { acceptOnEnterOf, offsetIn, snippetText } from '../../../src/editor/host/completion';
+import { acceptOnEnterOf, isWordSuggestion, offsetIn, snippetText } from '../../../src/editor/host/completion';
 import { SessionWebview, VisualEditorSession } from '../../../src/editor/host/session';
 import { HostMessage, WebviewMessage } from '../../../src/editor/protocol';
 
@@ -95,6 +95,36 @@ suite('Editor language features: snippets and trusted command links', () => {
 
     test('acceptSuggestionOnEnter is read as VS Code reads it: the old booleans too, anything else its default', () => {
         assert.deepStrictEqual(['on', 'smart', 'off', true, false, undefined, 'never', 3].map(acceptOnEnterOf), ['on', 'smart', 'off', 'on', 'off', 'on', 'on', 'on']);
+    });
+
+    test('a word-based suggestion is a Text item carrying a bare word and nothing more; anything said about it keeps it', () => {
+        // As VS Code's own provider answers (`wordbasedCompletions`): kind Text, the word as label and insertion, a range.
+        const word = new vscode.CompletionItem('paragraph', vscode.CompletionItemKind.Text);
+        word.insertText = 'paragraph';
+        word.range = { inserting: new vscode.Range(0, 0, 0, 0), replacing: new vscode.Range(0, 0, 0, 0) };
+        assert.strictEqual(isWordSuggestion(word), true);
+        assert.strictEqual(isWordSuggestion(new vscode.CompletionItem('Intro', vscode.CompletionItemKind.Text)), true, 'no insertText: the label is inserted');
+        // VS Code gives every item without a sortText its label as one (`provideSuggestionItems`).
+        word.sortText = 'paragraph';
+        assert.strictEqual(isWordSuggestion(word), true, 'the label as its sortText: VS Code\'s default');
+        const described = (change: (item: vscode.CompletionItem) => void) => {
+            const item = new vscode.CompletionItem('paragraph', vscode.CompletionItemKind.Text);
+            change(item);
+            return isWordSuggestion(item);
+        };
+        assert.deepStrictEqual([
+            described(i => { i.kind = vscode.CompletionItemKind.Reference; }),
+            described(i => { i.kind = undefined; }),
+            described(i => { i.label = { label: 'paragraph', description: 'Absatz' }; }),
+            described(i => { i.insertText = 'paragraphs'; }),
+            described(i => { i.insertText = new vscode.SnippetString('paragraph'); }),
+            described(i => { i.detail = 'Absatz'; }),
+            described(i => { i.documentation = 'Absatz'; }),
+            described(i => { i.sortText = '001'; }),
+            described(i => { i.filterText = 'Absatz'; }),
+            described(i => { i.command = { title: 'x', command: 'x' }; }),
+            described(i => { i.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(0, 0), 'x')]; }),
+        ], Array(11).fill(false), 'another kind, a label with a description, other text inserted, a detail, a sort key… is a provider\'s own item');
     });
 
     test('an offset is read as VS Code breaks lines; a character past a line\'s end is its end', () => {
@@ -519,6 +549,76 @@ suite('Editor host: completion, diagnostics and hover', () => {
         webview.send({ type: 'quickFixesFor', requestId: 24, baseVersion: version(), range: null as unknown as { start: { line: number; character: number }; end: { line: number; character: number } } });
         const answer = await until(() => webview.last('quickFixes', m => m.requestId === 24), 8000);
         assert.deepStrictEqual(answer?.items, []);
+    });
+
+    /** VS Code's word-based suggestions beside a provider's own items: two bare words, a Text item with a detail, a reference. */
+    const mixedItems = () => {
+        const words = ['Title', 'paragraph'].map(w => {
+            const item = new vscode.CompletionItem(w, vscode.CompletionItemKind.Text);
+            item.insertText = w;
+            // As VS Code hands them: its default sortText, the label.
+            item.sortText = w;
+            item.range = { inserting: new vscode.Range(2, 8, 2, 8), replacing: new vscode.Range(2, 8, 2, 8) };
+            return item;
+        });
+        const described = new vscode.CompletionItem('Fußnote', vscode.CompletionItemKind.Text);
+        described.detail = 'Anmerkung';
+        described.range = new vscode.Range(2, 8, 2, 8);
+        const reference = new vscode.CompletionItem('1. Mose', vscode.CompletionItemKind.Reference);
+        reference.range = new vscode.Range(2, 8, 2, 8);
+        return new vscode.CompletionList([words[0], described, reference, words[1]]);
+    };
+    const labels = (m: Extract<HostMessage, { type: 'completions' }> | undefined) => m?.items.map(i => i.label);
+
+    test('a question a typed character asked leaves VS Code\'s word-based suggestions out; one asked for by hand keeps them', async function () {
+        this.timeout(10000);
+        answers.set('vscode.executeCompletionItemProvider', () => mixedItems());
+        webview.send({ type: 'complete', requestId: 30, baseVersion: version(), position: { line: 2, character: 8 }, triggerCharacter: ' ' });
+        assert.deepStrictEqual(labels(await until(() => webview.last('completions', m => m.requestId === 30), 8000)), ['1. Mose', 'Fußnote'], 'a provider\'s own items, a Text one with a detail too');
+        // Asked again because a list a character opened is incomplete: no trigger, and still no words.
+        webview.send({ type: 'complete', requestId: 31, baseVersion: version(), position: { line: 2, character: 8 } });
+        assert.deepStrictEqual(labels(await until(() => webview.last('completions', m => m.requestId === 31), 8000)), ['1. Mose', 'Fußnote']);
+        webview.send({ type: 'complete', requestId: 32, baseVersion: version(), position: { line: 2, character: 8 }, manual: true });
+        const manual = await until(() => webview.last('completions', m => m.requestId === 32), 8000);
+        assert.deepStrictEqual(labels(manual), ['1. Mose', 'Fußnote', 'Title', 'paragraph'], 'Ctrl+Space: every item, the words too, in VS Code\'s order (by label, as written)');
+        assert.strictEqual(manual?.items.find(i => i.label === 'paragraph')?.kind, 'text');
+    });
+
+    test('words alone after a typed character answer nothing, so no list opens', async function () {
+        this.timeout(10000);
+        answers.set('vscode.executeCompletionItemProvider', () => new vscode.CompletionList(mixedItems().items.filter(isWordSuggestion), true));
+        webview.send({ type: 'complete', requestId: 33, baseVersion: version(), position: { line: 2, character: 8 }, triggerCharacter: '.' });
+        const answer = await until(() => webview.last('completions', m => m.requestId === 33), 8000);
+        assert.deepStrictEqual(answer?.items, []);
+    });
+
+    test('words left out keep a later item\'s place in VS Code\'s answer: past the resolved ones, it is asked for again at accept time', async function () {
+        this.timeout(10000);
+        const counts: unknown[] = [];
+        answers.set('vscode.executeCompletionItemProvider', args => {
+            counts.push(args[3]);
+            const words = Array.from({ length: 25 }, (_, k) => {
+                const item = new vscode.CompletionItem(`word${k}`, vscode.CompletionItemKind.Text);
+                item.insertText = `word${k}`;
+                item.sortText = `word${k}`;
+                return item;
+            });
+            // The provider's 26th item, the first one kept.
+            const book = new vscode.CompletionItem('1. Mose', vscode.CompletionItemKind.Reference);
+            book.range = new vscode.Range(2, 4, 2, 8);
+            if (counts.length > 1) {
+                book.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(4, 0), 'Resolved: ')];
+            }
+            return new vscode.CompletionList([...words, book]);
+        });
+        webview.send({ type: 'complete', requestId: 34, baseVersion: version(), position: { line: 2, character: 8 }, triggerCharacter: ' ' });
+        const answer = await until(() => webview.last('completions', m => m.requestId === 34), 8000);
+        assert.deepStrictEqual(labels(answer), ['1. Mose']);
+        webview.send({ type: 'applyCompletion', requestId: 34, index: 0, baseVersion: version(), position: { line: 2, character: 8 } });
+        assert.ok(await until(() => webview.last('completionApplied', m => m.requestId === 34), 8000));
+        assert.deepStrictEqual(counts, [20, 26], 'not taken for one VS Code resolved: asked again up to its place, 26th');
+        assert.strictEqual(document.getText(), SOURCE.replace('See FRS- for', 'See 1. Mose for').replace('A second', 'Resolved: A second'));
+        await reset();
     });
 
     test('the count\'s click shows the Problems view', async function () {

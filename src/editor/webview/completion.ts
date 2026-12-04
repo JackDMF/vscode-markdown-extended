@@ -9,9 +9,10 @@
  * non-word character typed (80 ms after it, one question in flight, a newer one
  * waiting behind it and the older answer dropped), and the host drops empty
  * answers cheaply. `Ctrl+Space` asks with none, and says it was asked for by
- * hand (`manual`). A letter never opens the list; while it is open, letters filter it
- * (`filterText`, else the label, by prefix) and ask again when a provider said
- * its list is incomplete — as the list was asked for.
+ * hand (`manual`): the host lists VS Code's word-based suggestions only then,
+ * as the text editor does. A letter never opens the list; while it is open,
+ * letters filter it (`filterText`, else the label, by prefix) and ask again
+ * when a provider said its list is incomplete — as the list was asked for.
  *
  * **Which keys accept.** `Tab` always; `Enter` as VS Code's
  * `editor.acceptSuggestionOnEnter` for Markdown says, which the host posts
