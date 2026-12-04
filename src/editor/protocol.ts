@@ -464,10 +464,13 @@ export type WebviewMessage =
      * Ask the completion providers at `position` — the caret, in the text of
      * the document of `baseVersion` as the host holds it: sent after the
      * page's pending edit, as `map` is answered. `triggerCharacter` is the
-     * non-word character just typed (`Ctrl+Space` sends none). Answered with
-     * `completions`.
+     * non-word character just typed (`Ctrl+Space` sends none). `manual` says
+     * the list was asked for by hand — `Ctrl+Space`, or asked again for a list
+     * that was, because a provider said it is incomplete: VS Code's explicitly
+     * invoked list. Absent, the question was a character typed, or asked again
+     * for a list one opened. Answered with `completions`.
      */
-    | { type: 'complete'; requestId: number; baseVersion: number; position: SourcePosition; triggerCharacter?: string }
+    | { type: 'complete'; requestId: number; baseVersion: number; position: SourcePosition; triggerCharacter?: string; manual?: boolean }
     /**
      * Accept item `index` of the `completions` answer `requestId`: the host
      * applies its edit to the source — the item's range, extended over what

@@ -8,9 +8,10 @@
  * which no API hands to another extension; so the page asks with every
  * non-word character typed (80 ms after it, one question in flight, a newer one
  * waiting behind it and the older answer dropped), and the host drops empty
- * answers cheaply. `Ctrl+Space` asks with none. A letter never opens the list;
- * while it is open, letters filter it (`filterText`, else the label, by prefix)
- * and ask again when a provider said its list is incomplete.
+ * answers cheaply. `Ctrl+Space` asks with none, and says it was asked for by
+ * hand (`manual`). A letter never opens the list; while it is open, letters filter it
+ * (`filterText`, else the label, by prefix) and ask again when a provider said
+ * its list is incomplete — as the list was asked for.
  *
  * **Which keys accept.** `Tab` always; `Enter` as VS Code's
  * `editor.acceptSuggestionOnEnter` for Markdown says, which the host posts
@@ -631,7 +632,7 @@ class CaretCompletion implements PluginView {
             }
         }, COMPLETION_TIMEOUT_MS);
         this.inFlight = { requestId, timer, manual };
-        this.port.post({ type: 'complete', requestId, baseVersion: version, position: caret, ...(trigger !== undefined ? { triggerCharacter: trigger } : {}) });
+        this.port.post({ type: 'complete', requestId, baseVersion: version, position: caret, ...(trigger !== undefined ? { triggerCharacter: trigger } : {}), ...(manual ? { manual } : {}) });
     }
 
     /**
