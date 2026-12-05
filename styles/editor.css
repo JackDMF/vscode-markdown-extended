@@ -2030,7 +2030,7 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
 .mep-row-said:not(:has(> :not([hidden]))) { display: none; }
 /* The divider of `.mep-row-group + .mep-row-group`, after the count or the lock's reason beside it. */
 .mep-row-said:has(> :not([hidden])) + .mep-row-export::before,
-.mep-row-lock:not([hidden]) + .mep-row-status > .mep-row-export::before {
+.mep-row-lock:not([hidden]) ~ .mep-row-status > .mep-row-export::before {
     content: "";
     flex: none;
     width: 1px;
@@ -2086,7 +2086,7 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
     font-size: 12px;
 }
 .mep-row-lock[hidden] { display: none; }
-.mep-toolbar:not(.mep-row-lock-inrow) > .mep-row-lock:not([hidden]) + .mep-row-status { margin-left: 0; }
+.mep-toolbar:not(.mep-row-lock-inrow) > .mep-row-lock:not([hidden]) ~ .mep-row-status { margin-left: 0; }
 .mep-toolbar.mep-row-lock-inrow > .mep-row-group { display: none; }
 .mep-toolbar.mep-row-lock-inrow > .mep-row-lock { margin-left: 0; }
 
@@ -2104,6 +2104,30 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
     /* Inside the note: the reason's box clips what stands out of it. */
     outline-offset: -2px;
     box-shadow: inset 4px 0 0 var(--mep-refusal-bar);
+}
+
+/*
+ * A lock of the whole page (#190, a document VS Code cannot write): its note
+ * is the lock's (above), and its buttons follow it — row tools with words,
+ * "Open file" — before the count and Export (`toolbar.ts`, `drawLockActions`).
+ * They never shrink: the note gives way to its short form first.
+ */
+.mep-row-lock-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+}
+.mep-row-lock-actions[hidden] { display: none; }
+
+/*
+ * The properties panel on a read-only page: the values stay, readable and
+ * copyable; what adds, removes or opens the YAML goes (`properties.ts` makes
+ * the fields read-only).
+ */
+.mep-read-only :is(.mep-props-source, .mep-prop-remove, .mep-prop-add, .mep-prop-chip-remove, .mep-prop-chip-add, .mep-prop-source-link) {
+    display: none;
 }
 
 .mep-diag-count {

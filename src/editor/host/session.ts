@@ -23,6 +23,8 @@ import { minimalReplacement } from '../minimalEdit';
 import { InsertionVerdict, judgeInsertion, textWithout } from './insertCheck';
 import { VISUAL_EDITOR_VIEW_TYPE } from './viewType';
 import { inPlaceEnv } from '../footnoteEngine';
+import { ReadOnly } from '../readOnly';
+import { READ_ONLY_SETTINGS, readOnlyOf, workingFileOf } from './readOnly';
 
 /** What a session needs from the extension, injected so a test can drive one without a webview. */
 export interface SessionHost {
@@ -64,6 +66,8 @@ export interface SessionHost {
     viewColumn?(): vscode.ViewColumn | undefined;
     /** VS Code's clipboard (`vscode.env.clipboard`, the default), for the page's `copyText`; a test keeps its own, not the machine's. */
     clipboard?: { writeText(text: string): Thenable<void> };
+    /** Whether VS Code can write the document (`readOnlyOf`, the default); a test answers for it. */
+    readOnlyOf?(document: vscode.TextDocument): Promise<ReadOnly | undefined>;
 }
 
 /** The part of a `vscode.Webview` a session talks to. */
@@ -247,6 +251,15 @@ export class VisualEditorSession implements vscode.Disposable {
      * `post` takes instead of parsing the same text again with the same engine.
      */
     private parsedAhead: { md: MarkdownIt; text: string; parsed: ParsedDocument } | undefined;
+    /**
+     * Why VS Code cannot write the document, `undefined` while it can (#190):
+     * the page is told with each document and writes nothing, and the session
+     * writes nothing for it either. Read when the session starts, when the page
+     * loads and when a setting that decides it changes (`readOnlyRead`).
+     */
+    private readOnly: ReadOnly | undefined;
+    /** The last reading of `readOnly`, which a document waits for before it is posted. */
+    private readOnlyRead: Promise<void> = Promise.resolve();
     private disposed = false;
 
     constructor(
@@ -308,7 +321,13 @@ export class VisualEditorSession implements vscode.Disposable {
                 }
             }),
             host.onDidChangeEngine(() => this.enqueue(() => this.post())),
+            vscode.workspace.onDidChangeConfiguration(e => {
+                if (READ_ONLY_SETTINGS.some(setting => e.affectsConfiguration(setting, this.document.uri))) {
+                    this.readReadOnly(true);
+                }
+            }),
         ];
+        this.readReadOnly(false);
         const key = document.uri.toString();
         // Behind any other Visual Editor over the file: the provider says when this one is active (`activated`).
         sessions.set(key, [...sessions.get(key) ?? [], this]);
@@ -483,14 +502,103 @@ export class VisualEditorSession implements vscode.Disposable {
 
     /** Every message from the page, handed to the session and to each controller that answers its own. */
     private received(msg: WebviewMessage): void {
+        if (this.readOnly !== undefined && this.answeredReadOnly(msg)) {
+            return;
+        }
         this.receive(msg);
         this.linksAndImages.receive(msg);
         this.language.receive(msg);
     }
 
+    /**
+     * Read again whether VS Code can write the document (`readOnly`). With
+     * `repost`, a changed answer is shown to a page that has a document: a
+     * setting made the open file read-only, or writable again.
+     */
+    private readReadOnly(repost: boolean): void {
+        const was = JSON.stringify(this.readOnly ?? null);
+        const reading = (this.host.readOnlyOf ? this.host.readOnlyOf(this.document) : readOnlyOf(this.document)).then(
+            readOnly => {
+                this.readOnly = readOnly;
+            },
+            error => {
+                this.host.log(`[WARN] Visual Editor: whether ${this.document.uri.toString()} can be written could not be read: ${message(error)}`);
+            },
+        );
+        this.readOnlyRead = reading;
+        if (repost) {
+            this.enqueue(async () => {
+                await reading;
+                if (this.postedVersion >= 0 && !this.broken && JSON.stringify(this.readOnly ?? null) !== was) {
+                    await this.post();
+                }
+            });
+        }
+    }
+
+    /**
+     * A request that would write, asked while the document is read-only: the
+     * page offers none of them then, so one that comes anyway — a page a
+     * moment behind the host's word — is answered with nothing, as a request
+     * with no result is, and nothing is written: no code action or quick fix,
+     * no completion, no include, no file linked or saved beside the
+     * document. True when it was answered here.
+     */
+    private answeredReadOnly(msg: WebviewMessage): boolean {
+        switch (msg.type) {
+            case 'actionsFor':
+                void this.postQuietly({ type: 'actions', requestId: msg.requestId, blockIndex: msg.blockIndex, items: [] });
+                return true;
+            case 'quickFixesFor':
+                void this.postQuietly({ type: 'quickFixes', requestId: msg.requestId, items: [] });
+                return true;
+            case 'complete':
+                void this.postQuietly({ type: 'completions', requestId: msg.requestId, version: msg.baseVersion, items: [], incomplete: false });
+                return true;
+            case 'applyCompletion':
+                void this.postQuietly({ type: 'completionApplied', requestId: msg.requestId, version: this.postedVersion, caret: null });
+                return true;
+            case 'pickInclude':
+                void this.postQuietly({ type: 'includeChosen', requestId: msg.requestId });
+                return true;
+            case 'pickImage':
+            case 'insertFiles':
+            case 'saveImage':
+                void this.postQuietly({ type: 'filesChosen', requestId: msg.requestId, files: [] });
+                return true;
+            case 'runAction':
+                this.host.log('[INFO] Visual Editor: a code action was not run: the document is read-only.');
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * **Open file** (#190): the file the version from git belongs to, in the
+     * Visual Editor — where a Visual Editor tab of it is open, that one comes
+     * to the front in its group; else it opens in this editor's group, the
+     * version's tab staying. A file gone since the page was told is not
+     * opened: the page is shown the document again, without the button.
+     */
+    private async openWorkingFile(): Promise<void> {
+        const file = workingFileOf(this.document.uri);
+        const exists = file !== undefined && await Promise.resolve(vscode.workspace.fs.stat(file)).then(() => true, () => false);
+        if (file === undefined || !exists) {
+            this.readReadOnly(true);
+            return;
+        }
+        const open = vscode.window.tabGroups.all.find(group => group.tabs.some(tab => tab.input instanceof vscode.TabInputCustom
+            && tab.input.viewType === VISUAL_EDITOR_VIEW_TYPE && tab.input.uri.toString() === file.toString()));
+        const column = open?.viewColumn ?? this.host.viewColumn?.() ?? vscode.ViewColumn.Active;
+        await this.execute('vscode.openWith', file, VISUAL_EDITOR_VIEW_TYPE, { viewColumn: column, preview: false });
+    }
+
     private receive(msg: WebviewMessage): void {
         switch (msg.type) {
             case 'ready':
+                // Read again for a page loaded anew: the file a version from git belongs to may be gone, or back.
+                this.readReadOnly(false);
                 this.enqueue(() => this.post());
                 break;
             case 'edit':
@@ -512,6 +620,11 @@ export class VisualEditorSession implements vscode.Disposable {
                 break;
             case 'openSource':
                 void this.openSource(msg.line);
+                break;
+            case 'openFile':
+                void this.openWorkingFile().catch(error => {
+                    this.host.log(`[WARN] Visual Editor: the file could not be opened: ${message(error)}`);
+                });
                 break;
             case 'openLink':
                 // Behind the edit the page flushed before it posted the link.
@@ -684,6 +797,12 @@ export class VisualEditorSession implements vscode.Disposable {
             this.enqueue(async () => {
                 if (this.disposed) {
                     resolve({ inserted: false, reason: 'closed' });
+                    return;
+                }
+                // A document VS Code cannot write takes no block, whatever the page shows; the caller says so (#190).
+                await this.readOnlyRead;
+                if (this.readOnly !== undefined) {
+                    resolve({ inserted: false, reason: 'read-only' });
                     return;
                 }
                 if (this.broken || this.postedVersion < 0) {
@@ -932,6 +1051,8 @@ export class VisualEditorSession implements vscode.Disposable {
         }
         // Before the text is read: nothing may be awaited between reading it and posting its parse.
         const includes = await this.includes.offered();
+        await this.readOnlyRead;
+        const readOnly = this.readOnly;
         // Read after the await, and parse synchronously, so the text posted is
         // the text of the version posted.
         const text = this.document.getText();
@@ -966,6 +1087,7 @@ export class VisualEditorSession implements vscode.Disposable {
             inline,
             // A page loaded again while an export runs shows it running, by its format, until its `exportDone`.
             ...(this.exporting === null ? {} : { exporting: this.exporting }),
+            ...(readOnly === undefined ? {} : { readOnly }),
         });
         // A link followed here before the page had the document lands now.
         await this.postReveal();
@@ -1009,6 +1131,14 @@ export class VisualEditorSession implements vscode.Disposable {
         if (this.broken || baseVersion !== this.postedVersion) {
             // Broken: never write. Stale base: a newer document is on its way,
             // and the webview rebuilds from it.
+            return;
+        }
+        if (this.readOnly !== undefined) {
+            // VS Code cannot write it (#190): nothing is, and a page that holds another text is shown the document's.
+            if (text !== this.webviewText || reparse) {
+                this.host.log(`[WARN] Visual Editor: an edit to the read-only ${this.document.uri.toString()} was not written.`);
+                await this.post();
+            }
             return;
         }
         // The host's word on inserted blocks, said to the page and the extension once the edit is written.

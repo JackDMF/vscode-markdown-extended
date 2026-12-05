@@ -386,6 +386,12 @@ export class PropertiesView implements NodeView, SourceEditor {
                 box.checked = property.text === 'true';
                 box.dataset.slot = `value:${index}`;
                 box.setAttribute('aria-label', property.key);
+                // A read-only page keeps the box as the file has it, and says why at it (#190).
+                box.addEventListener('click', e => {
+                    if (this.port.refuseReadOnly?.(box)) {
+                        e.preventDefault();
+                    }
+                });
                 box.addEventListener('change', () => {
                     const checked = box.checked;
                     this.flushDirty();
@@ -416,7 +422,8 @@ export class PropertiesView implements NodeView, SourceEditor {
             case 'list':
                 return [this.chips(property, index)];
             case 'source': {
-                const summary = element('span', 'mep-prop-summary', `${property.text} · `);
+                // Without its "edit as source" on a read-only page, nor the dot before it.
+                const summary = element('span', 'mep-prop-summary', this.port.readOnly?.() === true ? property.text : `${property.text} · `);
                 return [summary, this.sourceLink(property, index)];
             }
         }
@@ -435,6 +442,9 @@ export class PropertiesView implements NodeView, SourceEditor {
     private field(property: Property, index: number): HTMLElement[] {
         const input = element('input', 'mep-prop-input');
         const slot = `value:${index}`;
+        // On a read-only page the value is read and copied, never typed over (#190): no calendar, no choices either.
+        const readOnly = this.port.readOnly?.() === true;
+        input.readOnly = readOnly;
         input.type = 'text';
         input.value = property.text;
         input.spellcheck = false;
@@ -458,7 +468,7 @@ export class PropertiesView implements NodeView, SourceEditor {
             return true;
         };
         let openPicker: (() => void) | null = null;
-        if (property.kind === 'date') {
+        if (property.kind === 'date' && !readOnly) {
             const native = element('input', 'mep-prop-date-native');
             native.type = 'date';
             native.tabIndex = -1;
@@ -484,7 +494,7 @@ export class PropertiesView implements NodeView, SourceEditor {
             pick.addEventListener('click', () => openPicker?.());
             out.push(pick, native);
         }
-        const choices = property.kind === 'choice' ? new ChoiceList(input, property.key, property.choices ?? [], value => {
+        const choices = property.kind === 'choice' && !readOnly ? new ChoiceList(input, property.key, property.choices ?? [], value => {
             input.value = value;
             fitToValue(input);
             commit();
@@ -759,7 +769,7 @@ export class PropertiesView implements NodeView, SourceEditor {
 
     /** The YAML between the fences in a textarea, the caret at `property`'s key and its line scrolled into view. */
     private openSource(property: Property | null): void {
-        if (this.area) {
+        if (this.area || this.port.refuseReadOnly?.(this.header)) {
             return;
         }
         this.flushDirty();

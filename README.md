@@ -169,7 +169,9 @@ exports `visualEditor`:
   then insert again. With `not-separate` the blocks were not written, but typing the person
   had on its way was: in the file the blocks would not stand on their own (a code fence or
   HTML comment left open before the caret's block would take them in, or your Markdown leaves
-  one open that would take in what follows). With `unconfirmed` — the editor gave no answer at all within
+  one open that would take in what follows). Added after 4.16.0: with `read-only` nothing was
+  written — VS Code cannot write the document (a version from git, a read-only file); nothing
+  is said in the editor, so tell the person yourself. With `unconfirmed` — the editor gave no answer at all within
   30 s — **it is not known**: the blocks may be in the file. Do not insert them a second time
   elsewhere; say so and let the person look. More reasons may come within API 2: take one you
   do not know as the blocks not written.

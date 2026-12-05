@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Visual Editor shows a document VS Code cannot write — a version from git, a local-history version, a read-only file or another extension's virtual document — read-only: the formatting row reads "Read-only · version from git" (or "Read-only · VS Code can't save this file") instead of its tools, with "Open file" to open the file itself in the Visual Editor; the problem count and Export stay. Typing, paste, drop and cut change nothing and say why at the caret; copying, links, footnote jumps and hovers work as before. New untitled files and files over Remote stay editable.
+- `visualEditor.insertBlock` into a read-only document is refused with the new reason `read-only`; nothing is written.
 - In the Visual Editor, typing a space or a punctuation mark no longer opens a list of words from the document (VS Code's word-based suggestions); Ctrl+Space still lists them, as in the text editor. Suggestions from extensions — the Studienhilfe's books after "1. ", the built-in Markdown's paths — come as before.
 
 ## v4.16.0 — Export Styles You Control

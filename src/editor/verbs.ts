@@ -233,3 +233,18 @@ export function quotedVerb(label: string): string {
  * it from the node kinds and the mark kinds would be a second list.
  */
 export const NO_TARGET_HINT = 'No actions here — Alt+Enter acts on objects such as links, images, tables and code blocks';
+
+/**
+ * The verbs a bar keeps on a read-only page (#190, sketch §3.4): those that
+ * change nothing — Open, Show in text editor, the footnote's jump pair — and
+ * other extensions' lenses (`lens:…`, and the **Actions** choice holding the
+ * ones that did not fit), which VS Code shows on a read-only text editor too.
+ * Code actions are edits, and go; so does every verb of the object's own that
+ * edits.
+ */
+const READ_ONLY_VERBS = new Set(['open-link', 'open-image', 'open-snippet', 'show-in-text-editor', 'go-to-footnote', 'back-to-reference', 'lens-overflow']);
+
+/** Whether the verb `id` changes nothing, and so stays on a read-only page's bar. */
+export function keptReadOnly(verb: { id: string }): boolean {
+    return READ_ONLY_VERBS.has(verb.id) || verb.id.startsWith('lens:');
+}
