@@ -58,7 +58,7 @@ import { DEFAULT_FENCE, FENCED_DONE, INDENTED_PLACEHOLDER, languageCompleter, la
 import { editRawSourceAt } from './nodeViews';
 import { typesText } from '../keys';
 import { HintTone, RefusalPlace, announceHint, applyKey, dismissRefusal, macKeys, showChangeHint, showHint, showRefusal, undoHint, undoKey } from './hint';
-import { EMBED_WAY_BACK, FILE_STAYS, NO_TARGET_HINT, Slot, Slotted, VERB, arrange, barDescription, barName, crumbName, crumbPartName, emojiWayBack, firstFocus, overflowOrder, quotedVerb, wording } from '../verbs';
+import { EMBED_WAY_BACK, FILE_STAYS, NO_TARGET_HINT, Slot, Slotted, VERB, arrange, barDescription, barName, crumbName, crumbPartName, emojiWayBack, firstFocus, keptReadOnly, overflowOrder, quotedVerb, wording } from '../verbs';
 import { FieldStep, InlineChoice, InlineField, fieldHeading, refusedStep } from './inlineField';
 import { FieldRow } from './fieldRow';
 import { NOTE_LABELS, NoteNodeName, noteRefusal, unwrapNote, unwrapNoteRefusal } from './notes';
@@ -117,6 +117,8 @@ function openingLineOfBlock(node: CodeBlockObject['node']): string {
 
 /** What the verbs need from the page. */
 export interface ObjectToolbarHost {
+    /** Whether the page shows a document VS Code cannot write (#190): a bar offers only verbs that change nothing. */
+    readOnly?(): boolean;
     /** Open the text editor beside, at the line the top-level node at `pos` starts on. */
     openSourceAt(pos: number): void;
     openSnippet(path: string): void;
@@ -310,6 +312,8 @@ interface Presentation {
      * admonition or a container whose bar it is — so the bar is at the heading's line, not under the whole box.
      */
     anchorFrom?: number;
+    /** No bar at all, whatever the object: a read-only page left it no verb (#190). */
+    bare?: boolean;
 }
 
 /**
@@ -319,6 +323,9 @@ interface Presentation {
  * (its own verbs are the properties panel's header), with none offered.
  */
 function barless(object: EditorObject, presentation: Presentation): boolean {
+    if (presentation.bare) {
+        return true;
+    }
     // A breadcrumb's bar is drawn on a rest where a part carries a literal (#8, F6).
     if (presentation.crumbs !== undefined) {
         return presentation.restless === true;
@@ -2403,6 +2410,9 @@ class ObjectToolbarView implements PluginView {
      * not applied yet.
      */
     private present(object: EditorObject): Presentation {
+        if (this.host.readOnly?.()) {
+            return this.presentReadOnly(object);
+        }
         const own = this.withCrumbs(object, this.withInlineAttributes(object, this.ownPresentation(object)));
         const at = this.actionsAt(object);
         if (at === null || this.holdsFocusedControl(object)) {
@@ -2427,6 +2437,20 @@ class ObjectToolbarView implements PluginView {
         const inline = lenses.filter(v => v.id !== 'lens-overflow');
         const overflow = lenses.filter(v => v.id === 'lens-overflow');
         return { ...own, verbs: arrange([...own.verbs, ...inline, ...actions, ...overflow]) };
+    }
+
+    /**
+     * `object`'s bar on a read-only page (#190): its own verbs that change
+     * nothing and other extensions' lenses, no breadcrumb (its parts are
+     * Attributes…), no code action — none asked of the host; no bar where
+     * nothing is left.
+     */
+    private presentReadOnly(object: EditorObject): Presentation {
+        const own = this.ownPresentation(object);
+        const at = this.actionsAt(object);
+        const lenses = at === null ? [] : this.lensVerbs(this.host.lensesAt(at));
+        const verbs = arrange([...own.verbs.filter(keptReadOnly), ...lenses.filter(keptReadOnly)]);
+        return { ...own, verbs, crumbs: undefined, restless: undefined, bare: verbs.length === 0 };
     }
 
     /**

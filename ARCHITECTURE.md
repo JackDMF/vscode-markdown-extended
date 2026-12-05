@@ -3037,7 +3037,7 @@ visualEditor: {
     onDidChangeActive: vscode.Event<{ uri: vscode.Uri; caret: vscode.Position | undefined; selection?: vscode.Selection } | undefined>;
     /** API 2: Markdown blocks inserted by the page (below, "Inserting blocks for another extension"). */
     insertBlock(uri: vscode.Uri, markdown: string, options?: { focus?: boolean }): Promise<
-        { inserted: true } | { inserted: false; reason: 'no-editor' | 'error-state' | 'empty' | 'timeout' | 'closed' | 'changed' | 'source-open' | 'not-separate' | 'unconfirmed' }>;
+        { inserted: true } | { inserted: false; reason: 'no-editor' | 'error-state' | 'empty' | 'timeout' | 'closed' | 'changed' | 'source-open' | 'not-separate' | 'read-only' | 'unconfirmed' }>;
 }
 ```
 
@@ -3084,6 +3084,61 @@ the group whose tab shows it (`activeTabGroup.viewColumn`), and the reveal goes 
 that group, which VS Code may not yet have said is active. `insertBlock` requests are chained per
 file, not per editor (below). A session closing takes only itself out; through 4.12.0 the second panel's session replaced
 the first's, which was then out of reach (`no-editor`) once the second closed (#22).
+
+### Read-only documents
+
+A document VS Code cannot write — a version from git (`git:`), a local-history version,
+another extension's virtual document, a file made read-only by `files.readonlyInclude` or by
+its permissions with `files.readonlyFromPermissions` — is shown, not edited (#190). The rule is
+"where VS Code's own text editor would be read-only", not "not a `file:`": an untitled file
+and a file over Remote (SSH, WSL, a container) stay editable.
+
+- **Deciding** (`readOnly.ts`, pure; `host/readOnly.ts`). `readOnlyOf` reads
+  `workspace.fs.isWritableFileSystem(scheme)` (`false` for a read-only provider, `undefined`
+  where no file system is behind the scheme), `FileStat.permissions & FilePermission.Readonly`,
+  and — only on a writable file system — the `files.readonly*` settings as VS Code decides
+  them: where `readonlyInclude` matches (relative to the workspace folder, absolute outside one;
+  an absolute pattern's drive letter lower-cased), `readonlyExclude` alone decides; elsewhere
+  `readonlyFromPermissions` on a file without its owner's write bit. `untitled:` is never read-only; any
+  other scheme without a file system is (a content provider), `file:` never for that alone.
+  Not learnable by an extension: **Set Active Editor Read-only in Session** — VS Code keeps
+  that override to itself. For `git:` the file it is a version of (`workingFileOf`, the git
+  extension's `{ path }` query) is statted: **Open file** is offered only when it exists.
+- **When.** The session reads it at start, again on `ready` (a page loaded again) and on a
+  change to a `files.readonly*` setting (then it posts the document again); `post` waits for the
+  answer, so the first `document` already carries `readOnly: { reason, openFile }` — but at most
+  `READ_ONLY_WAIT_MS` (1.5 s): a stat on a share gone offline would leave the page blank. What
+  the scheme alone says is known at once (`readOnlyOfScheme`) and holds from the start: a
+  read-only provider (git's — whose stat runs git —, local history) or a scheme with no file
+  system is read-only before the rest is read, **Open file** not yet offered, so an edit or an
+  insertion in the wait is refused. Past the wait the last answer holds; only a writable scheme
+  (`file:`, Remote) then counts as writable, as a fact that cannot be read counts. An answer
+  that comes later is posted with a document of its own when it changes what the page shows.
+  `insertBlock` waits as long; closing the session ends the wait (`closed`). A read-only file
+  system is not asked to stat the one file.
+- **Host.** A read-only session writes nothing: an `edit` is not applied (the page is shown
+  the document again when its text differs), `insertBlock` is refused with `read-only`, and the
+  page's write requests (code actions, quick fixes, completions, includes, files, images) get
+  empty answers; `runAction` is dropped. `openFile` opens the working file in the Visual Editor
+  — the group of a Visual Editor tab already showing it, else the version's own group — and
+  leaves the version's tab open.
+- **Page** (`webview/readOnly.ts`). A `PageLock` — the note in full and short, the words said
+  once to a screen reader, the refusal, up to three buttons — is set by each `document`. The
+  formatting row draws it as its lock (`layoutRow`, `lock-inrow`): the tools give way, the note
+  and its buttons stand where they stood, the count and Export stay; no bubble shows. The
+  transaction guard in `dispatchTransaction` refuses every change of the document, whatever
+  made it and whatever meta it carries (Sort Footnotes carries `PRESERVE_SOURCE_META`); the
+  host's documents never pass there — the re-sync applies them with `updateState`.
+  `readOnlyPlugin`, first among the plugins, cancels typing, paste, drop and cut before the
+  browser makes them, takes Backspace and Delete before a selected block's own handler, and
+  Ctrl/Cmd+Z and Y silently. Each refusal is said at the caret. The object bars keep only the verbs that change
+  nothing (`READ_ONLY_VERBS`: open a link, an image, a snippet, show in the text editor, go to
+  a footnote's text and back, other extensions' lenses); a bar left with none does not show. A
+  source block's double click and the properties panel's YAML open nothing; its fields are
+  read-only inputs, its add, remove and source buttons hidden (`.mep-read-only`). Ctrl/Cmd+S is
+  left to VS Code.
+- **Reuse.** The diff's review mode (1B) is meant to be the same `PageLock` with its own words
+  and buttons; `PageLockAction.id` grows with it.
 
 ### Inserting blocks for another extension
 
@@ -3211,8 +3266,9 @@ markdown, { focus })`.
   with `unconfirmed`: the block may be in the document or not, and the caller must not take it
   as not inserted. The page's other reasons: no document (`error-state`), would not take the
   block (`refused`, also `error-state`), a source box with text not applied (`source-open`);
-  the host's, blocks that would not stand alone (`not-separate`). Reasons are added within
-  API 2 (`source-open` and `not-separate` after 4.13.0); a caller reads one it does not know
+  the host's, blocks that would not stand alone (`not-separate`), a document VS Code cannot
+  write (`read-only`, above: decided before the page is asked). Reasons are added within
+  API 2 (`source-open` and `not-separate` after 4.13.0, `read-only` after 4.16.0); a caller reads one it does not know
   as the blocks not written, as every reason but `unconfirmed`.
 - **Limit: typing in the round trip.** Typing in the milliseconds between the insertion and
   the host's parse is dropped by that parse (above); where it changed a block the re-sync then

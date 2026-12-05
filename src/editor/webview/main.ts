@@ -31,7 +31,7 @@ import { completionBeforeDocument, completionBeforeSave, completionDocumentShown
 import { keepingLine, touchesNote } from './lane';
 import { diagnosticsPlugin, setDiagnosticsTransaction } from './diagnostics';
 import { focusPlace } from './focusPlace';
-import { applyKey, dismissRefusal, showChangeHint, showHint, showRefusal } from './hint';
+import { announceHint, applyKey, dismissRefusal, showChangeHint, showHint, showRefusal } from './hint';
 import { hoverDocumentShown, hoverMessage, hoverPlugin } from './hover';
 import { SOURCE_VERB_META } from './sourceBlock';
 import { FileGesture, ImageSources, ImageView, fileDropPlugin, readBase64, showImagesIn } from './images';
@@ -47,6 +47,8 @@ import { sortFootnotesCommand } from './footnotes';
 import { resyncTransaction } from './resync';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
+import { PageLock, ReadOnly, readOnlyLock } from '../readOnly';
+import { readOnlyPlugin, readOnlyRefuses, refuseEdit } from './readOnly';
 
 interface VsCodeApi {
     postMessage(message: WebviewMessage): void;
@@ -87,6 +89,15 @@ let takingHostDocument = false;
 const closedByChange: SourceChangedOutside[] = [];
 /** The host's parse of the page's own text is being taken in (`showDocument`, `EditorPort.takingOwnParse`). */
 let takingOwnParse = false;
+/**
+ * The lock of the whole page, `null` while the page edits (#190): set by each
+ * `document` — a document VS Code cannot write comes with `readOnly` — and read
+ * by the transaction guard, the formatting row, the object bars and the node
+ * views (`readOnly.ts`).
+ */
+let pageLock: PageLock | null = null;
+/** The `readOnly` the lock was made from, to tell a new one from the same again. */
+let pageLockFrom = '';
 /** The source boxes that parse closed, their text written (`EditorPort.sourceParsed`), settled once it is shown. */
 const closedByParse: SourceParsed[] = [];
 
@@ -323,6 +334,14 @@ const port: EditorPort = {
         }
     },
     documentKey: () => documentKey,
+    readOnly: () => pageLock !== null,
+    refuseReadOnly: near => {
+        if (pageLock === null || !view) {
+            return false;
+        }
+        refuseEdit(view, pageLock, near);
+        return true;
+    },
     leaveFrontMatter: () => {
         if (!view) {
             return;
@@ -1084,6 +1103,8 @@ function showDiagnostics(version: number, items: Extract<HostMessage, { type: 'd
 }
 
 const plugins = [
+    // First of all: on a read-only page typing, paste, drop and cut are refused before anything else sees them.
+    readOnlyPlugin(() => pageLock),
     // First, before the editor's keymaps: while its list is open, Enter, Tab and the arrows are the list's.
     completionPlugin(languagePort),
     ...editorPlugins(),
@@ -1100,6 +1121,12 @@ const plugins = [
         exportDocument,
         exportSettings: () => post({ type: 'exportSettings' }),
         exporting: () => exporting,
+        pageLock: () => pageLock,
+        lockAction: id => {
+            if (id === 'open-file') {
+                post({ type: 'openFile' });
+            }
+        },
     }),
     objectToolbarPlugin({
         openSourceAt: pos => post({ type: 'openSource', line: lineAt(pos) }),
@@ -1115,6 +1142,7 @@ const plugins = [
         includesOffered: () => includesOffered,
         pickInclude: pos => pickInclude(pos),
         linkChoices,
+        readOnly: () => pageLock !== null,
     }),
     lensPlugin(id => runBehindEdit({ type: 'runLens', id })),
     // After the toolbar, whose row holds the count.
@@ -1143,6 +1171,10 @@ const SCROLL_MARGIN = {
 };
 
 function dispatchTransaction(this: EditorView, tr: Transaction): void {
+    // A read-only page takes no change of the document, from whatever made it; it says why at the caret.
+    if (readOnlyRefuses(this, pageLock, tr)) {
+        return;
+    }
     const apply = () => this.updateState(this.state.apply(tr));
     // Only a change to a note or a sidebar can open or close the margin lane: typing elsewhere is not measured.
     if (tr.docChanged && touchesNote(tr)) {
@@ -1166,7 +1198,34 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
     }
 }
 
-function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition): void {
+/**
+ * The lock a document comes with (`readOnly`, #190), taken before the document
+ * is shown: a page that turns read-only, or writable again, draws its node
+ * views anew — the properties' fields and a source block read it as they are
+ * made — and its row. A new lock is said once to a screen reader.
+ */
+function takeLock(readOnly: ReadOnly | undefined): void {
+    const from = JSON.stringify(readOnly ?? null);
+    if (from === pageLockFrom) {
+        return;
+    }
+    pageLockFrom = from;
+    pageLock = readOnly === undefined ? null : readOnlyLock(readOnly);
+    mount.classList.toggle('mep-read-only', pageLock !== null);
+    if (view) {
+        view.setProps({ nodeViews: { ...nodeViews } });
+        refreshToolbar(view);
+    }
+}
+
+/** A page that has just become read-only says so once, in its live region: "Read-only, version from git". */
+function announceLock(target: EditorView, locking: boolean): void {
+    if (locking && pageLock !== null) {
+        announceHint(target, pageLock.spoken);
+    }
+}
+
+function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly): void {
     // An edit still waiting in the delay is dropped: it was computed against
     // the document this one supersedes, and the host would refuse it for its
     // stale base. The keystrokes it carried vanish with it — the price of never
@@ -1184,6 +1243,8 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     setInlineEngine(inline);
     setWriteOptions({ defaultWrap });
     hideError();
+    const locking = pageLock === null && readOnly !== undefined;
+    takeLock(readOnly);
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap };
     const incoming = serialize(doc);
@@ -1251,11 +1312,13 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
         // An open list and a card were about the text before.
         completionDocumentShown(view);
         hoverDocumentShown(view);
+        announceLock(shown, locking);
         return;
     }
     const state = EditorState.create({ doc, plugins });
     view = new EditorView(mount, { state, nodeViews, dispatchTransaction, scrollMargin: SCROLL_MARGIN });
     caretReporter.documentShown();
+    announceLock(view, locking);
     view.dom.addEventListener('keydown', onEditorKeydown);
     // Focus leaving the editor for the page around it (a click on the
     // background) does not blur the window; the pending edit goes now, not
@@ -1431,7 +1494,8 @@ function onEditorKeydown(e: KeyboardEvent): void {
  * state, or before the first document) the key stays VS Code's.
  */
 function onSaveKeydown(e: KeyboardEvent): void {
-    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || !view) {
+    // A read-only page has nothing to send: the key is VS Code's, unchanged (#190).
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || !view || pageLock !== null) {
         return;
     }
     // The file is written as the save writes it: no space held for the completion list.
@@ -1520,7 +1584,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     const msg = event.data;
     switch (msg.type) {
         case 'document':
-            showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline);
+            showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline, msg.readOnly);
             // The host's word on whether an export runs: a page loaded again during one
             // learns it here, and an `exportDone` lost on the way cannot keep the face busy
             // past the next document.
@@ -1545,7 +1609,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             revealAnchor(msg.anchor, msg.line);
             break;
         case 'sortFootnotes':
-            if (view) {
+            // A read-only page sorts nothing: the lock's refusal, not the sort's words (#190).
+            if (view && pageLock !== null) {
+                refuseEdit(view, pageLock);
+            } else if (view) {
                 sortFootnotesCommand(view);
             }
             break;

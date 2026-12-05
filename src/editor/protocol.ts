@@ -2,6 +2,7 @@ import type { ExportFormatName } from '../services/exporter/formats';
 import type { InlineEngineDefinition } from './inlineEngine';
 import type { ParsedDocumentJSON } from './parse';
 import type { MappedPagePosition, MappedSourcePosition, SourcePosition, SourceRange, SourceSelection } from './positions';
+import type { ReadOnly } from './readOnly';
 
 /**
  * The messages between the rich editor's webview and the extension host.
@@ -157,8 +158,12 @@ export type HostMessage =
      * that — a page loaded again meanwhile shows it running, by its format,
      * until its `exportDone`, and an `exportDone` lost on the way keeps it
      * busy no longer than this message.
+     * `readOnly`, present only for a document VS Code cannot write (`../readOnly.ts`,
+     * #190): the page shows it and writes nothing — the formatting row says why
+     * (with **Open file** for a version from git whose file exists), every edit
+     * is refused at the caret, and only what changes nothing is offered.
      */
-    | { type: 'document'; json: ParsedDocumentJSON; version: number; defaultWrap: number; includes: boolean; inline: InlineEngineDefinition; exporting?: ExportFormatName }
+    | { type: 'document'; json: ParsedDocumentJSON; version: number; defaultWrap: number; includes: boolean; inline: InlineEngineDefinition; exporting?: ExportFormatName; readOnly?: ReadOnly }
     /** The answer to a `render` request: the raw block's source rendered by the host's engine. */
     | { type: 'rendered'; requestId: number; html: string }
     /** The document cannot be shown without losing a byte; the webview offers the text editor instead. */
@@ -379,6 +384,12 @@ export type WebviewMessage =
     | { type: 'openLink'; href: string }
     /** Open the text editor beside this one, revealing a 0-based line. */
     | { type: 'openSource'; line: number }
+    /**
+     * **Open file** on a read-only version from git (#190): the file it is a
+     * version of, in the Visual Editor — its tab brought to the front where one
+     * is open, else in this editor's group; the version's tab stays.
+     */
+    | { type: 'openFile' }
     /**
      * Ask VS Code for the lenses again. The host refreshes by itself after
      * every document it posts and every edit it applies; the page asks when

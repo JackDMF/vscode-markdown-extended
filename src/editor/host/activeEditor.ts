@@ -70,18 +70,20 @@ export type InsertBlockResult =
  * place (a code fence, an HTML comment) would take them in, or one they leave
  * open would take in what follows — so the host wrote the edit without them,
  * typing that went with them kept (`not-separate`). Both were added after
- * 4.13.0.
+ * 4.13.0. The document is one VS Code cannot write — a version from git, a
+ * read-only file system, a file read-only by the person's settings — and the
+ * Visual Editor over it writes nothing (`read-only`, added after 4.16.0).
  *
  * `unconfirmed` is the exception: the page gave no word at all within 30 s
  * (it is hung), and the blocks **may be in the document or not**. A caller
  * must not take it as "not inserted" — not insert the blocks a second time
  * elsewhere, but say that it is unknown and let the person look.
  *
- * Reasons may be added within API 2, as these two were: a caller takes one
+ * Reasons may be added within API 2, as these three were: a caller takes one
  * it does not know as every reason but `unconfirmed` — the blocks were not
  * written.
  */
-export type InsertBlockRefusal = 'no-editor' | 'error-state' | 'empty' | 'timeout' | 'closed' | 'changed' | 'source-open' | 'not-separate' | 'unconfirmed';
+export type InsertBlockRefusal = 'no-editor' | 'error-state' | 'empty' | 'timeout' | 'closed' | 'changed' | 'source-open' | 'not-separate' | 'read-only' | 'unconfirmed';
 
 export interface InsertBlockOptions {
     /** Bring the Visual Editor to the front, the keyboard in its page. */

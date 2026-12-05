@@ -43,7 +43,9 @@ import { FieldStep, InlineField, fieldHeading } from '../inlineField';
 import { FieldRow } from '../fieldRow';
 import { chevronNode, lensLabelNodes } from '../lenses';
 import { clearPendingRange, showPendingRange } from '../pendingRange';
-import { ControlRole, FocusPlace, RowScope, focusPlace, lockForms, placeOfElement, rowLock } from '../focusPlace';
+import { ControlRole, FocusPlace, LockForms, RowScope, focusPlace, lockForms, placeOfElement, rowLock } from '../focusPlace';
+import type { PageLock, PageLockAction } from '../../readOnly';
+import { refuseEdit } from '../readOnly';
 import { editRawSourceAt } from '../nodeViews';
 import { addPropertyAt } from '../properties';
 import { NoteNodeName, inNoteOf, toggleNote, unwrapNoteRefusal, wrapNodeLockReason } from '../notes';
@@ -92,6 +94,13 @@ export interface ToolbarHost {
     exportSettings(): void;
     /** The format of an export the page asked for that runs still — from the press until the host's `exportDone` — or `null`. */
     exporting(): ExportFormatName | null;
+    /**
+     * The lock of the whole page (#190: a document VS Code cannot write), `null` while the page edits: the row's
+     * tools give way to its note and its buttons; the count and Export stay; no bubble shows.
+     */
+    pageLock?(): PageLock | null;
+    /** One of the lock's buttons was pressed (`PageLock.actions`). */
+    lockAction?(id: PageLockAction['id']): void;
 }
 
 interface ExportEntry {
@@ -549,6 +558,9 @@ class ToolbarView implements PluginView {
     /** The row's reason while it is locked (`layoutRow`), in the row, and what kind of control locked it; `null` when none does. */
     private lockNote!: HTMLElement;
     private lockRole: ControlRole | null = null;
+    /** The page lock's buttons after its note (`PageLock.actions`), hidden while there are none; and the lock they were drawn for. */
+    private lockActions!: HTMLElement;
+    private lockActionsFor: PageLock | null = null;
     /** Why the row's selection tools are refused now (`update`), `null` while they are offered: "…"'s face follows it, whoever laid the row out. */
     private refusal: string | null = null;
     /** Why each refused control is refused now (`update`): a tool, a face, a menu's entry in "…" — what a press on it says at it (#10). */
@@ -804,7 +816,9 @@ class ToolbarView implements PluginView {
         // row says why at its end. What acts on the whole document is not
         // refused (`RowScope`).
         const place = focusPlace(view);
-        const lock = rowLock(place, 'selection').refusal;
+        // A page lock refuses every tool, wherever the focus is; they give way to its note (`layoutRow`).
+        const page = this.pageLock();
+        const lock = page?.refusal ?? rowLock(place, 'selection').refusal;
         this.refusal = lock;
         const stateOf = (action: ToolbarAction) => {
             let s = states.get(action);
@@ -865,6 +879,7 @@ class ToolbarView implements PluginView {
         }
         // After the faces: a face relabelled ("Paragraph", "Heading 2") changes what fits in the row.
         this.lockRole = place.kind === 'control' ? place.role : null;
+        this.drawLockActions(page);
         // A layout that moved something named "…" itself (`layoutRow`); else what it holds is as it was, its marks' state is not.
         if (!this.layoutRow()) {
             this.updateMore(lock);
@@ -916,8 +931,10 @@ class ToolbarView implements PluginView {
         const keepMore = holdFocus(this.rowControls.values(), this.rowMore.face);
         // The focus in an open menu: the fit shows every control, and hides the entries of "…" for it, which drops the focus out of the menu.
         const inMenus = active === null ? [] : this.menus.filter(m => !m.panel.hidden && m.panel.contains(active));
-        const role = this.lockRole;
-        const forms = role === null ? null : lockForms(role);
+        // A page lock (#190) holds the row whatever has the focus: its tools give way at once.
+        const page = this.pageLock();
+        const role = page === null ? this.lockRole : null;
+        const forms = this.rowLockForms();
         const note = this.lockNote;
         const text = note.firstElementChild as HTMLElement;
         this.row.classList.remove(LOCK_INROW_CLASS, ROW_TIGHT_CLASS);
@@ -947,12 +964,29 @@ class ToolbarView implements PluginView {
             }
             return left;
         };
-        let moved: RowControl[] = fitTools();
+        // The refused tools give way: nothing of them is in the row, nor in "…". The room is the reason's and the status's.
+        const giveWay = () => {
+            for (const control of ROW_OVERFLOW) {
+                this.showInRow(control);
+            }
+            this.moreGroup.hidden = true;
+            this.row.classList.remove(ROW_TIGHT_CLASS);
+            this.row.classList.add(LOCK_INROW_CLASS);
+            this.exportIconOnly(false);
+            if (overflows(note)) {
+                text.textContent = forms.short;
+                // Cut even in its short form: Export's icon, before the reason loses a letter.
+                this.exportIconOnly(overflows(note));
+            }
+        };
+        let moved: RowControl[] = page === null ? fitTools() : [];
         if (forms !== null) {
             const whole = () => !overflows(note) && !overflows(this.row);
             note.hidden = false;
             text.textContent = forms.full;
-            if (!whole()) {
+            if (page !== null) {
+                giveWay();
+            } else if (!whole()) {
                 if (role === 'button') {
                     // The short form beside the tools where it fits; else the refused tools give way into "…"
                     // (disabled under the lock) until it does; where even all of them gone leaves it no room, no
@@ -971,20 +1005,8 @@ class ToolbarView implements PluginView {
                         moved = fitTools();
                     }
                 } else {
-                    // The refused tools give way: nothing of them is in the row, nor in "…". The room is the reason's and the status's.
-                    for (const control of ROW_OVERFLOW) {
-                        this.showInRow(control);
-                    }
                     moved = [];
-                    this.moreGroup.hidden = true;
-                    this.row.classList.remove(ROW_TIGHT_CLASS);
-                    this.row.classList.add(LOCK_INROW_CLASS);
-                    this.exportIconOnly(false);
-                    if (overflows(note)) {
-                        text.textContent = forms.short;
-                        // Cut even in its short form: Export's icon, before the reason loses a letter.
-                        this.exportIconOnly(overflows(note));
-                    }
+                    giveWay();
                 }
             }
         }
@@ -1073,7 +1095,7 @@ class ToolbarView implements PluginView {
         const rowWidth = this.reportedWidths.get(this.row) ?? this.row.clientWidth;
         const saidWidth = said === null ? 0 : this.reportedWidths.get(said) ?? said.offsetWidth;
         const blockType = this.rowMenus.get('block-type')?.face?.textContent ?? '';
-        return [rowWidth, saidWidth, blockType, this.lockRole ?? '', this.host.exporting() ?? ''].join('|');
+        return [rowWidth, saidWidth, blockType, this.lockRole ?? '', this.pageLock()?.full ?? '', this.host.exporting() ?? ''].join('|');
     }
 
     /** `control` back in the row, its entry in "…" hidden; a menu is top-level again. */
@@ -1124,12 +1146,67 @@ class ToolbarView implements PluginView {
         this.flashLock();
         this.tips.hide();
         this.hideCard();
-        const message = this.lockRole !== null ? lockForms(this.lockRole).press : this.reasonOf.get(el);
+        const message = this.rowLockForms()?.press ?? this.reasonOf.get(el);
         if (message === undefined || saidText(message) === '') {
             return;
         }
         const menu = el.closest('.mep-menu');
         showRefusal(this.view, message, menu instanceof HTMLElement ? { at: 'menu-entry', el, menu } : { at: 'control', el });
+    }
+
+    /** What the row says while it is locked (`lockForms`), `null` while it is not: the one source of the note, its hover and a press's reason. */
+    private rowLockForms(): LockForms | null {
+        const page = this.pageLock();
+        if (page !== null) {
+            return { full: page.full, short: page.short, press: page.refusal };
+        }
+        return this.lockRole === null ? null : lockForms(this.lockRole);
+    }
+
+    /** The lock of the whole page, if one holds (`ToolbarHost.pageLock`). */
+    private pageLock(): PageLock | null {
+        return this.host.pageLock?.() ?? null;
+    }
+
+    /**
+     * The page lock's buttons, drawn anew when the lock is another: each a row
+     * tool with its codicon and its words, its hover the lock's title for it, pressed with the
+     * mouse, Enter or Space. The row keeps the focus in the text on a press, as
+     * for every tool.
+     */
+    private drawLockActions(page: PageLock | null): void {
+        if (page === this.lockActionsFor) {
+            return;
+        }
+        this.lockActionsFor = page;
+        const buttons = (page?.actions ?? []).slice(0, 3).map(action => {
+            const button = div('mep-tool mep-row-action');
+            button.dataset.lockAction = action.id;
+            button.setAttribute('role', 'button');
+            button.tabIndex = 0;
+            // Its codicon before its words, as Export's (Daniel, 2026-12-05: flat words alone read as a label).
+            if (action.icon !== undefined) {
+                const icon = span('mep-face-icon');
+                icon.setAttribute('aria-hidden', 'true');
+                icon.append(...lensLabelNodes(`$(${action.icon})`));
+                button.append(icon);
+            }
+            button.append(action.label);
+            this.tips.attach(button, () => plainTip(action.title));
+            const press = (e: Event) => {
+                e.preventDefault();
+                this.host.lockAction?.(action.id);
+            };
+            button.addEventListener('click', press);
+            button.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    press(e);
+                }
+            });
+            return button;
+        });
+        this.lockActions.replaceChildren(...buttons);
+        this.lockActions.hidden = buttons.length === 0;
     }
 
     /** A refused tool was pressed while the row is locked: its reason is pointed at for a moment, not a silent nothing. */
@@ -1200,7 +1277,7 @@ class ToolbarView implements PluginView {
         this.lockNote.hidden = true;
         this.lockNote.append(span('mep-row-lock-text'));
         this.tips.attach(this.lockNote, () => {
-            const full = this.lockRole === null ? null : lockForms(this.lockRole).full;
+            const full = this.rowLockForms()?.full ?? null;
             return full === null || this.lockNote.textContent === full ? null : plainTip(full);
         });
         // The row's right end: what is about the document as a whole, not the
@@ -1210,7 +1287,10 @@ class ToolbarView implements PluginView {
         const exportGroup = div('mep-row-export');
         exportGroup.append(this.exportFace());
         status.append(div('mep-row-said'), exportGroup);
-        row.append(this.lockNote, status);
+        // The page lock's buttons (#190): after its note, before the count and Export.
+        this.lockActions = span('mep-row-lock-actions');
+        this.lockActions.hidden = true;
+        row.append(this.lockNote, this.lockActions, status);
         return row;
     }
 
@@ -2243,6 +2323,11 @@ class ToolbarView implements PluginView {
      */
     askLink(): boolean {
         const view = this.view;
+        const page = this.pageLock();
+        if (page !== null) {
+            refuseEdit(view, page);
+            return true;
+        }
         const complete = (query: string) => this.host.linkChoices(query, false);
         const object = objectAtSelection(view.state);
         if (object?.kind === 'link') {
@@ -2467,6 +2552,10 @@ class ToolbarView implements PluginView {
      * text, while the editor (or the bubble) has the focus.
      */
     bubbleWanted(): boolean {
+        // It holds only formatting: none on a read-only page (#190).
+        if (this.pageLock() !== null) {
+            return false;
+        }
         const sel = this.view.state.selection;
         // The bubble's "…" menu hangs in the layer, outside the bubble: the focus in it is the bubble's.
         const focused = focusPlace(this.view).kind === 'text' || this.bubble.contains(document.activeElement) || this.bubbleMore.menu.panel.contains(document.activeElement);

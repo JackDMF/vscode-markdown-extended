@@ -38,6 +38,10 @@ export interface EditorPort {
     documentKey(): string;
     /** Put the caret in the text after the front matter and give the editor the focus. */
     leaveFrontMatter(): void;
+    /** Whether the page shows a document VS Code cannot write (#190): a node view offers nothing that edits. */
+    readOnly?(): boolean;
+    /** On a read-only page, say why an edit is not taken — at `near` — and answer true; false, saying nothing, on any other. */
+    refuseReadOnly?(near?: Element): boolean;
     /**
      * Whether the page is taking in a document from the host — a change made
      * outside the editor, shown by the re-sync (`resync.ts`) — at this moment:
@@ -392,6 +396,10 @@ export class RawBlockView extends AtomView implements SourceEditor {
      */
     editSource(restore?: BoxText): void {
         if (this.editor) {
+            return;
+        }
+        // A read-only page opens no box: a double click is refused at the block (#190).
+        if (this.port.refuseReadOnly?.(this.dom)) {
             return;
         }
         const src = this.node.attrs.src as string;
