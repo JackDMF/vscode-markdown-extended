@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## v4.17.0 — Read-Only Versions and Quieter Typing
 
 - The Visual Editor opens documents VS Code cannot write — a version from git, a read-only file, another extension's virtual document — read-only: the formatting row says why, with "Open file" for a version from git, and typing, paste or drop change nothing. New untitled files and files over Remote stay editable.
 - `visualEditor.insertBlock` into a read-only document is refused with the new reason `read-only`; nothing is written.
