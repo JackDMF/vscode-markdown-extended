@@ -43,7 +43,7 @@ import { FieldStep, InlineField, fieldHeading } from '../inlineField';
 import { FieldRow } from '../fieldRow';
 import { chevronNode, lensLabelNodes } from '../lenses';
 import { clearPendingRange, showPendingRange } from '../pendingRange';
-import { ControlRole, FocusPlace, RowScope, focusPlace, lockForms, placeOfElement, rowLock } from '../focusPlace';
+import { ControlRole, FocusPlace, LockForms, RowScope, focusPlace, lockForms, placeOfElement, rowLock } from '../focusPlace';
 import { editRawSourceAt } from '../nodeViews';
 import { addPropertyAt } from '../properties';
 import { NoteNodeName, inNoteOf, toggleNote, unwrapNoteRefusal, wrapNodeLockReason } from '../notes';
@@ -917,7 +917,7 @@ class ToolbarView implements PluginView {
         // The focus in an open menu: the fit shows every control, and hides the entries of "…" for it, which drops the focus out of the menu.
         const inMenus = active === null ? [] : this.menus.filter(m => !m.panel.hidden && m.panel.contains(active));
         const role = this.lockRole;
-        const forms = role === null ? null : lockForms(role);
+        const forms = this.rowLockForms();
         const note = this.lockNote;
         const text = note.firstElementChild as HTMLElement;
         this.row.classList.remove(LOCK_INROW_CLASS, ROW_TIGHT_CLASS);
@@ -1124,12 +1124,17 @@ class ToolbarView implements PluginView {
         this.flashLock();
         this.tips.hide();
         this.hideCard();
-        const message = this.lockRole !== null ? lockForms(this.lockRole).press : this.reasonOf.get(el);
+        const message = this.rowLockForms()?.press ?? this.reasonOf.get(el);
         if (message === undefined || saidText(message) === '') {
             return;
         }
         const menu = el.closest('.mep-menu');
         showRefusal(this.view, message, menu instanceof HTMLElement ? { at: 'menu-entry', el, menu } : { at: 'control', el });
+    }
+
+    /** What the row says while it is locked (`lockForms`), `null` while it is not: the one source of the note, its hover and a press's reason. */
+    private rowLockForms(): LockForms | null {
+        return this.lockRole === null ? null : lockForms(this.lockRole);
     }
 
     /** A refused tool was pressed while the row is locked: its reason is pointed at for a moment, not a silent nothing. */
@@ -1200,7 +1205,7 @@ class ToolbarView implements PluginView {
         this.lockNote.hidden = true;
         this.lockNote.append(span('mep-row-lock-text'));
         this.tips.attach(this.lockNote, () => {
-            const full = this.lockRole === null ? null : lockForms(this.lockRole).full;
+            const full = this.rowLockForms()?.full ?? null;
             return full === null || this.lockNote.textContent === full ? null : plainTip(full);
         });
         // The row's right end: what is about the document as a whole, not the

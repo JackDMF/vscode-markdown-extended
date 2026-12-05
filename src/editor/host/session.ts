@@ -292,9 +292,7 @@ export class VisualEditorSession implements vscode.Disposable {
             this.codeActions,
             this.language,
             this.caretChanged,
-            webview.onDidReceiveMessage(msg => this.receive(msg)),
-            webview.onDidReceiveMessage(msg => this.linksAndImages.receive(msg)),
-            webview.onDidReceiveMessage(msg => this.language.receive(msg)),
+            webview.onDidReceiveMessage(msg => this.received(msg)),
             vscode.workspace.onDidChangeTextDocument(e => {
                 if (e.document.uri.toString() === this.document.uri.toString()) {
                     this.documentChanged();
@@ -481,6 +479,13 @@ export class VisualEditorSession implements vscode.Disposable {
     /** The render environment (`engineEnvironment`). */
     private env(): Environment {
         return engineEnvironment(this.document.uri);
+    }
+
+    /** Every message from the page, handed to the session and to each controller that answers its own. */
+    private received(msg: WebviewMessage): void {
+        this.receive(msg);
+        this.linksAndImages.receive(msg);
+        this.language.receive(msg);
     }
 
     private receive(msg: WebviewMessage): void {
