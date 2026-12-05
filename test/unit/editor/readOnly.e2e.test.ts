@@ -37,6 +37,20 @@ const WITH_PROPERTIES = [
     '',
 ].join('\n');
 
+/** Footnotes whose entries are not in number order: Sort Footnotes would move them. */
+const OUT_OF_ORDER = [
+    '# Old version',
+    '',
+    'First[^b] and then[^a].',
+    '',
+    'Second paragraph to type in.',
+    '',
+    '[^a]: The A note.',
+    '',
+    '[^b]: The B note.',
+    '',
+].join('\n');
+
 export const GIT: ReadOnly = { reason: 'git', openFile: true };
 const GIT_LOCK = readOnlyLock(GIT);
 
@@ -119,7 +133,11 @@ suite('Editor read-only: the page (e2e)', () => {
         assert.strictEqual(await page.$eval('.mep-diag-count', el => !(el as HTMLElement).hidden && el.getBoundingClientRect().width > 0), true, 'the problem count stays');
         assert.strictEqual(state.description, 'Read-only · version from git', 'the row carries the note as its description');
         assert.strictEqual(await page.$eval('.mep-live', el => el.textContent), 'Read-only, version from git', 'said once to a screen reader');
-        assert.strictEqual(await page.$eval('[data-lock-action="open-file"]', el => el.getAttribute('role')), 'button');
+        assert.deepStrictEqual(await page.$eval('[data-lock-action="open-file"]', el => ({
+            role: el.getAttribute('role'),
+            icon: el.querySelector('.mep-face-icon[aria-hidden="true"] .codicon-go-to-file') !== null,
+            name: el.textContent,
+        })), { role: 'button', icon: true, name: 'Open file' }, 'a button with its codicon before its words');
     });
 
     test('typing, Enter, Backspace and Delete change nothing: the refusal at the caret, nothing posted', async function () {
@@ -329,6 +347,69 @@ suite('Editor read-only: the page (e2e)', () => {
         });
     }
 
+    test('at 380 px any other read-only document: its note whole, full or short, no button, nothing outside the row', async function () {
+        this.timeout(30000);
+        await open(this, 380);
+        await show(READ_ONLY_DOC, { reason: 'not-writable', openFile: false });
+        const state = await row();
+        const other = readOnlyLock({ reason: 'not-writable', openFile: false });
+        assert.ok(state.note === other.full || state.note === other.short, `the note whole, full or short: ${state.note}`);
+        assert.strictEqual(state.noteCut, false, 'never cut');
+        assert.deepStrictEqual(state.actions, []);
+        assert.strictEqual(state.overflow, false);
+        assert.strictEqual(state.exportShown, true);
+    });
+
+    test('Sort Footnotes from the palette sorts nothing: the lock\'s refusal, not "Footnotes sorted", nothing posted', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(OUT_OF_ORDER);
+        const before = await text();
+        await clickText(page, 'Second paragraph', 3);
+        await hideHint();
+        await (editor as EditorPage).send({ type: 'sortFootnotes' });
+        await delay(150);
+        assert.strictEqual(await text(), before, 'the entries where they were');
+        assert.deepStrictEqual(await hint(), { text: GIT_LOCK.refusal, shown: true, tone: 'refusal' });
+        await settle();
+        assert.strictEqual(await edits(), 0, 'no edit posted');
+    });
+
+    test('Backspace and Delete on a selected source block: the lock\'s refusal, not the block\'s "Edit source"', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        const before = await text();
+        for (const key of ['Backspace', 'Delete'] as const) {
+            await delay(PM_DOUBLE);
+            await clickText(page, 'raw block', 1);
+            await page.waitForSelector(SELECTION_BAR, { timeout: 2000 });
+            await hideHint();
+            await page.keyboard.press(key);
+            await delay(100);
+            assert.strictEqual(await text(), before, `${key}: the block stays`);
+            assert.deepStrictEqual(await hint(), { text: GIT_LOCK.refusal, shown: true, tone: 'refusal' }, `${key}: the lock's words`);
+        }
+        await settle();
+        assert.strictEqual(await edits(), 0);
+    });
+
+    test('a composition (IME) changes nothing: the text drawn again, nothing posted', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        const before = await text();
+        await clickText(page, 'Second paragraph', 3);
+        const cdp = await page.createCDPSession();
+        await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 });
+        await delay(100);
+        await cdp.send('Input.insertText', { text: '漢' });
+        await delay(300);
+        assert.strictEqual(await text(), before, 'the text as it was');
+        await settle();
+        assert.strictEqual(await edits(), 0, 'no edit posted');
+    });
+
     test('a re-sync keeps the lock; a document that comes writable unlocks the page and an edit is posted again', async function () {
         this.timeout(30000);
         await open(this);
@@ -377,6 +458,15 @@ suite('Editor read-only: the page (e2e)', () => {
         await delay(100);
         assert.strictEqual(await page.$eval('.mep-prop-row[data-key="draft"] input[type="checkbox"]', i => (i as HTMLInputElement).checked), true, 'the box as the file has it');
         assert.strictEqual((await hint()).text, GIT_LOCK.refusal, 'refused at the box');
+        // Shift+Delete on a row, the remove button's key: nothing removed, and no "removed" said.
+        await hideHint();
+        await page.focus('.mep-prop-row[data-key="title"] input.mep-prop-input');
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('Delete');
+        await page.keyboard.up('Shift');
+        await delay(150);
+        assert.ok(await page.$('.mep-prop-row[data-key="title"]'), 'the row stays');
+        assert.deepStrictEqual(await hint(), { text: GIT_LOCK.refusal, shown: true, tone: 'refusal' }, 'the lock\'s words, not "title removed"');
         await settle();
         assert.strictEqual(await edits(), 0);
     });

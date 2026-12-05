@@ -91,6 +91,15 @@ export const MAP_TIMEOUT_MS = 2000;
  */
 export const INSERT_UNCONFIRMED_MS = 30000;
 
+/**
+ * How long a document waits for the answer whether VS Code can write it
+ * (`readOnlyOf`, #190): a stat on a share gone offline may never return, and
+ * the page would stay blank. Past it the last answer holds — at first none:
+ * writable, as a fact that cannot be read counts (`host/readOnly.ts`) — and an
+ * answer that comes later is shown with a document of its own.
+ */
+export const READ_ONLY_WAIT_MS = 1500;
+
 type MappedMessage = Extract<WebviewMessage, { type: 'mapped' }>;
 
 /** A fragment to bring into view in a page: see the `revealAnchor` message. */
@@ -258,8 +267,10 @@ export class VisualEditorSession implements vscode.Disposable {
      * loads and when a setting that decides it changes (`readOnlyRead`).
      */
     private readOnly: ReadOnly | undefined;
-    /** The last reading of `readOnly`, which a document waits for before it is posted. */
+    /** The last reading of `readOnly`, which a document waits for before it is posted — at most `READ_ONLY_WAIT_MS`. */
     private readOnlyRead: Promise<void> = Promise.resolve();
+    /** The `readOnly` the page was last posted with, to tell whether a new reading changes what it shows. */
+    private postedReadOnly = 'null';
     private disposed = false;
 
     constructor(
@@ -516,8 +527,8 @@ export class VisualEditorSession implements vscode.Disposable {
      * setting made the open file read-only, or writable again.
      */
     private readReadOnly(repost: boolean): void {
-        const was = JSON.stringify(this.readOnly ?? null);
-        const reading = (this.host.readOnlyOf ? this.host.readOnlyOf(this.document) : readOnlyOf(this.document)).then(
+        let late = false;
+        const answer = (this.host.readOnlyOf ? this.host.readOnlyOf(this.document) : readOnlyOf(this.document)).then(
             readOnly => {
                 this.readOnly = readOnly;
             },
@@ -525,15 +536,33 @@ export class VisualEditorSession implements vscode.Disposable {
                 this.host.log(`[WARN] Visual Editor: whether ${this.document.uri.toString()} can be written could not be read: ${message(error)}`);
             },
         );
-        this.readOnlyRead = reading;
-        if (repost) {
-            this.enqueue(async () => {
-                await reading;
-                if (this.postedVersion >= 0 && !this.broken && JSON.stringify(this.readOnly ?? null) !== was) {
-                    await this.post();
-                }
+        const waited = new Promise<void>(resolve => {
+            const timer = setTimeout(() => {
+                late = true;
+                this.host.log(`[WARN] Visual Editor: no answer within ${READ_ONLY_WAIT_MS} ms whether ${this.document.uri.toString()} can be written; the last answer holds until it comes.`);
+                resolve();
+            }, READ_ONLY_WAIT_MS);
+            void answer.then(() => {
+                clearTimeout(timer);
+                resolve();
             });
+        });
+        this.readOnlyRead = waited;
+        // A changed answer to a page that has a document: a setting changed, or an answer came late.
+        const showIfChanged = () => this.enqueue(async () => {
+            if (this.disposed || this.postedVersion < 0 || this.broken || JSON.stringify(this.readOnly ?? null) === this.postedReadOnly) {
+                return;
+            }
+            await this.post();
+        });
+        if (repost) {
+            void waited.then(showIfChanged);
         }
+        void answer.then(() => {
+            if (late) {
+                showIfChanged();
+            }
+        });
     }
 
     /**
@@ -1089,6 +1118,7 @@ export class VisualEditorSession implements vscode.Disposable {
             ...(this.exporting === null ? {} : { exporting: this.exporting }),
             ...(readOnly === undefined ? {} : { readOnly }),
         });
+        this.postedReadOnly = JSON.stringify(readOnly ?? null);
         // A link followed here before the page had the document lands now.
         await this.postReveal();
         this.lenses.schedule();

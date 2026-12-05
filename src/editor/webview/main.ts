@@ -1609,7 +1609,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             revealAnchor(msg.anchor, msg.line);
             break;
         case 'sortFootnotes':
-            if (view) {
+            // A read-only page sorts nothing: the lock's refusal, not the sort's words (#190).
+            if (view && pageLock !== null) {
+                refuseEdit(view, pageLock);
+            } else if (view) {
                 sortFootnotesCommand(view);
             }
             break;

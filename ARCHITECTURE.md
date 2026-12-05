@@ -3096,15 +3096,21 @@ and a file over Remote (SSH, WSL, a container) stay editable.
 - **Deciding** (`readOnly.ts`, pure; `host/readOnly.ts`). `readOnlyOf` reads
   `workspace.fs.isWritableFileSystem(scheme)` (`false` for a read-only provider, `undefined`
   where no file system is behind the scheme), `FileStat.permissions & FilePermission.Readonly`,
-  and — only on a writable file system — the `files.readonly*` settings as VS Code matches them
-  (relative to the workspace folder, absolute outside one). `untitled:` is never read-only; any
+  and — only on a writable file system — the `files.readonly*` settings as VS Code decides
+  them: where `readonlyInclude` matches (relative to the workspace folder, absolute outside one;
+  an absolute pattern's drive letter lower-cased), `readonlyExclude` alone decides; elsewhere
+  `readonlyFromPermissions` on a file without its owner's write bit. `untitled:` is never read-only; any
   other scheme without a file system is (a content provider), `file:` never for that alone.
   Not learnable by an extension: **Set Active Editor Read-only in Session** — VS Code keeps
   that override to itself. For `git:` the file it is a version of (`workingFileOf`, the git
   extension's `{ path }` query) is statted: **Open file** is offered only when it exists.
 - **When.** The session reads it at start, again on `ready` (a page loaded again) and on a
   change to a `files.readonly*` setting (then it posts the document again); `post` waits for the
-  answer, so the first `document` already carries `readOnly: { reason, openFile }`.
+  answer, so the first `document` already carries `readOnly: { reason, openFile }` — but at most
+  `READ_ONLY_WAIT_MS` (1.5 s): a stat on a share gone offline would leave the page blank. Past
+  it the last answer holds (at first: writable, as a fact that cannot be read counts), and an
+  answer that comes later is posted with a document of its own when it changes what the page
+  shows. `insertBlock` waits as long.
 - **Host.** A read-only session writes nothing: an `edit` is not applied (the page is shown
   the document again when its text differs), `insertBlock` is refused with `read-only`, and the
   page's write requests (code actions, quick fixes, completions, includes, files, images) get
@@ -3115,10 +3121,12 @@ and a file over Remote (SSH, WSL, a container) stay editable.
   once to a screen reader, the refusal, up to three buttons — is set by each `document`. The
   formatting row draws it as its lock (`layoutRow`, `lock-inrow`): the tools give way, the note
   and its buttons stand where they stood, the count and Export stay; no bubble shows. The
-  transaction guard in `dispatchTransaction` refuses every change of the document but the
-  host's (`PRESERVE_SOURCE_META`), whatever made it; `readOnlyPlugin`, first among the plugins,
-  cancels typing, paste, drop and cut before the browser makes them, and takes Ctrl/Cmd+Z and Y
-  silently. Each refusal is said at the caret. The object bars keep only the verbs that change
+  transaction guard in `dispatchTransaction` refuses every change of the document, whatever
+  made it and whatever meta it carries (Sort Footnotes carries `PRESERVE_SOURCE_META`); the
+  host's documents never pass there — the re-sync applies them with `updateState`.
+  `readOnlyPlugin`, first among the plugins, cancels typing, paste, drop and cut before the
+  browser makes them, takes Backspace and Delete before a selected block's own handler, and
+  Ctrl/Cmd+Z and Y silently. Each refusal is said at the caret. The object bars keep only the verbs that change
   nothing (`READ_ONLY_VERBS`: open a link, an image, a snippet, show in the text editor, go to
   a footnote's text and back, other extensions' lenses); a bar left with none does not show. A
   source block's double click and the properties panel's YAML open nothing; its fields are

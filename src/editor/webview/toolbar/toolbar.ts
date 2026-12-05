@@ -1170,7 +1170,7 @@ class ToolbarView implements PluginView {
 
     /**
      * The page lock's buttons, drawn anew when the lock is another: each a row
-     * tool with its words, its hover the lock's title for it, pressed with the
+     * tool with its codicon and its words, its hover the lock's title for it, pressed with the
      * mouse, Enter or Space. The row keeps the focus in the text on a press, as
      * for every tool.
      */
@@ -1184,7 +1184,14 @@ class ToolbarView implements PluginView {
             button.dataset.lockAction = action.id;
             button.setAttribute('role', 'button');
             button.tabIndex = 0;
-            button.textContent = action.label;
+            // Its codicon before its words, as Export's (Daniel, 2026-12-05: flat words alone read as a label).
+            if (action.icon !== undefined) {
+                const icon = span('mep-face-icon');
+                icon.setAttribute('aria-hidden', 'true');
+                icon.append(...lensLabelNodes(`$(${action.icon})`));
+                button.append(icon);
+            }
+            button.append(action.label);
             this.tips.attach(button, () => plainTip(action.title));
             const press = (e: Event) => {
                 e.preventDefault();

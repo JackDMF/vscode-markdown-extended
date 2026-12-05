@@ -327,8 +327,7 @@ export class PropertiesView implements NodeView, SourceEditor {
         if (body === null || body === this.parts.body) {
             return false;
         }
-        this.write(body);
-        return true;
+        return this.write(body);
     }
 
     private row(property: Property, index: number): HTMLElement {
@@ -359,6 +358,10 @@ export class PropertiesView implements NodeView, SourceEditor {
     }
 
     private removeRow(index: number, key: string): void {
+        // A read-only page removes nothing, by the button or by Shift+Delete (#190): the lock's refusal, at the header.
+        if (this.port.refuseReadOnly?.(this.header)) {
+            return;
+        }
         this.flushDirty();
         if (this.apply(index, key, removeProperty)) {
             this.port.changeHint(undoHint(`${key} removed`), this.header);
@@ -640,6 +643,9 @@ export class PropertiesView implements NodeView, SourceEditor {
     }
 
     private removeItemAt(index: number, key: string, at: number, item: string): void {
+        if (this.port.refuseReadOnly?.(this.header)) {
+            return;
+        }
         const eol = eolOf(this.node.attrs.src as string);
         if (this.apply(index, key, (body, ref) => removeItem(body, ref, at, eol))) {
             this.port.changeHint(undoHint(`${item} removed`), this.header);
@@ -870,11 +876,15 @@ export class PropertiesView implements NodeView, SourceEditor {
 
     // -- writing -------------------------------------------------------------------
 
-    /** The new YAML as the node's `src`: one transaction, one undo step. */
-    private write(body: string): void {
+    /**
+     * The new YAML as the node's `src`: one transaction, one undo step. False
+     * when nothing was written — no place, or a read-only page (#190), which
+     * says why at the header — so that no caller says a change was made.
+     */
+    private write(body: string): boolean {
         const pos = this.getPos();
-        if (pos === undefined) {
-            return;
+        if (pos === undefined || this.port.refuseReadOnly?.(this.header)) {
+            return false;
         }
         const src = joinFrontMatter({ ...this.parts, body });
         if (src !== this.node.attrs.src) {
@@ -887,6 +897,7 @@ export class PropertiesView implements NodeView, SourceEditor {
             // An open box stands on what was written (a save commits it and leaves it open).
             this.areaSource = this.parts.body;
         }
+        return true;
     }
 
     /** Every row's typing into the document now, before an action that reads it. */

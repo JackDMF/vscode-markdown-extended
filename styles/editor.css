@@ -2108,7 +2108,7 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
 
 /*
  * A lock of the whole page (#190, a document VS Code cannot write): its note
- * is the lock's (above), and its buttons follow it — row tools with words,
+ * is the lock's (above), and its buttons follow it — row tools with a codicon and words,
  * "Open file" — before the count and Export (`toolbar.ts`, `drawLockActions`).
  * They never shrink: the note gives way to its short form first.
  */

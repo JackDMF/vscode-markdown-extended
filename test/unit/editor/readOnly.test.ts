@@ -8,7 +8,7 @@ import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { InsertBlockResult, VisualEditorApi } from '../../../src/editor/host/activeEditor';
 import { VISUAL_EDITOR_VIEW_TYPE } from '../../../src/editor/host/provider';
 import { readOnlyOf, workingFileOf } from '../../../src/editor/host/readOnly';
-import { SessionWebview, VisualEditorSession } from '../../../src/editor/host/session';
+import { READ_ONLY_WAIT_MS, SessionWebview, VisualEditorSession } from '../../../src/editor/host/session';
 import { HostMessage, WebviewMessage } from '../../../src/editor/protocol';
 import { ReadOnly, readOnlyLock, readOnlyReason } from '../../../src/editor/readOnly';
 import { keptReadOnly } from '../../../src/editor/verbs';
@@ -103,7 +103,11 @@ function customTabs(uri: vscode.Uri): vscode.Tab[] {
 }
 
 /** A session over `document` with a stand-in page, which has said `ready` and been answered. */
-async function openSession(document: vscode.TextDocument, executeCommand?: (command: string, ...args: unknown[]) => Thenable<unknown>) {
+async function openSession(
+    document: vscode.TextDocument,
+    executeCommand?: (command: string, ...args: unknown[]) => Thenable<unknown>,
+    readOnlyOf?: (document: vscode.TextDocument) => Promise<ReadOnly | undefined>,
+) {
     const engine = buildEditorEngine(EXTENSION_ID, () => undefined);
     const webview = new FakeWebview();
     const changed = new vscode.EventEmitter<void>();
@@ -112,6 +116,7 @@ async function openSession(document: vscode.TextDocument, executeCommand?: (comm
         onDidChangeEngine: changed.event,
         log: () => undefined,
         ...(executeCommand ? { executeCommand: executeCommand as <T>(command: string, ...args: unknown[]) => Thenable<T> } : {}),
+        ...(readOnlyOf ? { readOnlyOf } : {}),
     });
     webview.send({ type: 'ready' });
     await session.settled();
@@ -186,7 +191,7 @@ suite('Editor read-only: the rule and its words', () => {
         assert.strictEqual(git.short, 'Read-only');
         assert.strictEqual(git.spoken, 'Read-only, version from git');
         assert.strictEqual(git.refusal, 'Read-only — this is a version from git. "Open file" opens the file to edit.');
-        assert.deepStrictEqual(git.actions, [{ id: 'open-file', label: 'Open file', title: 'Open the file itself in the Visual Editor to edit it' }]);
+        assert.deepStrictEqual(git.actions, [{ id: 'open-file', label: 'Open file', title: 'Open the file itself in the Visual Editor to edit it', icon: 'go-to-file' }]);
         const gone = readOnlyLock({ reason: 'git', openFile: false });
         assert.strictEqual(gone.full, 'Read-only · version from git');
         assert.strictEqual(gone.refusal, 'Read-only — this is a version from git.');
@@ -263,6 +268,10 @@ suite('Editor read-only: what VS Code can write', () => {
                 assert.strictEqual(await readOnlyOf(document), undefined, 'a locked file is writable to VS Code unless the setting says otherwise');
                 await files.update('readonlyFromPermissions', true, vscode.ConfigurationTarget.Global);
                 assert.deepStrictEqual(await readOnlyOf(document), { reason: 'not-writable', openFile: false }, 'locked, with readonlyFromPermissions');
+                // As VS Code decides: where readonlyInclude matches, readonlyExclude alone decides — the permissions are not asked.
+                await files.update('readonlyInclude', { '**/mep-ro-setting-*.md': true }, vscode.ConfigurationTarget.Global);
+                await files.update('readonlyExclude', { [`**/${path.basename(file.fsPath)}`]: true }, vscode.ConfigurationTarget.Global);
+                assert.strictEqual(await readOnlyOf(document), undefined, 'included and excluded: writable, locked or not');
             }
         } finally {
             await files.update('readonlyInclude', undefined, vscode.ConfigurationTarget.Global);
@@ -323,6 +332,53 @@ suite('Editor read-only: the session writes nothing', () => {
                 plain.dispose();
                 untitled.dispose();
             }
+        } finally {
+            opened.dispose();
+            fs.rmSync(file.fsPath, { force: true });
+        }
+    });
+
+    test('a change to files.readonlyInclude is shown at once: the open file turns read-only, and writable again', async function () {
+        this.timeout(20000);
+        const file = tempMarkdown(SOURCE, `mep-ro-live-${process.pid}-${Date.now()}.md`);
+        const files = vscode.workspace.getConfiguration('files');
+        const opened = await openSession(await vscode.workspace.openTextDocument(file));
+        try {
+            assert.strictEqual(opened.webview.documents()[0]?.readOnly, undefined, 'writable at first');
+            await files.update('readonlyInclude', { '**/mep-ro-live-*.md': true }, vscode.ConfigurationTarget.Global);
+            const locked = await until(() => opened.webview.documents()[1], 5000);
+            assert.deepStrictEqual(locked?.readOnly, { reason: 'not-writable', openFile: false }, 'a document with readOnly');
+            await files.update('readonlyInclude', undefined, vscode.ConfigurationTarget.Global);
+            const unlocked = await until(() => opened.webview.documents()[2], 5000);
+            assert.ok(unlocked, 'a document again');
+            assert.strictEqual(unlocked.readOnly, undefined, 'without readOnly');
+            await opened.session.settled();
+            assert.strictEqual(opened.webview.documents().length, 3, 'one document per change, none more');
+        } finally {
+            opened.dispose();
+            await files.update('readonlyInclude', undefined, vscode.ConfigurationTarget.Global);
+            fs.rmSync(file.fsPath, { force: true });
+        }
+    });
+
+    test('an answer that does not come (a share gone offline) keeps the page from staying blank; when it comes late it is shown', async function () {
+        this.timeout(20000);
+        let answer: (readOnly: ReadOnly | undefined) => void = () => undefined;
+        const asked = new Promise<ReadOnly | undefined>(resolve => {
+            answer = resolve;
+        });
+        const file = tempMarkdown(SOURCE);
+        const started = Date.now();
+        // Asked once when the session starts and once for `ready`: both wait on the same answer.
+        const opened = await openSession(await vscode.workspace.openTextDocument(file), undefined, () => asked);
+        try {
+            const [first] = opened.webview.documents();
+            assert.ok(first, 'a document without the answer');
+            assert.strictEqual(first.readOnly, undefined, 'writable, as a fact that cannot be read counts');
+            assert.ok(Date.now() - started < READ_ONLY_WAIT_MS + 3000, 'within the wait');
+            answer({ reason: 'not-writable', openFile: false });
+            const late = await until(() => opened.webview.documents()[1], 5000);
+            assert.deepStrictEqual(late?.readOnly, { reason: 'not-writable', openFile: false }, 'the late answer shown with a document of its own');
         } finally {
             opened.dispose();
             fs.rmSync(file.fsPath, { force: true });

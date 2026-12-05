@@ -69,11 +69,13 @@ export function readOnlyReason(facts: ReadOnlyFacts): ReadOnlyReason | null {
     return null;
 }
 
-/** A button after the lock's note (`PageLock.actions`): what the page posts when it is pressed, its words and its hover. */
+/** A button after the lock's note (`PageLock.actions`): what the page posts when it is pressed, its words, its hover and the codicon before its words. */
 export interface PageLockAction {
     id: 'open-file';
     label: string;
     title: string;
+    /** A codicon's name, drawn before the label as Export's is (`go-to-file`). */
+    icon?: string;
 }
 
 /**
@@ -105,7 +107,7 @@ export function readOnlyLock(readOnly: ReadOnly): PageLock {
                 ? `Read-only — this is a version from git. "${OPEN_FILE_LABEL}" opens the file to edit.`
                 : 'Read-only — this is a version from git.',
             actions: readOnly.openFile
-                ? [{ id: 'open-file', label: OPEN_FILE_LABEL, title: 'Open the file itself in the Visual Editor to edit it' }]
+                ? [{ id: 'open-file', label: OPEN_FILE_LABEL, title: 'Open the file itself in the Visual Editor to edit it', icon: 'go-to-file' }]
                 : [],
         };
     }

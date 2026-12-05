@@ -12,9 +12,9 @@ import { ReadOnly, readOnlyReason } from '../readOnly';
  *   extension's content provider).
  * - The one file: `FileStat.permissions` carrying `FilePermission.Readonly`.
  * - The person's settings, as VS Code's own `FilesConfigurationService` reads
- *   them: `files.readonlyInclude` matched and `files.readonlyExclude` not —
- *   against the path relative to the document's workspace folder, or the
- *   absolute path outside one or for an absolute pattern —, else
+ *   them: where `files.readonlyInclude` matches, `files.readonlyExclude` alone
+ *   decides — against the path relative to the document's workspace folder,
+ *   or the absolute path outside one or for an absolute pattern —; elsewhere
  *   `files.readonlyFromPermissions` on a file without its owner's write bit.
  *
  * What an extension cannot learn: a file made read-only for the session
@@ -48,7 +48,7 @@ export async function readOnlyOf(document: vscode.TextDocument, probe: ReadOnlyP
     const reachable = uri.scheme !== 'untitled' && writable !== undefined;
     const stat = reachable ? await Promise.resolve(probe.stat(uri)).then(s => s, () => undefined) : undefined;
     const fileReadonly = stat?.permissions !== undefined && (stat.permissions & vscode.FilePermission.Readonly) !== 0;
-    const bySetting = writable === true && (readOnlyBySetting(document) || await lockedByPermissions(uri));
+    const bySetting = writable === true && await readOnlyBySettings(document);
     const reason = readOnlyReason({ scheme: uri.scheme, writable, fileReadonly, bySetting });
     if (reason === null) {
         return undefined;
@@ -78,11 +78,19 @@ export function workingFileOf(uri: vscode.Uri): vscode.Uri | undefined {
     return uri.with({ scheme: 'file', query: '', fragment: '' });
 }
 
-/** `files.readonlyInclude` matches the document and `files.readonlyExclude` does not, as VS Code reads them for it. */
-function readOnlyBySetting(document: vscode.TextDocument): boolean {
+/**
+ * The person's settings make `document` read-only, decided as VS Code's
+ * `FilesConfigurationService` does: where `files.readonlyInclude` matches,
+ * `files.readonlyExclude` alone decides — a file included and excluded is
+ * writable, locked or not; elsewhere `files.readonlyFromPermissions` on a file
+ * without its owner's write bit.
+ */
+async function readOnlyBySettings(document: vscode.TextDocument): Promise<boolean> {
     const files = vscode.workspace.getConfiguration('files', document.uri);
-    return matchesAny(document, files.get<Record<string, unknown>>('readonlyInclude'))
-        && !matchesAny(document, files.get<Record<string, unknown>>('readonlyExclude'));
+    if (matchesAny(document, files.get<Record<string, unknown>>('readonlyInclude'))) {
+        return !matchesAny(document, files.get<Record<string, unknown>>('readonlyExclude'));
+    }
+    return lockedByPermissions(document.uri);
 }
 
 /**
@@ -102,7 +110,9 @@ function matchesAny(document: vscode.TextDocument, expression: Record<string, un
         }
         const absolute = /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(pattern);
         const relative = folder !== undefined && vscode.languages.match({ pattern: new vscode.RelativePattern(folder, pattern) }, document) > 0;
-        return relative || ((folder === undefined || absolute) && vscode.languages.match({ pattern }, document) > 0);
+        // An absolute pattern's drive letter in lower case, as VS Code writes a path's on Windows (`C:/x` matches `c:\x`).
+        const whole = absolute ? pattern.replace(/^([A-Za-z]):/, (_m, drive: string) => `${drive.toLowerCase()}:`) : pattern;
+        return relative || ((folder === undefined || absolute) && vscode.languages.match({ pattern: whole }, document) > 0);
     });
 }
 
