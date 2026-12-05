@@ -69,6 +69,19 @@ export function readOnlyReason(facts: ReadOnlyFacts): ReadOnlyReason | null {
     return null;
 }
 
+/**
+ * What the scheme alone says (`ReadOnlyFacts.writable`), known at once: a
+ * provider that cannot write, or a scheme with no file system (not untitled,
+ * not `file:`), makes the document read-only before the rest is read — **Open
+ * file** unknown yet, so not offered. `undefined` where the scheme leaves it
+ * writable (`file:`, Remote, untitled): the person's settings and the file's
+ * permissions decide there, and are not known yet.
+ */
+export function schemeReadOnly(scheme: string, writable: boolean | undefined): ReadOnly | undefined {
+    const reason = readOnlyReason({ scheme, writable, fileReadonly: false, bySetting: false });
+    return reason === null ? undefined : { reason, openFile: false };
+}
+
 /** A button after the lock's note (`PageLock.actions`): what the page posts when it is pressed, its words, its hover and the codicon before its words. */
 export interface PageLockAction {
     id: 'open-file';

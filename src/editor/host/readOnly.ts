@@ -1,6 +1,6 @@
 import { promises as fsp } from 'fs';
 import * as vscode from 'vscode';
-import { ReadOnly, readOnlyReason } from '../readOnly';
+import { ReadOnly, readOnlyReason, schemeReadOnly } from '../readOnly';
 
 /**
  * The host's half of the read-only rule (`../readOnly.ts`): the facts VS Code
@@ -45,7 +45,9 @@ const VSCODE_PROBE: ReadOnlyProbe = {
 export async function readOnlyOf(document: vscode.TextDocument, probe: ReadOnlyProbe = VSCODE_PROBE): Promise<ReadOnly | undefined> {
     const uri = document.uri;
     const writable = probe.isWritableFileSystem(uri.scheme);
-    const reachable = uri.scheme !== 'untitled' && writable !== undefined;
+    // Only a writable file system is asked about the one file: a read-only one has decided already (a stat of a
+    // `git:` uri runs git), and a scheme without one has nothing to ask.
+    const reachable = uri.scheme !== 'untitled' && writable === true;
     const stat = reachable ? await Promise.resolve(probe.stat(uri)).then(s => s, () => undefined) : undefined;
     const fileReadonly = stat?.permissions !== undefined && (stat.permissions & vscode.FilePermission.Readonly) !== 0;
     const bySetting = writable === true && await readOnlyBySettings(document);
@@ -56,6 +58,14 @@ export async function readOnlyOf(document: vscode.TextDocument, probe: ReadOnlyP
     const file = reason === 'git' ? workingFileOf(uri) : undefined;
     const openFile = file !== undefined && await Promise.resolve(probe.stat(file)).then(s => (s.type & vscode.FileType.File) !== 0, () => false);
     return { reason, openFile };
+}
+
+/**
+ * What the scheme alone says, at once, with no file read (`schemeReadOnly`):
+ * what a session holds while `readOnlyOf` is still on its way.
+ */
+export function readOnlyOfScheme(uri: vscode.Uri, probe: ReadOnlyProbe = VSCODE_PROBE): ReadOnly | undefined {
+    return schemeReadOnly(uri.scheme, probe.isWritableFileSystem(uri.scheme));
 }
 
 /**

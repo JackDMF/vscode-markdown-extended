@@ -10,7 +10,7 @@ import { VISUAL_EDITOR_VIEW_TYPE } from '../../../src/editor/host/provider';
 import { readOnlyOf, workingFileOf } from '../../../src/editor/host/readOnly';
 import { READ_ONLY_WAIT_MS, SessionWebview, VisualEditorSession } from '../../../src/editor/host/session';
 import { HostMessage, WebviewMessage } from '../../../src/editor/protocol';
-import { ReadOnly, readOnlyLock, readOnlyReason } from '../../../src/editor/readOnly';
+import { ReadOnly, readOnlyLock, readOnlyReason, schemeReadOnly } from '../../../src/editor/readOnly';
 import { keptReadOnly } from '../../../src/editor/verbs';
 
 const EXTENSION_ID = 'jackdmf.markdown-extended-pro';
@@ -183,6 +183,16 @@ suite('Editor read-only: the rule and its words', () => {
         assert.strictEqual(readOnlyReason({ ...facts, scheme: 'file', writable: undefined }), null, 'file: is never taken for a content provider');
         assert.strictEqual(readOnlyReason({ ...facts, scheme: 'file', fileReadonly: true }), 'not-writable');
         assert.strictEqual(readOnlyReason({ ...facts, scheme: 'file', bySetting: true }), 'not-writable');
+    });
+
+    test('the scheme alone, known at once: a read-only provider and a scheme without a file system are read-only, Open file not yet offered', () => {
+        assert.deepStrictEqual(schemeReadOnly('git', false), { reason: 'git', openFile: false });
+        assert.deepStrictEqual(schemeReadOnly('vscode-local-history', false), { reason: 'not-writable', openFile: false });
+        assert.deepStrictEqual(schemeReadOnly('mep-virtual-test', undefined), { reason: 'not-writable', openFile: false });
+        assert.strictEqual(schemeReadOnly('untitled', undefined), undefined);
+        assert.strictEqual(schemeReadOnly('file', undefined), undefined, 'file: never for an answer not known yet');
+        assert.strictEqual(schemeReadOnly('file', true), undefined, 'the settings and permissions decide, later');
+        assert.strictEqual(schemeReadOnly('vscode-remote', true), undefined);
     });
 
     test('the words of the sketch: a version from git with and without its file, any other read-only document', () => {
@@ -381,6 +391,56 @@ suite('Editor read-only: the session writes nothing', () => {
             assert.deepStrictEqual(late?.readOnly, { reason: 'not-writable', openFile: false }, 'the late answer shown with a document of its own');
         } finally {
             opened.dispose();
+            fs.rmSync(file.fsPath, { force: true });
+        }
+    });
+
+    test('on a read-only provider whose whole answer is late, the scheme decides at once: an edit and an insertion in the wait are refused', async function () {
+        this.timeout(20000);
+        let answer: (readOnly: ReadOnly | undefined) => void = () => undefined;
+        const asked = new Promise<ReadOnly | undefined>(resolve => {
+            answer = resolve;
+        });
+        const opened = await openSession(document, undefined, () => asked);
+        try {
+            const [first] = opened.webview.documents();
+            assert.ok(first, 'a document past the wait');
+            opened.webview.send({ type: 'edit', text: SOURCE.replace('committed', 'coZZmmitted'), baseVersion: first.version });
+            await opened.session.settled();
+            const written = document.getText();
+            assert.strictEqual(document.getText(), SOURCE, 'the edit not written');
+            assert.strictEqual(document.isDirty, false);
+            assert.deepStrictEqual(await opened.session.insertBlock('> ## Römer 12:2 {.nwtsty}\n> Text'), { inserted: false, reason: 'read-only' });
+            assert.strictEqual(document.getText(), written, 'the block not written');
+            assert.deepStrictEqual(first.readOnly, { reason: 'not-writable', openFile: false }, 'the page told: read-only by its scheme, before the whole answer');
+            answer({ reason: 'not-writable', openFile: false });
+            await delay(50);
+            await opened.session.settled();
+            assert.strictEqual(document.getText(), SOURCE);
+        } finally {
+            opened.dispose();
+        }
+    });
+
+    test('a session closed while its answer is still on its way leaves nothing waiting: insertBlock answers closed at once', async function () {
+        this.timeout(20000);
+        const file = tempMarkdown(SOURCE);
+        let calls = 0;
+        const never = new Promise<ReadOnly | undefined>(() => undefined);
+        const opened = await openSession(await vscode.workspace.openTextDocument(file), undefined, () => (calls++ === 0 ? Promise.resolve(undefined) : never));
+        try {
+            // A setting change reads again, and that answer never comes.
+            await vscode.workspace.getConfiguration('files').update('readonlyInclude', { '**/mep-never-*.md': true }, vscode.ConfigurationTarget.Global);
+            const result = opened.session.insertBlock('Block.');
+            // The insertion in the queue, waiting on that answer; then the session goes.
+            await delay(150);
+            opened.dispose();
+            // Well before the wait would end by itself.
+            const settled = await Promise.race([result, delay(READ_ONLY_WAIT_MS / 3).then(() => 'still waiting' as const)]);
+            assert.deepStrictEqual(settled, { inserted: false, reason: 'closed' }, 'answered at once');
+        } finally {
+            opened.dispose();
+            await vscode.workspace.getConfiguration('files').update('readonlyInclude', undefined, vscode.ConfigurationTarget.Global);
             fs.rmSync(file.fsPath, { force: true });
         }
     });

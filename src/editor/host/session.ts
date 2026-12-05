@@ -24,7 +24,7 @@ import { InsertionVerdict, judgeInsertion, textWithout } from './insertCheck';
 import { VISUAL_EDITOR_VIEW_TYPE } from './viewType';
 import { inPlaceEnv } from '../footnoteEngine';
 import { ReadOnly } from '../readOnly';
-import { READ_ONLY_SETTINGS, readOnlyOf, workingFileOf } from './readOnly';
+import { READ_ONLY_SETTINGS, readOnlyOf, readOnlyOfScheme, workingFileOf } from './readOnly';
 
 /** What a session needs from the extension, injected so a test can drive one without a webview. */
 export interface SessionHost {
@@ -94,8 +94,11 @@ export const INSERT_UNCONFIRMED_MS = 30000;
 /**
  * How long a document waits for the answer whether VS Code can write it
  * (`readOnlyOf`, #190): a stat on a share gone offline may never return, and
- * the page would stay blank. Past it the last answer holds — at first none:
- * writable, as a fact that cannot be read counts (`host/readOnly.ts`) — and an
+ * the page would stay blank. Past it the last answer holds — at first what
+ * the scheme alone says (`readOnlyOfScheme`, known at once: a read-only
+ * provider such as git's, or a scheme with no file system, is read-only from
+ * the start); only a writable scheme (`file:`, Remote) counts as writable
+ * then, as a fact that cannot be read counts (`host/readOnly.ts`) — and an
  * answer that comes later is shown with a document of its own.
  */
 export const READ_ONLY_WAIT_MS = 1500;
@@ -271,6 +274,8 @@ export class VisualEditorSession implements vscode.Disposable {
     private readOnlyRead: Promise<void> = Promise.resolve();
     /** The `readOnly` the page was last posted with, to tell whether a new reading changes what it shows. */
     private postedReadOnly = 'null';
+    /** The waits of `readReadOnly` still running, each with its end: cleared and ended when the session goes, so nothing waits on. */
+    private readonly readOnlyWaits = new Map<ReturnType<typeof setTimeout>, () => void>();
     private disposed = false;
 
     constructor(
@@ -486,6 +491,11 @@ export class VisualEditorSession implements vscode.Disposable {
         if (this.resyncTimer !== undefined) {
             clearTimeout(this.resyncTimer);
         }
+        this.readOnlyWaits.forEach((end, timer) => {
+            clearTimeout(timer);
+            end();
+        });
+        this.readOnlyWaits.clear();
         // Only those the page has not answered: an answered one is settled in the queue once its edit
         // is applied — which it still is — and says what the document holds.
         [...this.pendingInserts.values()].filter(pending => !pending.answered).forEach(pending => pending.settle({ inserted: false, reason: 'closed' }));
@@ -527,6 +537,11 @@ export class VisualEditorSession implements vscode.Disposable {
      * setting made the open file read-only, or writable again.
      */
     private readReadOnly(repost: boolean): void {
+        // What the scheme says holds at once — an edit or an insertion before the whole answer is refused on a
+        // read-only provider — and stays the answer should that never come (`READ_ONLY_WAIT_MS`).
+        if (this.readOnly === undefined) {
+            this.readOnly = readOnlyOfScheme(this.document.uri);
+        }
         let late = false;
         const answer = (this.host.readOnlyOf ? this.host.readOnlyOf(this.document) : readOnlyOf(this.document)).then(
             readOnly => {
@@ -538,12 +553,15 @@ export class VisualEditorSession implements vscode.Disposable {
         );
         const waited = new Promise<void>(resolve => {
             const timer = setTimeout(() => {
+                this.readOnlyWaits.delete(timer);
                 late = true;
                 this.host.log(`[WARN] Visual Editor: no answer within ${READ_ONLY_WAIT_MS} ms whether ${this.document.uri.toString()} can be written; the last answer holds until it comes.`);
                 resolve();
             }, READ_ONLY_WAIT_MS);
+            this.readOnlyWaits.set(timer, resolve);
             void answer.then(() => {
                 clearTimeout(timer);
+                this.readOnlyWaits.delete(timer);
                 resolve();
             });
         });
@@ -830,6 +848,11 @@ export class VisualEditorSession implements vscode.Disposable {
                 }
                 // A document VS Code cannot write takes no block, whatever the page shows; the caller says so (#190).
                 await this.readOnlyRead;
+                // Closed during the wait, which the close ends.
+                if (this.disposed) {
+                    resolve({ inserted: false, reason: 'closed' });
+                    return;
+                }
                 if (this.readOnly !== undefined) {
                     resolve({ inserted: false, reason: 'read-only' });
                     return;

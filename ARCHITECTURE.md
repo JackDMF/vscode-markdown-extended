@@ -3107,10 +3107,15 @@ and a file over Remote (SSH, WSL, a container) stay editable.
 - **When.** The session reads it at start, again on `ready` (a page loaded again) and on a
   change to a `files.readonly*` setting (then it posts the document again); `post` waits for the
   answer, so the first `document` already carries `readOnly: { reason, openFile }` — but at most
-  `READ_ONLY_WAIT_MS` (1.5 s): a stat on a share gone offline would leave the page blank. Past
-  it the last answer holds (at first: writable, as a fact that cannot be read counts), and an
-  answer that comes later is posted with a document of its own when it changes what the page
-  shows. `insertBlock` waits as long.
+  `READ_ONLY_WAIT_MS` (1.5 s): a stat on a share gone offline would leave the page blank. What
+  the scheme alone says is known at once (`readOnlyOfScheme`) and holds from the start: a
+  read-only provider (git's — whose stat runs git —, local history) or a scheme with no file
+  system is read-only before the rest is read, **Open file** not yet offered, so an edit or an
+  insertion in the wait is refused. Past the wait the last answer holds; only a writable scheme
+  (`file:`, Remote) then counts as writable, as a fact that cannot be read counts. An answer
+  that comes later is posted with a document of its own when it changes what the page shows.
+  `insertBlock` waits as long; closing the session ends the wait (`closed`). A read-only file
+  system is not asked to stat the one file.
 - **Host.** A read-only session writes nothing: an `edit` is not applied (the page is shown
   the document again when its text differs), `insertBlock` is refused with `read-only`, and the
   page's write requests (code actions, quick fixes, completions, includes, files, images) get
