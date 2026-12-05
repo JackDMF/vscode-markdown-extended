@@ -2485,8 +2485,10 @@ API hands them to another extension, so the page asks with every **non-word char
 typed (`beforeinput`, so a note's own input handler is covered) — 80 ms after it
 (`COMPLETION_ASK_DELAY_MS`), one question in flight, a question asked meanwhile waiting
 behind it and the older answer then dropped — and on `Ctrl+Space`, kept from VS Code, with
-none: `complete { requestId, baseVersion, position, triggerCharacter? }`, the position being
-`caretOf` the selection (an approximate caret asks nothing). The host calls
+none: `complete { requestId, baseVersion, position, triggerCharacter?, manual? }`, the position being
+`caretOf` the selection (an approximate caret asks nothing); `manual` marks a list asked for
+by hand — `Ctrl+Space`, or a letter asking again for such a list a provider said is
+incomplete. The host calls
 `vscode.executeCompletionItemProvider(uri, position, trigger, 20)` — VS Code calls every
 provider with the trigger in its context; those that do not trigger on it answer nothing —
 and answers `completions { requestId, version, items, incomplete }`, the items in VS Code's
@@ -2505,6 +2507,33 @@ it scrolls, the first chosen, one dim line of keys (`↹ ↵ accept · Esc close
 `listKeyAction`'s, taken by a plugin placed before the editor's keymaps. The footer does not
 name the provider: `executeCompletionItemProvider` hands items without the extension they
 came from.
+
+**VS Code's word-based suggestions only by hand.** Not every provider answers nothing to a
+trigger it does not register: VS Code's own word-based provider (`editor.wordBasedSuggestions`,
+on by default; `WordBasedCompletionItemProvider`, debug name `wordbasedCompletions`), registered
+for every language and so in the last of the provider groups VS Code asks in turn, answers with
+the words of the document whenever no provider of the language did — mid-sentence, at a
+paragraph's end. `executeCompletionItemProvider` asks every provider (its
+`_executeCompletionItemProvider` passes no provider filter); the text editor asks, on a trigger
+character, only the providers registered for it (`SuggestModel`'s `providerFilter`), so there
+the words come with `Ctrl+Space` (and with Quick Suggestions, which the Visual Editor does not
+have). Passed through, they opened a list of arbitrary words after every space and punctuation
+mark. So the host leaves them out of every answer to a question not marked `manual`
+(`isWordSuggestion`, filtered before the cap; an item's place in VS Code's answer, which decides
+whether it was resolved, is kept): a list a typed character opened, and a letter asking again for
+it, lists none; where nothing else is left the answer is empty and no list opens. `Ctrl+Space`
+keeps them, as in the text editor. The items carry no provider, so their shape decides: the
+word-based provider builds a bare word (VS Code 1.145's bundle:
+`{ kind: Text, label, insertText: label, range }`), and `provideSuggestionItems` gives every item
+without a `sortText` its label as one — so kind `Text`, a plain label, the same text inserted (or
+none), no `sortText` but the label, and no detail, documentation, `filterText`, command or
+additional edits. *Limit:* another extension's item of that same bare shape, answered to a typed
+character, is left out as well; one that says anything more about itself (a detail, a sort key of
+its own…) is kept. The Studienhilfe (`Reference`, `EnumMember`), the built-in Markdown and
+Markdown All in One answer with no `Text` items. Should VS Code give its word items more (a
+detail, say), they would come back; the e2e suite runs on the newest VS Code and checks that VS
+Code's own answer to a typed space mid-sentence holds the words and that each reads as a
+word-based one.
 
 **Enter follows `editor.acceptSuggestionOnEnter`** for Markdown, as the text editor's list
 does: the host reads it with `getConfiguration('editor', { uri, languageId: 'markdown' })`
@@ -2530,7 +2559,7 @@ running to the caret the page sent, as the text editor's replace range grows as 
 The caret anchors it, not a common prefix and suffix of the two texts: a typed character
 equal to the one after the range would put such a diff after the range. VS Code resolves
 only the first 20 items of an answer; an item further down is asked for again at accept
-time, resolving up to it, and found by its label and what it inserts, for its
+time, resolving up to it, and found by its label and what it inserts (a word-based item never stands in for a provider's), for its
 `additionalTextEdits` and command. The item's range and its additional edits (one
 overlapping the range refuses the item) go into one `WorkspaceEdit`, line breaks in the
 document's own ending; then the session posts the document (`repost`, from inside the
