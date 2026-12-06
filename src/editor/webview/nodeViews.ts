@@ -26,8 +26,13 @@ export interface EditorPort {
      * cannot load as it stands.
      */
     showImages(container: HTMLElement): void;
-    /** Replace the front matter's `src` (the properties panel wrote its YAML in place, `properties.ts`). */
-    commitFrontMatter(pos: number, src: string): void;
+    /**
+     * Replace the front matter's `src` (the properties panel wrote its YAML in
+     * place, `properties.ts`). `fromSource`: written from the source box, whose
+     * text can end the front matter at a `---` line typed in it — the edit
+     * asks for the host's parse (`reparse`), as a source block's commit does.
+     */
+    commitFrontMatter(pos: number, src: string, fromSource?: boolean): void;
     /** The editor's own undo or redo, for a key pressed in the properties panel; false when there was nothing to undo. */
     history(kind: 'undo' | 'redo'): boolean;
     /** Say `text` in the caret hint, under `near`. */
@@ -150,12 +155,14 @@ export interface LostInBox {
  * (`now`; `null` when it is gone). Not measured against what the box wrote
  * itself: a save from the box that the host dropped (the file changed
  * meanwhile) wrote it into the page alone. Line endings aside, as the box
- * shows them. A box emptied, or left with blank lines only, changed the
- * source but holds no text to keep (`typed` null).
+ * shows them, and blank lines at its start and end, which a source block's
+ * box never writes and the YAML box's add nothing to keep — Enter at the end
+ * after a save is no change. A box emptied, or left with blank lines only,
+ * changed the source but holds no text to keep (`typed` null).
  */
 export function lostInBox(value: string, confirmed: string, now: string | null): LostInBox {
-    const shown = (src: string) => src.replace(/\r\n?/g, '\n').replace(/\n$/, '');
-    const changed = value !== shown(confirmed) && (now === null || value !== shown(now));
+    const core = (src: string) => withoutEdgeBlankLines(src.replace(/\r\n?/g, '\n'));
+    const changed = core(value) !== core(confirmed) && (now === null || core(value) !== core(now));
     return { changed, typed: changed && value.trim() !== '' ? value : null };
 }
 
@@ -178,7 +185,10 @@ export interface SourceEditor {
      * committed from outside, may leave a construct open that takes the
      * inserted block in, and the box would stay open over a block the host's
      * parse split. The properties' rows and YAML commit as before: front
-     * matter ends at its closing line, and nothing is inserted before it.
+     * matter ends at its closing line, and nothing is inserted before it. A
+     * `---` line typed in the YAML box ends it earlier, though: that commit
+     * asks for the host's parse too (`commitFrontMatter`, `fromSource`), and
+     * the parse closes the box on the shortened YAML (#54).
      */
     holdsUnapplied?(): boolean;
 }

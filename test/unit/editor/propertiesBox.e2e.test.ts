@@ -21,8 +21,11 @@ const FRONT = [
 /** What the box's text becomes in the file once saved: the YAML, a fence typed in it, and a paragraph after. */
 const SPLIT = '---\ntitle: Page\ntags: a\n---\n\nNew para\n---\n\nSome text.\n';
 
-const CLOSED = 'Source closed — the front matter changed outside the editor.';
-const CLOSED_BLOCK = 'Source closed — the block changed outside the editor.';
+/** A box emptied, closed by a change from outside: not applied, and nothing said of the clipboard, which keeps what it held. */
+const NOT_APPLIED = 'Not applied — the front matter changed outside the editor.';
+const NOT_APPLIED_BLOCK = 'Not applied — the block changed outside the editor.';
+/** A box emptied after the save, closed by that save's parse. */
+const CHANGED_AFTER_SAVE = 'Saved — it became separate blocks. What you changed after saving isn\'t in the file.';
 
 type CopyText = Extract<WebviewMessage, { type: 'copyText' }>;
 
@@ -91,6 +94,55 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
     const yamlBoxOpen = async () => (await page.$('.mep-props-editor')) !== null;
     const count = () => page.$eval('.mep-properties .mep-props-count', el => el.textContent?.trim());
 
+    /**
+     * The host's answer to the page's last edit, as it gives one: the parse of
+     * that text when the edit asked for it (`reparse`), else nothing — the
+     * document already holds the page's text.
+     */
+    const answer = async () => {
+        const last = (await edits()).pop();
+        assert.ok(last);
+        if (last.reparse) {
+            await showDocument(last.text);
+        }
+        return last;
+    };
+
+    /** Open a source block's box: a double click on its rendering. */
+    const openRawBox = async () => {
+        const box = await (await page.waitForSelector('.mep-raw-block .mep-atom-content'))?.boundingBox();
+        assert.ok(box);
+        await page.mouse.click(box.x + 10, box.y + box.height / 2, { clickCount: 2 });
+        await page.waitForSelector('.mep-raw-editor');
+        await delay(80);
+    };
+
+    /** The hint where it stands, with its colours, after `theme` is applied; a shot as `name`. */
+    const measureHint = async (theme: typeof LIGHT_MODERN, name: string, near: string) => {
+        await applyTheme(page, theme);
+        await delay(100);
+        const placed = await page.evaluate((nearSelector: string) => {
+            const el = document.querySelector('.mep-hint') as HTMLElement;
+            const r = el.getBoundingClientRect();
+            const at = (document.querySelector(nearSelector) as HTMLElement).getBoundingClientRect();
+            const style = getComputedStyle(el);
+            return {
+                left: r.left, right: r.right, width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+                near: Math.abs(r.top - at.bottom) < 80 || Math.abs(r.bottom - at.top) < 80,
+                colour: style.color, back: style.backgroundColor, shown: !el.hidden, tone: el.dataset.tone, text: el.textContent,
+            };
+        }, near);
+        await shot(page, name);
+        assert.ok(placed.shown, theme.name);
+        assert.ok(placed.left >= 0 && placed.right <= placed.width, `${theme.name}: ${JSON.stringify(placed)}`);
+        assert.ok(placed.scrollWidth <= placed.width, `${theme.name}: no horizontal scroll`);
+        assert.ok(placed.near, `${theme.name}: at ${near}: ${JSON.stringify(placed)}`);
+        const ratio = contrastOf(placed.colour, placed.back);
+        console.log(`      ${name}: ${placed.colour} on ${placed.back}, contrast ${ratio.toFixed(2)}`);
+        assert.ok(ratio >= 4.5, `${theme.name}: contrast ${ratio.toFixed(2)}`);
+        return placed;
+    };
+
     /** Every edit's text from the `from`th on, each holding `needle` at most once. */
     const neverTwice = async (from: number, needle: string) => {
         for (const e of (await edits()).slice(from)) {
@@ -103,9 +155,9 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         editor = undefined;
     });
 
-    // -- the host's parse of a save from the box ------------------------------------------------------
+    // -- a commit from the box asks for the host's parse ------------------------------------------------
 
-    test('a save from the box whose YAML holds a fence and a paragraph after it: the parse makes them blocks after the front matter, the box closes, the text saved once; the next save writes nothing twice', async function () {
+    test('a save from the box whose YAML holds a fence and a paragraph after it asks for the parse: the parse makes them blocks after the front matter, the box closes, the text saved once; the next save writes nothing twice', async function () {
         this.timeout(30000);
         if (!await open(FRONT)) {
             this.skip();
@@ -115,24 +167,88 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         await save();
         const saved = (await edits()).pop();
         assert.strictEqual(saved?.text, SPLIT, 'the save carries the box');
+        assert.deepStrictEqual([saved.save, saved.reparse], [true, true], 'the save asks for the host\'s parse');
         const from = (await edits()).length;
-        // The host's parse of the page's own text — a save from the YAML box asks for none itself, but any
-        // reparse brings it (an extension's insertion, below): the front matter ends at the fence typed,
-        // "New para" and the fence after it are a setext heading, a source block.
+        // The front matter ends at the fence typed; "New para" and the closing fence are a setext heading, a source block.
         await showDocument(saved.text);
         assert.strictEqual(await yamlBoxOpen(), false, 'the box is closed: what it held is in the file');
         assert.strictEqual(await count(), '2', 'the panel shows the front matter as it now is');
         assert.deepStrictEqual(await copied(), [], 'nothing lost, nothing on the clipboard');
         assert.strictEqual((await hint()).shown, false, 'nothing to say');
         assert.strictEqual(await page.evaluate(() => document.activeElement?.classList.contains('ProseMirror')), true, 'the keyboard in the editor');
-        // Where the box's text ends: "New para" and the fence after it, a setext heading the editor keeps as a source block — selected.
         assert.deepStrictEqual(await page.$$eval('.mep-raw-block.ProseMirror-selectednode', els => els.map(el => el.querySelector('.mep-atom-content')?.textContent?.trim())), ['New para'], 'the block where the box\'s text ends is selected');
-        // Another save, and leaving the editor, write the box's text no second time.
         await save();
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await settle();
         await neverTwice(from, 'New para');
         assert.ok((await edits()).slice(from).every(e => e.text === saved.text), JSON.stringify((await edits()).slice(from)));
+    });
+
+    for (const [how, commit] of [
+        ['Ctrl+Enter', async () => {
+            await page.keyboard.down(MOD);
+            await page.keyboard.press('Enter');
+            await page.keyboard.up(MOD);
+        }],
+        ['leaving the box', async () => {
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        }],
+    ] as const) {
+        test(`${how} on the box whose YAML holds a fence and a paragraph: the edit asks for the parse, which shows the paragraph as its own block; nothing written twice`, async function () {
+            this.timeout(30000);
+            if (!await open(FRONT)) {
+                this.skip();
+            }
+            await openYamlBox();
+            await page.keyboard.type('\n---\n\nNew para');
+            await commit();
+            await settle();
+            const written = await answer();
+            assert.strictEqual(written.text, SPLIT);
+            assert.strictEqual(written.reparse, true, 'the commit asks for the host\'s parse');
+            assert.strictEqual(await count(), '2', 'the panel holds only the YAML before the fence');
+            assert.deepStrictEqual(await page.$$eval('.mep-raw-block .mep-atom-content', els => els.map(el => el.textContent?.trim())), ['New para']);
+            const from = (await edits()).length;
+            await save();
+            await settle();
+            await neverTwice(from, 'New para');
+            assert.deepStrictEqual(await copied(), []);
+        });
+    }
+
+    test('a row\'s edit asks for no parse: a row cannot end the front matter', async function () {
+        this.timeout(30000);
+        if (!await open(FRONT)) {
+            this.skip();
+        }
+        const toggle = await (await page.waitForSelector('.mep-properties .mep-props-toggle'))?.boundingBox();
+        assert.ok(toggle);
+        await page.mouse.click(toggle.x + toggle.width / 2, toggle.y + toggle.height / 2);
+        const field = await page.waitForSelector('.mep-prop-row[data-key="tags"] input.mep-prop-input', { visible: true });
+        await field?.click({ clickCount: 3 });
+        await page.keyboard.type('b');
+        await page.keyboard.press('Enter');
+        await settle();
+        const last = (await edits()).pop();
+        assert.strictEqual(last?.text, FRONT.replace('tags: a', 'tags: b'));
+        assert.notStrictEqual(last.reparse, true);
+    });
+
+    test('a save from the box with a fence, then a change from outside elsewhere: the box closed at the save\'s parse, so nothing goes on the clipboard and nothing says "not applied" (review M1)', async function () {
+        this.timeout(30000);
+        if (!await open(FRONT)) {
+            this.skip();
+        }
+        await openYamlBox();
+        await page.keyboard.type('\n---\n\nNew para');
+        await save();
+        // The host answers as it does: the parse when the save asked for it.
+        const saved = await answer();
+        await showDocument(saved.text.replace('Some text.', 'Some text, changed outside.'));
+        assert.strictEqual(await yamlBoxOpen(), false);
+        assert.deepStrictEqual(await copied(), [], 'the text is in the file: pasting it again would write it twice');
+        const said = await hint();
+        assert.ok(!said.text.startsWith('Not applied'), JSON.stringify(said));
     });
 
     test('an extension inserting a block while the box holds a fence and a paragraph: the box is committed, the parse of the insertion splits it, the box closes; the next save writes nothing twice', async function () {
@@ -161,6 +277,8 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         assert.ok((await edits()).slice(from).every(e => e.text === inserted.text), JSON.stringify((await edits()).slice(from)));
     });
 
+    // -- what the box holds when its save's parse closes it ----------------------------------------------
+
     test('typing in the box after the save, before the parse that splits it came back: the box closes, its whole text on the clipboard, a refusal says so; nothing written twice', async function () {
         this.timeout(30000);
         if (!await open(FRONT)) {
@@ -178,16 +296,57 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         assert.deepStrictEqual(await copied(), ['title: Page\ntags: a\n---\n\nNew para more'], 'what the save did not carry is on the clipboard');
         const said = await hint();
         assert.deepStrictEqual([said.shown, said.tone], [true, 'refusal']);
-        assert.ok(said.text.startsWith('Saved — it became separate blocks.'), said.text);
+        assert.ok(said.text.startsWith('Saved — it became separate blocks. What you typed after saving isn\'t in the file; the box\'s full text is on the clipboard.'), said.text);
         await save();
         await settle();
         await neverTwice(from, 'New para');
     });
 
+    test('Enter at the end of the box after the save, before its parse came back: no change of the person\'s — the box closes, nothing copied, nothing said (review N1)', async function () {
+        this.timeout(30000);
+        if (!await open(FRONT)) {
+            this.skip();
+        }
+        await openYamlBox();
+        await page.keyboard.type('\n---\n\nNew para');
+        await save();
+        const saved = (await edits()).pop();
+        assert.strictEqual(saved?.text, SPLIT);
+        await page.keyboard.press('Enter');
+        await showDocument(saved.text);
+        assert.strictEqual(await yamlBoxOpen(), false);
+        assert.deepStrictEqual(await copied(), []);
+        assert.strictEqual((await hint()).shown, false);
+    });
+
+    for (const [kind, openBox, typing, text, saveText] of [
+        ['the YAML box', () => openYamlBox(), '\n---\n\nNew para', FRONT, SPLIT],
+        ['a source block\'s box', () => openRawBox(), '\n\nNew para', 'First.\n\n<div>raw</div>\n\nLast.\n', 'First.\n\n<div>raw</div>\n\nNew para\n\nLast.\n'],
+    ] as const) {
+        test(`${kind} emptied after the save, before the parse that splits it came back: closed, the clipboard untouched, a refusal without the clipboard (review M2)`, async function () {
+            this.timeout(30000);
+            if (!await open(text)) {
+                this.skip();
+            }
+            await openBox();
+            await page.keyboard.type(typing);
+            await save();
+            const saved = (await edits()).pop();
+            assert.strictEqual(saved?.text, saveText);
+            await selectAll();
+            await page.keyboard.press('Backspace');
+            await showDocument(saved.text);
+            assert.strictEqual(await page.$('.mep-raw-editor'), null, 'the box is closed');
+            assert.deepStrictEqual(await copied(), [], 'the clipboard keeps what it held');
+            const said = await hint();
+            assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'refusal', CHANGED_AFTER_SAVE]);
+        });
+    }
+
     // -- a box emptied, then a change from outside -----------------------------------------------------
 
     for (const [what, emptying] of [['emptied', async () => page.keyboard.press('Backspace')], ['left with blank lines only', async () => page.keyboard.type('\n\n')]] as const) {
-        test(`the box ${what}, then the YAML changed outside: closed, nothing put on the clipboard, a neutral word`, async function () {
+        test(`the YAML box ${what}, then the YAML changed outside: closed, the clipboard untouched, a refusal without the clipboard (review M2)`, async function () {
             this.timeout(30000);
             if (!await open(FRONT)) {
                 this.skip();
@@ -199,32 +358,30 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
             assert.strictEqual(await yamlBoxOpen(), false, 'the box is closed');
             assert.deepStrictEqual(await copied(), [], 'the clipboard keeps what it held');
             const said = await hint();
-            assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'neutral', CLOSED]);
+            assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'refusal', NOT_APPLIED]);
         });
     }
 
-    test('a source block\'s box emptied, then the block changed outside: closed, nothing put on the clipboard, a neutral word', async function () {
+    test('a source block\'s box emptied, then the block changed outside: closed, the clipboard untouched, a refusal without the clipboard (review M2)', async function () {
         this.timeout(30000);
         const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
         if (!await open(text)) {
             this.skip();
         }
-        const box = await (await page.waitForSelector('.mep-raw-block .mep-atom-content'))?.boundingBox();
-        assert.ok(box);
-        await page.mouse.click(box.x + 10, box.y + box.height / 2, { clickCount: 2 });
-        await page.waitForSelector('.mep-raw-editor');
-        await delay(80);
+        await openRawBox();
         await selectAll();
         await page.keyboard.press('Backspace');
         await showDocument(text.replace('raw', 'changed outside'));
         assert.strictEqual(await page.$('.mep-raw-editor'), null);
         assert.deepStrictEqual(await copied(), []);
         const said = await hint();
-        assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'neutral', CLOSED_BLOCK]);
+        assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'refusal', NOT_APPLIED_BLOCK]);
     });
 
-    test('the neutral word for an emptied box, at 380 px in Light and Dark: inside the window, at the panel, readable', async function () {
-        this.timeout(30000);
+    // -- the two refusals without the clipboard, at 380 px ---------------------------------------------------
+
+    test('the refusals for an emptied box at 380 px in Light and Dark: inside the window, at the panel, readable', async function () {
+        this.timeout(40000);
         if (!await open(FRONT, 380)) {
             this.skip();
         }
@@ -232,29 +389,25 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         await selectAll();
         await page.keyboard.press('Backspace');
         await showDocument(FRONT.replace('tags: a', 'tags: b'));
-        for (const theme of [LIGHT_MODERN, DARK_MODERN]) {
-            await applyTheme(page, theme);
-            await delay(100);
-            const placed = await page.evaluate(() => {
-                const el = document.querySelector('.mep-hint') as HTMLElement;
-                const r = el.getBoundingClientRect();
-                const panel = (document.querySelector('.mep-properties') as HTMLElement).getBoundingClientRect();
-                const style = getComputedStyle(el);
-                return {
-                    left: r.left, right: r.right, width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
-                    nearPanel: Math.abs(r.top - panel.bottom) < 80 || Math.abs(r.bottom - panel.top) < 80,
-                    colour: style.color, back: style.backgroundColor, shown: !el.hidden, tone: el.dataset.tone, text: el.textContent,
-                };
-            });
-            await shot(page, `yaml-box-emptied-closed-${theme === LIGHT_MODERN ? 'light' : 'dark'}-380.png`);
-            assert.ok(placed.shown, theme.name);
-            assert.deepStrictEqual([placed.tone, placed.text], ['neutral', CLOSED], theme.name);
-            assert.ok(placed.left >= 0 && placed.right <= placed.width, `${theme.name}: ${JSON.stringify(placed)}`);
-            assert.ok(placed.scrollWidth <= placed.width, `${theme.name}: no horizontal scroll`);
-            assert.ok(placed.nearPanel, `${theme.name}: ${JSON.stringify(placed)}`);
-            const ratio = contrastOf(placed.colour, placed.back);
-            console.log(`      ${theme.name}: hint ${placed.colour} on ${placed.back}, contrast ${ratio.toFixed(2)}`);
-            assert.ok(ratio >= 4.5, `${theme.name}: contrast ${ratio.toFixed(2)}`);
+        for (const [theme, name] of [[LIGHT_MODERN, 'light'], [DARK_MODERN, 'dark']] as const) {
+            const placed = await measureHint(theme, `yaml-box-emptied-not-applied-${name}-380.png`, '.mep-properties');
+            assert.deepStrictEqual([placed.tone, placed.text], ['refusal', NOT_APPLIED], theme.name);
+        }
+        await closeEditorPage(this, editor);
+        editor = undefined;
+        if (!await open(FRONT, 380)) {
+            this.skip();
+        }
+        await openYamlBox();
+        await page.keyboard.type('\n---\n\nNew para');
+        await save();
+        const saved = (await edits()).pop();
+        await selectAll();
+        await page.keyboard.press('Backspace');
+        await showDocument(saved?.text ?? '');
+        for (const [theme, name] of [[LIGHT_MODERN, 'light'], [DARK_MODERN, 'dark']] as const) {
+            const placed = await measureHint(theme, `yaml-box-emptied-after-save-${name}-380.png`, '.mep-properties');
+            assert.deepStrictEqual([placed.tone, placed.text], ['refusal', CHANGED_AFTER_SAVE], theme.name);
         }
     });
 });

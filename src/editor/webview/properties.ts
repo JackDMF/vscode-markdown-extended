@@ -894,7 +894,7 @@ export class PropertiesView implements NodeView, SourceEditor {
         const text = value.replace(/\r\n?/g, '\n');
         const body = text.trim() === '' ? '' : text.replace(/\n/g, eol) + eol;
         if (body !== this.parts.body) {
-            this.write(body);
+            this.write(body, true);
         }
     }
 
@@ -904,8 +904,9 @@ export class PropertiesView implements NodeView, SourceEditor {
      * The new YAML as the node's `src`: one transaction, one undo step. False
      * when nothing was written — no place, or a read-only page (#190), which
      * says why at the header — so that no caller says a change was made.
+     * `fromSource`: the source box's text, which asks for the host's parse.
      */
-    private write(body: string): boolean {
+    private write(body: string, fromSource = false): boolean {
         const pos = this.getPos();
         if (pos === undefined || this.port.refuseReadOnly?.(this.header)) {
             return false;
@@ -914,7 +915,7 @@ export class PropertiesView implements NodeView, SourceEditor {
         if (src !== this.node.attrs.src) {
             this.writing = true;
             try {
-                this.port.commitFrontMatter(pos, src);
+                this.port.commitFrontMatter(pos, src, fromSource);
             } finally {
                 this.writing = false;
             }

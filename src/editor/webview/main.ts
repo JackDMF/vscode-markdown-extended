@@ -320,7 +320,7 @@ const port: EditorPort = {
     sourceParsed: change => {
         closedByParse.push(change);
     },
-    commitFrontMatter: (pos, src) => {
+    commitFrontMatter: (pos, src, fromSource) => {
         if (!view) {
             return;
         }
@@ -333,6 +333,15 @@ const port: EditorPort = {
         // the removal. The serializer writes `src` as it stands, so the host
         // receives exactly the lines the panel changed.
         view.dispatch(closeHistory(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, src })));
+        // The YAML box's text can end the front matter at a `---` line typed in it (#54): only the host's parse
+        // shows what follows as the blocks it is, and closes a box a save left open over the shortened YAML
+        // before anything else comes. Asked as a source block's commit asks it: at once, or in the save's edit.
+        if (fromSource) {
+            reparseWanted = true;
+            if (!committingForSave) {
+                flush();
+            }
+        }
     },
     history: kind => (view ? historyCommands[kind](view.state, view.dispatch, view) : false),
     hint: (text, near) => {
@@ -1484,7 +1493,9 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
  * applied, or merely left, they would have written the text they opened with
  * over that change. What was typed in them goes to the clipboard (through the
  * host), and a hint at the block says so — a refusal, since the person's edit
- * was not applied; a neutral word where nothing was typed. A box that had the
+ * was not applied; the same refusal without the clipboard where the box was
+ * emptied (a deletion, nothing to keep: the clipboard keeps what it held,
+ * #54); a neutral word where nothing was changed. A box that had the
  * focus gives it to its block, selected, so the keyboard is still in the page.
  */
 function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean): boolean {
@@ -1509,13 +1520,16 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
             change.drawSelection?.();
         }
     }
-    const said = typed[0] ?? closed[0];
+    // A box emptied (#54) held a change, but no text to keep: not applied, and nothing said of the clipboard.
+    const said = typed[0] ?? closed.find(c => c.changed) ?? closed[0];
     const pos = said.pos();
     const near = pos === undefined ? undefined : shown.nodeDOM(pos);
     showHint(shown, said.typed !== null
         ? `Not applied — the ${said.what} changed outside the editor. Your text is on the clipboard.`
-        : `Source closed — the ${said.what} changed outside the editor.`,
-    said.typed !== null ? 'refusal' : 'neutral', near instanceof Element ? near : undefined);
+        : said.changed
+            ? `Not applied — the ${said.what} changed outside the editor.`
+            : `Source closed — the ${said.what} changed outside the editor.`,
+    said.changed ? 'refusal' : 'neutral', near instanceof Element ? near : undefined);
     return true;
 }
 
@@ -1604,6 +1618,8 @@ function onScreen(shown: EditorView, ranges: readonly ChangedRange[]): boolean {
 
 /** Why a source box closed with typing the save before did not carry (`settleParsedSourceBoxes`). */
 const PARSED_APART_HINT = 'Saved — it became separate blocks. What you typed after saving isn\'t in the file; the box\'s full text is on the clipboard.';
+/** The same for a box emptied after the save (#54): a change in no document, but no text to put on the clipboard. */
+const PARSED_APART_CHANGED_HINT = 'Saved — it became separate blocks. What you changed after saving isn\'t in the file.';
 
 /**
  * Where the blocks the host's parse made of a source box's block stand now —
@@ -1627,7 +1643,8 @@ function parsedRun(before: Node, oldPos: number | undefined, mapping: Mappable):
  * would have closed it, saying nothing — unless text was typed after the
  * save went (before its parse came back), which is in no document: that goes
  * on the clipboard, as for a change from outside (#23), and a refusal says so
- * at the first of the blocks. A box that had the focus gives it to where its
+ * at the first of the blocks — without the clipboard where the box was emptied
+ * after the save (#54). A box that had the focus gives it to where its
  * text now ends: the caret at the end of the last of those blocks, or that
  * block selected when it is a source block. A block only drawn anew
  * (ProseMirror redrew it, unchanged) has its box opened again (`reopenBox`).
@@ -1650,10 +1667,11 @@ function settleParsedSourceBoxes(shown: EditorView, reopen: (change: SourceParse
             change.drawSelection?.();
         }
     }
-    if (typed.length > 0) {
-        const run = runOf(typed[0].editor);
+    const said = typed[0] ?? closed.find(c => c.changed);
+    if (said !== undefined) {
+        const run = runOf(said.editor);
         const near = run === undefined ? null : shown.nodeDOM(run.from);
-        showHint(shown, PARSED_APART_HINT, 'refusal', near instanceof Element ? near : undefined);
+        showHint(shown, said.typed !== null ? PARSED_APART_HINT : PARSED_APART_CHANGED_HINT, 'refusal', near instanceof Element ? near : undefined);
     }
 }
 
