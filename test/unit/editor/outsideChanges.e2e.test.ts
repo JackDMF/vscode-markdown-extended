@@ -273,6 +273,22 @@ suite('Editor changes from outside and one undo (e2e)', () => {
         assert.deepStrictEqual(await hint(), { text: TYPING_LOST, tone: 'refusal', shown: true });
     });
 
+    test('N3: another writer\'s change while a block inserted for another extension is on its way is a change from outside: said, and Ctrl+Z is VS Code\'s', async function () {
+        this.timeout(30000);
+        if (!await open()) {
+            this.skip();
+        }
+        await clickText(page, 'Line one', 2);
+        await (editor as EditorPage).send({ type: 'insertBlock', requestId: 1, src: '> Quoted.\n', focus: false });
+        await page.waitForFunction(() => (window as unknown as { posted: { type: string }[] }).posted.some(m => m.type === 'blockInserted'), { timeout: 2000 });
+        // The host dropped the inserting edit for another writer's change, and shows that change.
+        await showDocument(SOURCE.replace('Line two alpha', 'Line two omega'), { editDropped: true });
+        const said = await hint();
+        assert.ok(said.shown && said.tone === 'neutral' && said.text.startsWith('Changed outside the editor'), JSON.stringify(said));
+        await undoKey();
+        assert.deepStrictEqual((await histories()).map(h => [h.kind, h.steps, h.text]), [['undo', 1, undefined]]);
+    });
+
     test('a read-only page asks nothing of the host for Ctrl+Z or the redo key', async function () {
         this.timeout(30000);
         if (!await open()) {

@@ -45,7 +45,7 @@ import { objectToolbarPlugin } from './objectToolbar';
 import { HistoryCommands, editorPlugins } from './plugins';
 import { sortFootnotesCommand } from './footnotes';
 import { ChangedRange, changedRanges, nearestRange, resyncTransaction } from './resync';
-import { Timeline } from './timeline';
+import { Timeline, startsHistoryStep } from './timeline';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
 import { PageLock, ReadOnly, readOnlyLock } from '../readOnly';
@@ -1158,14 +1158,18 @@ function takeHistory(kind: HistoryKind): boolean {
             shown.dispatch(tr.setSelection(shown.state.selection));
             timeline.dropped(kind);
             if (plan.steps > 0) {
-                post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version });
+                // VS Code's then, as many of its steps as the page's reached it in — no further than the text the
+                // host held on the other side of it, should the count run high.
+                post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, ...(plan.target === undefined ? {} : { until: plan.target }) });
                 return true;
             }
             continue;
         }
+        // The host's text with the step, for a redo of it that may have to be VS Code's alone.
+        const withStep = hostText;
         shown.dispatch(tr);
         if (kind === 'undo') {
-            timeline.undid();
+            timeline.undid(withStep);
         } else {
             timeline.redid();
         }
@@ -1272,7 +1276,7 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
     // A change of the page's own that starts a step of its history (3A): the step before goes first, as an edit
     // of its own, so each edit is one step's and an undo of the step can be VS Code's too. An undo or redo is none.
     const own = tr.docChanged && !isHistoryTransaction(tr);
-    const startsStep = own && undoDepth(next) > undoDepth(this.state);
+    const startsStep = startsHistoryStep(this.state, next, tr);
     if (startsStep && pendingInStep) {
         flush();
     }
@@ -1293,7 +1297,11 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
             selectionBeforeRefused.bookmark = selectionBeforeRefused.bookmark.map(tr.mapping);
         }
         if (startsStep) {
-            timeline.stepStarted(undoDepth(this.state));
+            // The host's text as the step starts — what VS Code's undo of its edits ends on.
+            timeline.stepStarted(undoDepth(this.state), hostText);
+        } else if (own) {
+            // A change outside the history may still cut its oldest steps: they go here too. Undo and redo are `takeHistory`'s.
+            timeline.kept(undoDepth(this.state));
         }
         if (own && tr.getMeta('addToHistory') !== false) {
             pendingInStep = true;
@@ -1357,8 +1365,12 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const sent = hostText;
     // Whatever the page draws while it takes this document in (a field or a box it closed, an insertion it refused) says more than "changed outside".
     const drawnBefore = hintsDrawn();
-    // The host's answer to an edit that inserted blocks for another extension (or refused them): the page's own, not another writer's.
-    const answersInsert = insertedBlock !== undefined || selectionBeforeRefused !== undefined;
+    // The host's answer to an edit whose inserted blocks it refused — the page's text without them: the page's own,
+    // not another writer's. An accepted insertion comes back as the text the page sent. Not where the host dropped
+    // the edit for another writer's change: that document holds the change.
+    const answersInsert = selectionBeforeRefused !== undefined && why.editDropped !== true;
+    // An insertion on its way: what the host dropped with it is another extension's block, not the person's typing.
+    const inserting = insertedBlock !== undefined;
     // A parse is what a pending reparse asked for, and this is one.
     reparseWanted = false;
     actionEpoch++;
@@ -1378,7 +1390,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     // Whether it differs from what the page sent: another writer, VS Code's undo or redo, a write the page asked for.
     const outside = view !== undefined && sent !== undefined && incoming !== sent && !answersInsert;
     // Typing in no document: waiting in the delay as the change came, or sent and not written (`editDropped`).
-    const typingLost = outside && ((waiting !== undefined && waiting !== sent) || why.editDropped === true);
+    const typingLost = outside && ((waiting !== undefined && waiting !== sent) || (why.editDropped === true && !inserting));
     hostText = incoming;
     if (outside || view === undefined) {
         // The page's steps so far are VS Code's to take from now on (3A).

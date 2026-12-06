@@ -742,7 +742,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 break;
             case 'history':
                 // Behind the edit the page flushed before it asked.
-                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text));
+                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text, msg.until));
                 break;
             case 'render':
                 void this.render(msg.requestId, msg.src);
@@ -1511,7 +1511,7 @@ export class VisualEditorSession implements vscode.Disposable {
      * VS Code's commands act on the active one. A read-only document has no
      * history to run.
      */
-    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string): Promise<void> {
+    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string, until?: string): Promise<void> {
         // A press made before the answer to the one before it arrived (`pressBases`) is VS Code's step, never the page's own.
         const onShown = baseVersion === this.postedVersion || (typeof text !== 'string' && this.pressBases.has(baseVersion));
         if (this.broken || !onShown || (kind !== 'undo' && kind !== 'redo')) {
@@ -1538,7 +1538,8 @@ export class VisualEditorSession implements vscode.Disposable {
             }
             this.startHistory(kind);
             try {
-                for (let i = 0; i < count && !this.historyForeign && await this.runCommand(kind); i++) {
+                // `until`: the text the page's step started from — no step of VS Code's past it.
+                for (let i = 0; i < count && !this.historyForeign && this.document.getText() !== until && await this.runCommand(kind); i++) {
                     // one of VS Code's steps
                 }
             } finally {

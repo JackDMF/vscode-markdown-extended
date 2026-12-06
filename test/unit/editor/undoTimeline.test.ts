@@ -357,6 +357,18 @@ suite('Editor host: one timeline with VS Code\'s undo (3A)', function () {
         assert.strictEqual(reports(), before + 1);
     });
 
+    test('N2: VS Code\'s steps for a step the page dropped stop at the text it started from, however many the page counted', async () => {
+        f = await open();
+        const first = SOURCE.replace('Line one', 'ALine one');
+        const second = first.replace('Line two', 'BLine two');
+        await pageEdit(f, first);
+        await pageEdit(f, second);
+        f.webview.send({ type: 'history', kind: 'undo', steps: 3, baseVersion: f.webview.last().version, until: first });
+        await settle(f);
+        assert.strictEqual(f.document.getText(), first, 'one of VS Code\'s steps, not three');
+        assert.deepStrictEqual(f.webview.last().history, { kind: 'undo', outside: false });
+    });
+
     test('a text\'s fingerprint is its length and a hash of its code units', () => {
         assert.strictEqual(textPrint('abc'), textPrint('abc'));
         assert.notStrictEqual(textPrint('abc'), textPrint('abd'));

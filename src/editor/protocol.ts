@@ -402,11 +402,13 @@ export type WebviewMessage =
      * writes `text` as an edit where it does not. Without `text`, the step is
      * VS Code's to take (another writer's change, or one of the page's the
      * page can no longer take back): the host runs VS Code's undo or redo
-     * `steps` times and posts the result with `history`. Taken only for
-     * document `baseVersion` while the document holds the page's text, and
-     * only while the page's panel is the active editor.
+     * `steps` times — stopping early once it holds `until` — and posts the
+     * result with `history`. Taken only for document `baseVersion` while the
+     * document holds the page's text (a press made before the answer to the
+     * one before it arrived, too), and only while the page's panel is the
+     * active editor.
      */
-    | { type: 'history'; kind: HistoryKind; steps: number; baseVersion: number; text?: string }
+    | { type: 'history'; kind: HistoryKind; steps: number; baseVersion: number; text?: string; until?: string }
     /** Render a raw block's source after the person edited it. */
     | { type: 'render'; requestId: number; src: string }
     /** Open the snippet file an include expansion was read from (`mark.path`). */

@@ -26,28 +26,58 @@
  * (`reportCaret`). Below it the page's steps are VS Code's to take, one edit
  * at a time, as in a text editor.
  *
- * No ProseMirror and no DOM here: `main.ts` reads its history's depth and
- * tells this what happened.
+ * No DOM here, and of ProseMirror only its history's depth: `main.ts` tells
+ * this what happened.
  */
 
-/** Who takes an undo or redo: the page, its top step having reached the host as `steps` edits, or VS Code. */
-export type HistoryPlan = { by: 'page'; steps: number } | { by: 'host' };
+import { isHistoryTransaction, undoDepth } from 'prosemirror-history';
+import type { EditorState, Transaction } from 'prosemirror-state';
+
+/**
+ * Who takes an undo or redo: the page, its top step having reached the host
+ * as `steps` edits — `target` the text the host held on the other side of
+ * that step, where known — or VS Code.
+ */
+export type HistoryPlan = { by: 'page'; steps: number; target?: string } | { by: 'host' };
+
+/** One of the page's steps above the barrier: its edits, and the host's text before and after it, where known. */
+interface Step {
+    edits: number;
+    before?: string;
+    after?: string;
+}
+
+/**
+ * Whether `tr`, taking `before` to `after`, started a step of the page's
+ * history: a change of the page's own, in the history, after which the
+ * history's depth differs — one more, or fewer where prosemirror-history cut
+ * its oldest steps at the same moment (depth 120 to 100 at the 121st step).
+ */
+export function startsHistoryStep(before: EditorState, after: EditorState, tr: Transaction): boolean {
+    return tr.docChanged && !isHistoryTransaction(tr) && tr.getMeta('addToHistory') !== false && undoDepth(after) !== undoDepth(before);
+}
 
 export class Timeline {
-    /** The page's history steps above the barrier, oldest first: how many edits each reached the host as. */
-    private done: number[] = [];
-    /** The steps the page took back above the barrier, latest last, each with its edits. */
-    private undone: number[] = [];
+    /** The page's history steps above the barrier, oldest first. */
+    private done: Step[] = [];
+    /** The steps the page took back above the barrier, latest last. */
+    private undone: Step[] = [];
 
     /**
      * A change of the page's started a step of its history, `depth` deep now:
      * it is on top, and nothing is left to redo (VS Code drops its redo with
-     * the edit that will carry it, too). A history that dropped its oldest
-     * steps (`depth` below what is kept) drops them here as well.
+     * the edit that will carry it, too). `before`: the host's text as the step
+     * starts. A history that dropped its oldest steps (`depth` below what is
+     * kept) drops them here as well.
      */
-    stepStarted(depth: number): void {
-        this.done.push(0);
+    stepStarted(depth: number, before?: string): void {
+        this.done.push(before === undefined ? { edits: 0 } : { edits: 0, before });
         this.undone = [];
+        this.kept(depth);
+    }
+
+    /** The page's history holds `depth` steps: any older ones it cut, this drops too. */
+    kept(depth: number): void {
         if (this.done.length > depth) {
             this.done.splice(0, this.done.length - depth);
         }
@@ -61,15 +91,18 @@ export class Timeline {
      * later) is counted so.
      */
     sent(): void {
-        if (this.done.length > 0) {
-            this.done[this.done.length - 1]++;
+        const top = this.done[this.done.length - 1];
+        if (top !== undefined) {
+            top.edits++;
         }
     }
 
     /** The page's top step reached the host as `edits` edits, whatever was counted: an insertion's own edit, taken into the history after it went. */
     topSent(edits: number): void {
-        if (this.done.length > 0) {
-            this.done[this.done.length - 1] = edits;
+        const top = this.done[this.done.length - 1];
+        if (top !== undefined) {
+            top.edits = edits;
+            delete top.before;
         }
     }
 
@@ -81,18 +114,23 @@ export class Timeline {
 
     /** Who takes an undo, the page's history holding `depth` steps. */
     undoPlan(depth: number): HistoryPlan {
-        return this.done.length > 0 && depth > 0 ? { by: 'page', steps: this.done[this.done.length - 1] } : { by: 'host' };
+        const top = this.done[this.done.length - 1];
+        return top !== undefined && depth > 0 ? plan(top.edits, top.before) : { by: 'host' };
     }
 
     /** Who takes a redo, the page's history holding `depth` steps to redo. */
     redoPlan(depth: number): HistoryPlan {
-        return this.undone.length > 0 && depth > 0 ? { by: 'page', steps: this.undone[this.undone.length - 1] } : { by: 'host' };
+        const top = this.undone[this.undone.length - 1];
+        return top !== undefined && depth > 0 ? plan(top.edits, top.after) : { by: 'host' };
     }
 
-    /** The page took its top step back. */
-    undid(): void {
+    /** The page took its top step back, the host having held `after` with it. */
+    undid(after?: string): void {
         const step = this.done.pop();
         if (step !== undefined) {
+            if (after !== undefined) {
+                step.after = after;
+            }
             this.undone.push(step);
         }
     }
@@ -109,4 +147,8 @@ export class Timeline {
     dropped(kind: 'undo' | 'redo'): void {
         (kind === 'undo' ? this.done : this.undone).pop();
     }
+}
+
+function plan(steps: number, target: string | undefined): HistoryPlan {
+    return target === undefined ? { by: 'page', steps } : { by: 'page', steps, target };
 }

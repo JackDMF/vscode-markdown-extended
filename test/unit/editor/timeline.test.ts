@@ -1,8 +1,10 @@
 import * as assert from 'assert';
+import { closeHistory, history, undoDepth } from 'prosemirror-history';
+import { EditorState } from 'prosemirror-state';
 import { parseDocument } from '../../../src/editor';
 import { REDO_BINDINGS, keyLabel, redoBinding } from '../../../src/editor/keys';
 import { changedRanges, nearestRange } from '../../../src/editor/webview/resync';
-import { Timeline } from '../../../src/editor/webview/timeline';
+import { Timeline, startsHistoryStep } from '../../../src/editor/webview/timeline';
 import { hostEngine } from './helpers';
 
 /**
@@ -80,6 +82,60 @@ suite('Editor one timeline: who takes an undo (3A)', () => {
             t.undid();
         }
         assert.deepStrictEqual(t.undoPlan(0), { by: 'host' });
+    });
+});
+
+suite('Editor one timeline: the page\'s steps counted past prosemirror-history\'s cut (3A review)', () => {
+    test('S1: 125 steps, each one the page started — also the 121st, where the history cuts its oldest 20 and its depth falls', () => {
+        let state = EditorState.create({ doc: parseDocument(hostEngine(), 'Start.\n').doc, plugins: [history()] });
+        const t = new Timeline();
+        const depths: number[] = [];
+        for (let i = 1; i <= 125; i++) {
+            const tr = closeHistory(state.tr.insertText('x', 1));
+            const next = state.apply(tr);
+            assert.ok(startsHistoryStep(state, next, tr), `step ${i} (depth ${undoDepth(state)} → ${undoDepth(next)}) is a step of its own`);
+            state = next;
+            t.stepStarted(undoDepth(state), `text ${i - 1}`);
+            t.sent();
+            depths.push(undoDepth(state));
+        }
+        assert.ok(depths.some((d, i) => i > 0 && d < depths[i - 1]), `the history cut its oldest steps: ${depths.slice(115).join(',')}`);
+        // Every step the page still holds reached the host as one edit: none took the next one's edit.
+        for (let depth = undoDepth(state); depth > 0; depth--) {
+            assert.deepStrictEqual(t.undoPlan(depth), { by: 'page', steps: 1, target: `text ${125 - (undoDepth(state) - depth) - 1}` });
+            t.undid();
+        }
+        assert.deepStrictEqual(t.undoPlan(0), { by: 'host' });
+    });
+
+    test('a change outside the history (no step) where the history cut its oldest: they go here too, and no step is made', () => {
+        const t = new Timeline();
+        for (let i = 0; i < 5; i++) {
+            t.stepStarted(i + 1);
+            t.sent();
+        }
+        t.kept(3);
+        for (let depth = 3; depth > 0; depth--) {
+            assert.deepStrictEqual(t.undoPlan(depth), { by: 'page', steps: 1 });
+            t.undid();
+        }
+        assert.deepStrictEqual(t.undoPlan(0), { by: 'host' });
+    });
+});
+
+suite('Editor one timeline: how far VS Code goes for a step the page dropped (3A review)', () => {
+    test('N2: a step knows the host\'s text before it, and once taken back the text with it: VS Code\'s undo or redo of it stops there', () => {
+        const t = new Timeline();
+        t.stepStarted(1, 'before');
+        t.sent();
+        t.sent();
+        assert.deepStrictEqual(t.undoPlan(1), { by: 'page', steps: 2, target: 'before' });
+        t.undid('after');
+        assert.deepStrictEqual(t.redoPlan(1), { by: 'page', steps: 2, target: 'after' });
+        // An insertion's step: its text before is not the one the step started from.
+        t.redid();
+        t.topSent(1);
+        assert.deepStrictEqual(t.undoPlan(1), { by: 'page', steps: 1 });
     });
 });
 
