@@ -7,6 +7,7 @@
 - While you are in the Visual Editor, another writer changing the text on screen says so: `Changed outside the editor — Ctrl+Z undoes`. A replace you made yourself in the search view or a text editor beside says nothing when you come back.
 - Typing still on its way (the last quarter second) when the file changes outside the editor is no longer lost without a word: a hint says it wasn't kept.
 - Undoing your own typing in the Visual Editor now also moves VS Code's undo history, so Ctrl+Z in a text editor of the file goes on from there instead of bringing back what you had just undone. Edit › Undo in the menu bar stays VS Code's own undo: no hint, and your typing comes back in smaller pieces.
+- With the properties' Edit as source box open, a `---` line typed in the YAML with text after it is no longer written a second time once the file is read back (when an extension inserts a block, for one) and you save again: the box closes, its text saved once, the keyboard where that text now ends. Text typed after saving, before the file was read back, goes to the clipboard with a hint, as for a source block's box.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 

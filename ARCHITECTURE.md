@@ -1244,7 +1244,17 @@ in the raw block's textarea chrome (`mep-raw-editor`), `Ctrl+Enter` or leaving a
 cancels, as a source block's box; from a row it opens with the caret at that key and the page
 scrolled so the key's line is in view. The fences are not in the box: they are what makes the
 block front matter, and a box that could delete one would turn the YAML into a rule and a
-setext heading on the next parse. An emptied box leaves `---` twice.
+setext heading on the next parse. An emptied box leaves `---` twice. A `---` line typed *in*
+the box does end the front matter there, though: the box writes it, and the host's next parse
+of the page's text reads what follows as blocks after the front matter (a save from the box asks
+for no parse itself; an extension's insertion, which commits the box first, does). Through 4.17.0 the panel took the
+shortened YAML and left the box open on it with the whole text, and the next save wrote the
+rest a second time. The panel now closes the box as a source block's box closes for its own
+parse (#50, below): under `takingOwnParse`, any body other than the one the box last wrote
+(`areaSource`) is such a split — the YAML between the fences is kept as written, so nothing
+else changes it — and the panel reports `sourceParsed`, the caret going to where the text now
+ends (the block there selected when it is a source block) and what was typed after the save to
+the clipboard.
 
 *The caret, positions and the bar.* The node is still an atom for `positions.ts`: the
 position before it is its slice's start, one inside it maps before it. A field is not a place
