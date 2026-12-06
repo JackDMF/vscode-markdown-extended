@@ -188,6 +188,21 @@ suite('Editor changes from outside and one undo (e2e)', () => {
         assert.ok(!(await text()).includes('QLine'));
     });
 
+    test('typing, then another writer changes another paragraph: Ctrl+Z is VS Code\'s — the other writer\'s change first, the typing kept until the next', async function () {
+        this.timeout(30000);
+        if (!await open()) {
+            this.skip();
+        }
+        await clickText(page, 'Line one', 0);
+        await page.keyboard.type('Q');
+        await settle();
+        // The paragraph typed in untouched: the page's step still applies — and is still not the latest change.
+        await showDocument(SOURCE.replace('Line one', 'QLine one').replace('Line two alpha', 'Line two omega'));
+        await undoKey();
+        assert.ok((await text()).includes('QLine one'), 'the page did not take "Q" back past the other writer\'s change');
+        assert.deepStrictEqual((await histories()).map(h => [h.kind, h.steps, h.text]), [['undo', 1, undefined]]);
+    });
+
     test('acceptance 5: with the keyboard in the page, another writer changes the paragraph on screen: the text changes, the hint says so; Ctrl+Z asks VS Code', async function () {
         this.timeout(30000);
         if (!await open()) {
