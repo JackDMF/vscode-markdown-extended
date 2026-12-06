@@ -1254,7 +1254,9 @@ parse (#50, below): under `takingOwnParse`, any body other than the one the box 
 (`areaSource`) is such a split — the YAML between the fences is kept as written, so nothing
 else changes it — and the panel reports `sourceParsed`, the caret going to where the text now
 ends (the block there selected when it is a source block) and what was typed after the save to
-the clipboard.
+the clipboard. A box emptied, or holding blank lines only, holds nothing to keep: closed by a
+change from outside, it copies nothing (`lostInBox` answers `null`, for a source block's box
+too) and the hint is the neutral *Source closed — …*.
 
 *The caret, positions and the bar.* The node is still an atom for `positions.ts`: the
 position before it is its slice's start, one inside it maps before it. A field is not a place

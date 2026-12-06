@@ -141,11 +141,12 @@ export interface BoxText {
  * gone) — `null` then, nothing of the person's is lost. Not measured against
  * what the box wrote itself: a save from the box that the host dropped (the
  * file changed meanwhile) wrote it into the page alone. Line endings aside,
- * as the box shows them.
+ * as the box shows them. A box emptied, or left with blank lines only, holds
+ * no text to keep: `null` too, so nothing overwrites the clipboard with it.
  */
 export function lostInBox(value: string, confirmed: string, now: string | null): string | null {
     const shown = (src: string) => src.replace(/\r\n?/g, '\n').replace(/\n$/, '');
-    return value === shown(confirmed) || (now !== null && value === shown(now)) ? null : value;
+    return value.trim() === '' || value === shown(confirmed) || (now !== null && value === shown(now)) ? null : value;
 }
 
 /** A raw block's open source editor, as the page sees it. */

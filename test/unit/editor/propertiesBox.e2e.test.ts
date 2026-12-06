@@ -4,7 +4,9 @@ import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { parseDocument, parsedDocumentToJSON } from '../../../src/editor/parse';
 import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
 import { WebviewMessage } from '../../../src/editor/protocol';
-import { closeEditorPage, delay, EditorPage, MOD, EXTENSION_ID, openEditorPage, settle } from './pageHarness';
+import { closeEditorPage, delay, editCommand, EditorPage, MOD, EXTENSION_ID, openEditorPage, settle, shot } from './pageHarness';
+import { contrastOf } from './refusals.e2e.test';
+import { DARK_MODERN, LIGHT_MODERN, applyTheme } from './themes';
 
 const FRONT = [
     '---',
@@ -18,6 +20,9 @@ const FRONT = [
 
 /** What the box's text becomes in the file once saved: the YAML, a fence typed in it, and a paragraph after. */
 const SPLIT = '---\ntitle: Page\ntags: a\n---\n\nNew para\n---\n\nSome text.\n';
+
+const CLOSED = 'Source closed — the front matter changed outside the editor.';
+const CLOSED_BLOCK = 'Source closed — the block changed outside the editor.';
 
 type CopyText = Extract<WebviewMessage, { type: 'copyText' }>;
 
@@ -74,7 +79,13 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         await delay(200);
     };
 
-        const edits = async () => (editor as EditorPage).edits();
+    const selectAll = async () => {
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('a', editCommand('a'));
+        await page.keyboard.up(MOD);
+    };
+
+    const edits = async () => (editor as EditorPage).edits();
     const copied = async () => (await (editor as EditorPage).posted()).filter((m): m is CopyText => m.type === 'copyText').map(m => m.text);
     const hint = () => page.$eval('.mep-hint', el => ({ text: el.textContent ?? '', tone: (el as HTMLElement).dataset.tone, shown: !(el as HTMLElement).hidden }));
     const yamlBoxOpen = async () => (await page.$('.mep-props-editor')) !== null;
@@ -171,5 +182,79 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
         await save();
         await settle();
         await neverTwice(from, 'New para');
+    });
+
+    // -- a box emptied, then a change from outside -----------------------------------------------------
+
+    for (const [what, emptying] of [['emptied', async () => page.keyboard.press('Backspace')], ['left with blank lines only', async () => page.keyboard.type('\n\n')]] as const) {
+        test(`the box ${what}, then the YAML changed outside: closed, nothing put on the clipboard, a neutral word`, async function () {
+            this.timeout(30000);
+            if (!await open(FRONT)) {
+                this.skip();
+            }
+            await openYamlBox();
+            await selectAll();
+            await emptying();
+            await showDocument(FRONT.replace('tags: a', 'tags: b'));
+            assert.strictEqual(await yamlBoxOpen(), false, 'the box is closed');
+            assert.deepStrictEqual(await copied(), [], 'the clipboard keeps what it held');
+            const said = await hint();
+            assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'neutral', CLOSED]);
+        });
+    }
+
+    test('a source block\'s box emptied, then the block changed outside: closed, nothing put on the clipboard, a neutral word', async function () {
+        this.timeout(30000);
+        const text = 'First.\n\n<div>raw</div>\n\nLast.\n';
+        if (!await open(text)) {
+            this.skip();
+        }
+        const box = await (await page.waitForSelector('.mep-raw-block .mep-atom-content'))?.boundingBox();
+        assert.ok(box);
+        await page.mouse.click(box.x + 10, box.y + box.height / 2, { clickCount: 2 });
+        await page.waitForSelector('.mep-raw-editor');
+        await delay(80);
+        await selectAll();
+        await page.keyboard.press('Backspace');
+        await showDocument(text.replace('raw', 'changed outside'));
+        assert.strictEqual(await page.$('.mep-raw-editor'), null);
+        assert.deepStrictEqual(await copied(), []);
+        const said = await hint();
+        assert.deepStrictEqual([said.shown, said.tone, said.text], [true, 'neutral', CLOSED_BLOCK]);
+    });
+
+    test('the neutral word for an emptied box, at 380 px in Light and Dark: inside the window, at the panel, readable', async function () {
+        this.timeout(30000);
+        if (!await open(FRONT, 380)) {
+            this.skip();
+        }
+        await openYamlBox();
+        await selectAll();
+        await page.keyboard.press('Backspace');
+        await showDocument(FRONT.replace('tags: a', 'tags: b'));
+        for (const theme of [LIGHT_MODERN, DARK_MODERN]) {
+            await applyTheme(page, theme);
+            await delay(100);
+            const placed = await page.evaluate(() => {
+                const el = document.querySelector('.mep-hint') as HTMLElement;
+                const r = el.getBoundingClientRect();
+                const panel = (document.querySelector('.mep-properties') as HTMLElement).getBoundingClientRect();
+                const style = getComputedStyle(el);
+                return {
+                    left: r.left, right: r.right, width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+                    nearPanel: Math.abs(r.top - panel.bottom) < 80 || Math.abs(r.bottom - panel.top) < 80,
+                    colour: style.color, back: style.backgroundColor, shown: !el.hidden, tone: el.dataset.tone, text: el.textContent,
+                };
+            });
+            await shot(page, `yaml-box-emptied-closed-${theme === LIGHT_MODERN ? 'light' : 'dark'}-380.png`);
+            assert.ok(placed.shown, theme.name);
+            assert.deepStrictEqual([placed.tone, placed.text], ['neutral', CLOSED], theme.name);
+            assert.ok(placed.left >= 0 && placed.right <= placed.width, `${theme.name}: ${JSON.stringify(placed)}`);
+            assert.ok(placed.scrollWidth <= placed.width, `${theme.name}: no horizontal scroll`);
+            assert.ok(placed.nearPanel, `${theme.name}: ${JSON.stringify(placed)}`);
+            const ratio = contrastOf(placed.colour, placed.back);
+            console.log(`      ${theme.name}: hint ${placed.colour} on ${placed.back}, contrast ${ratio.toFixed(2)}`);
+            assert.ok(ratio >= 4.5, `${theme.name}: contrast ${ratio.toFixed(2)}`);
+        }
     });
 });
