@@ -384,7 +384,13 @@ changed it**. The text editor stays the default; the Visual Editor is chosen per
 
 It edits the same document as the text editor: dirty state, save and the file's undo
 history are VS Code's, and the text editor and the Visual Editor can be open side by
-side on one file, each following the other's changes.
+side on one file, each following the other's changes. `Ctrl+Z` in the Visual Editor does
+what it would do in a text editor of the file: it takes back the latest change, whoever
+made it — your typing, a Replace All in the search view, another extension — and
+`Ctrl+Shift+Z` (`Cmd+Shift+Z`, `Ctrl+Y` on Windows) brings it back. A change from outside
+taken back or brought again puts the caret at the change and says so; one that comes while
+you are in the editor and changes what is on screen says *Changed outside the editor —
+Ctrl+Z undoes*.
 
 ### What is edited in place
 
@@ -437,7 +443,7 @@ Format them from the toolbar (below) or with the keys a Markdown author already 
 | ---- | ---- |
 | `Ctrl+B` / `Ctrl+I` / ``Ctrl+` `` | Bold / italic / inline code |
 | `Enter`, `Tab`, `Shift+Tab` in a list | New item / indent / outdent |
-| `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` | Undo / redo the latest change to the file, whoever made it |
 | `# ` … `###### ` at the start of a line | Heading of that level |
 | `- ` or `* `, `1. `, `> ` at the start of a line | Bullet list, ordered list, quote |
 | ` ``` ` at the start of a line | Code block |
@@ -1024,9 +1030,10 @@ rather than a second heading, so the id and the anchor are never written twice.
   still lists the editor there, and choosing it fails.
 - There is no merge. The editor sends what you typed a quarter of a second after the
   last keystroke; an edit typed in the quarter second before an external change (the text
-  editor beside it, another extension, a save that trims whitespace) is dropped, and the
-  editor shows the file as the change left it. Everything sent before stays, and so does
-  its undo history.
+  editor beside it, another extension, a save that trims whitespace) is dropped, the
+  editor shows the file as the change left it, and a hint says your last typing wasn't
+  kept. Everything sent before stays: `Ctrl+Z` takes back the change from outside first,
+  then your own steps, one edit at a time as the text editor would.
 - An open **Edit source** box — a source block's, or the properties' YAML — closes when its
   block changes outside the editor: what you typed in it is not applied over the change but
   put on the clipboard, and a hint at the block says so. A change elsewhere in the file
