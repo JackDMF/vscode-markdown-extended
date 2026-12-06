@@ -82,6 +82,11 @@ suite('Editor source box and a change from outside (e2e)', () => {
     const copied = async () => (await (editor as EditorPage).posted()).filter((m): m is CopyText => m.type === 'copyText').map(m => m.text);
     const hint = () => page.$eval('.mep-hint', el => ({ text: el.textContent ?? '', tone: (el as HTMLElement).dataset.tone, shown: !(el as HTMLElement).hidden }));
     const boxOpen = async () => (await page.$('.mep-raw-editor')) !== null;
+    /** The hint says only that another writer changed the file, the keyboard being in the page (3A): neutral, nothing about the box. */
+    const saysChangedOutside = async (message: string) => {
+        const said = await hint();
+        assert.ok(said.shown && said.tone === 'neutral' && said.text.startsWith('Changed outside the editor'), `${message}: ${JSON.stringify(said)}`);
+    };
     /** What has the focus: the editor with its block selected, a box, the panel's button. */
     const focus = () => page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
@@ -176,7 +181,7 @@ suite('Editor source box and a change from outside (e2e)', () => {
             return { value: a.value, focused: document.activeElement === a, start: a.selectionStart, end: a.selectionEnd };
         }), { value: '<div>raw block</div> typed', focused: true, start: 25, end: 25 });
         assert.deepStrictEqual(await copied(), []);
-        assert.strictEqual((await hint()).shown, false, 'nothing to say');
+        await saysChangedOutside('nothing to say about the box: only that the file changed outside the editor (3A)');
         await page.keyboard.type('!');
         await apply();
         assert.strictEqual((await edits()).pop()?.text, '<div>raw block</div> type!d\n');
@@ -394,7 +399,7 @@ suite('Editor source box and a change from outside (e2e)', () => {
         assert.deepStrictEqual(await boxes(), [null, '<div>raw</div> typed']);
         assert.strictEqual(await page.evaluate(() => document.activeElement?.className), 'mep-raw-editor');
         assert.deepStrictEqual(await copied(), []);
-        assert.strictEqual((await hint()).shown, false);
+        await saysChangedOutside('nothing about the box');
         await apply();
         assert.strictEqual((await edits()).pop()?.text, 'First.\n\n<div>new</div>\n\n<div>raw</div> typed\n\nLast.\n');
     });

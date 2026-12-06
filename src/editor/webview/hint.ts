@@ -33,7 +33,7 @@
  */
 import { EditorState, NodeSelection, Plugin, PluginKey, Selection, Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
-import { APPLY_BINDING, UNDO_BINDING, deleteKeyName, isMacPlatform, keyLabel } from '../keys';
+import { APPLY_BINDING, UNDO_BINDING, deleteKeyName, isMacPlatform, isWindowsPlatform, keyLabel, redoBinding } from '../keys';
 import { REANNOUNCE_GAP_MS, refusalMs } from '../refusal';
 import { Said, saidParts, saidText } from '../tips';
 import { placeOfElement } from './focusPlace';
@@ -255,6 +255,7 @@ class CaretHint {
     }
 
     private render(message: Said, tone: HintTone, kind: HintKind): void {
+        drawnCount++;
         this.home();
         this.shownCount++;
         this.el.replaceChildren(...saidParts(message).map(partNode));
@@ -464,6 +465,19 @@ class CaretHint {
 
 const hints = new WeakMap<EditorView, CaretHint>();
 
+/** How many hints and refusals were drawn so far, in any view: what changed it said something (`hintsDrawn`). */
+let drawnCount = 0;
+
+/**
+ * A count that moves with every hint or refusal drawn: read before and after
+ * handling something, it tells whether that handling said anything — a
+ * document from the host that closed a field or refused an insertion has said
+ * what matters, and the page does not say "changed outside" over it (3A).
+ */
+export function hintsDrawn(): number {
+    return drawnCount;
+}
+
 /** How long a hint stays: its time (`plain`), until the next change (`change`), while the caret is in its paragraph (`paragraph`). A refusal is always `plain`. */
 type HintKind = 'plain' | 'change' | 'paragraph';
 
@@ -547,6 +561,11 @@ export function deleteKey(key: 'Backspace' | 'Delete'): string {
 /** The key that undoes — the page keymap's own binding (`keys.ts`) — as the platform names it, for a hint that offers the undo. */
 export function undoKey(): string {
     return keyLabel(UNDO_BINDING, macKeys());
+}
+
+/** The key that redoes as VS Code does on the platform (`redoBinding`), as the platform names it: `Ctrl+Y` on Windows, `Ctrl+Shift+Z` on Linux, `Cmd+Shift+Z` on a Mac. */
+export function redoKey(): string {
+    return keyLabel(redoBinding(isWindowsPlatform()), macKeys());
 }
 
 /**
