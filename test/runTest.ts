@@ -47,6 +47,22 @@ async function main() {
         // `user-data`), and a second run on the same profile dies with "only supported if no
         // other instance of Code is running".
         const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mep-test-'));
+        // The live suites (`*.live.e2e.test.ts`) drive the real workbench: with `MEP_LIVE_WS` set, VS Code opens
+        // that folder with custom dialogs and title bar (HTML a script can press) and a debugging port Puppeteer
+        // connects to. Without it nothing changes, and those suites skip.
+        const liveArgs: string[] = [];
+        if (process.env.MEP_LIVE_WS) {
+            fs.mkdirSync(path.join(userDataDir, 'User'), { recursive: true });
+            fs.writeFileSync(path.join(userDataDir, 'User', 'settings.json'), JSON.stringify({
+                'window.dialogStyle': 'custom',
+                'window.titleBarStyle': 'custom',
+                'window.menuBarVisibility': 'classic',
+                'security.workspace.trust.enabled': false,
+                'workbench.startupEditor': 'none',
+                'workbench.tips.enabled': false,
+            }, null, 2));
+            liveArgs.push(process.env.MEP_LIVE_WS, `--remote-debugging-port=${process.env.MEP_LIVE_PORT ?? '9333'}`);
+        }
         try {
             // Download VS Code, unzip it and run the integration test
             await runTests({
@@ -54,7 +70,8 @@ async function main() {
                 extensionTestsPath,
                 launchArgs: [
                     '--disable-extensions', // Disable other extensions during test
-                    `--user-data-dir=${userDataDir}`
+                    `--user-data-dir=${userDataDir}`,
+                    ...liveArgs,
                 ]
             });
         } finally {
