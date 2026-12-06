@@ -8,7 +8,7 @@ import { escapeHtml } from '../../services/exporter/shared';
 import { inlineEngineDefinition } from '../inlineEngine';
 import { ParsedDocument, blockLineRanges, parseDocument, parsedDocumentToJSON } from '../parse';
 import { MappedPagePosition, SourcePosition, SourceSelection, validPosition, validRange } from '../positions';
-import { HostMessage, InsertRefusal, InsertedBlocks, WebviewMessage } from '../protocol';
+import { HistoryCause, HistoryKind, HostMessage, InsertRefusal, InsertedBlocks, WebviewMessage } from '../protocol';
 import type { InsertBlockOptions, InsertBlockRefusal, InsertBlockResult } from './activeEditor';
 import { CodeActionController } from './codeActions';
 import { engineEnvironment } from './engineHost';
@@ -64,6 +64,12 @@ export interface SessionHost {
     reveal?(): void;
     /** The editor group the page's panel is in (`WebviewPanel.viewColumn`); `undefined` without a panel. */
     viewColumn?(): vscode.ViewColumn | undefined;
+    /**
+     * Whether the page's panel is the active editor (`WebviewPanel.active`):
+     * VS Code's undo and redo act on the active editor, so the page's
+     * `history` runs them only then. Without it (a test), always.
+     */
+    active?(): boolean;
     /** VS Code's clipboard (`vscode.env.clipboard`, the default), for the page's `copyText`; a test keeps its own, not the machine's. */
     clipboard?: { writeText(text: string): Thenable<void> };
     /** Whether VS Code can write the document (`readOnlyOf`, the default); a test answers for it. */
@@ -80,6 +86,48 @@ export interface SessionWebview {
 
 /** How long a burst of changes from another writer (typing in the text editor) is left to settle before re-parsing. */
 const RESYNC_DELAY_MS = 100;
+
+/**
+ * How long a run of VS Code's undo or redo for the page (`history`) waits for
+ * the document to change after the command returned, before it counts the
+ * step as nothing to undo: the change reaches the extension as a message of
+ * its own, which may come after the command's answer.
+ */
+export const HISTORY_SETTLE_MS = 300;
+
+/** The most VS Code steps one `history` message runs: a page's step is a few edits at most. */
+const MAX_HISTORY_STEPS = 50;
+
+/**
+ * How long after the page asked for a write of another's — a completion, a
+ * code action, a lens's command — a change counts as that write (`requested`),
+ * not another writer's: the page says nothing of a change it asked for.
+ */
+export const REQUESTED_WRITE_MS = 5000;
+
+/** How many of the page's own changes the session remembers, to tell an undo of one from another writer's (`ownChanges`). */
+const OWN_CHANGES_KEPT = 200;
+
+/**
+ * A short fingerprint of a text: its length and a 32-bit FNV-1a hash of its
+ * UTF-16 code units. Two texts with one fingerprint are taken as one — for a
+ * hint's words only (`ownChanges`), never for what is written.
+ */
+export function textPrint(text: string): string {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return `${text.length.toString(36)}.${(hash >>> 0).toString(36)}`;
+}
+
+/**
+ * Why the document changed since the session last posted it (`post`): VS
+ * Code's undo or redo, a write the page asked for, another writer — or a mix,
+ * which counts as another writer's.
+ */
+type ChangeCause = HistoryKind | 'requested' | 'outside';
 
 /** How long a `map` request waits for the page's answer before it answers `undefined`; and an `insertBlock` before it is withdrawn. */
 export const MAP_TIMEOUT_MS = 2000;
@@ -277,6 +325,21 @@ export class VisualEditorSession implements vscode.Disposable {
     /** The waits of `readReadOnly` still running, each with its end: cleared and ended when the session goes, so nothing waits on. */
     private readonly readOnlyWaits = new Map<ReturnType<typeof setTimeout>, () => void>();
     private disposed = false;
+    /** Why the document changed since it was last posted (`documentChanged`), told to the page with the next document; `null`: no change seen. */
+    private changeCause: ChangeCause | null = null;
+    /** Until when a change counts as a write the page asked for (`REQUESTED_WRITE_MS`). */
+    private requestedUntil = 0;
+    /** An edit of the page's was dropped since the document was last posted: the page is told with the next one. */
+    private editDropped = false;
+    /** VS Code's undo or redo runs for the page (`history`): the changes it makes are its own to post, not another writer's. */
+    private historyRunning = false;
+    /**
+     * The page's own changes — its edits, the writes it asked for — as
+     * fingerprints of the text before and after (`textPrint`), the last
+     * `OWN_CHANGES_KEPT`: an undo or redo that took back or brought again one
+     * of them is the page's, any other is another writer's (`HistoryCause.outside`).
+     */
+    private readonly ownChanges: string[] = [];
 
     constructor(
         private readonly document: vscode.TextDocument,
@@ -323,8 +386,10 @@ export class VisualEditorSession implements vscode.Disposable {
             this.caretChanged,
             webview.onDidReceiveMessage(msg => this.received(msg)),
             vscode.workspace.onDidChangeTextDocument(e => {
-                if (e.document.uri.toString() === this.document.uri.toString()) {
-                    this.documentChanged();
+                // Not an event that only says the dirty state changed (an undo back to the saved text sends one after
+                // the change): it changes no text, and has no reason of its own.
+                if (e.document.uri.toString() === this.document.uri.toString() && e.contentChanges.length > 0) {
+                    this.documentChanged(e.reason);
                 }
             }),
             // A save started elsewhere (the File menu, auto-save, Save All)
@@ -526,6 +591,10 @@ export class VisualEditorSession implements vscode.Disposable {
         if (this.readOnly !== undefined && this.answeredReadOnly(msg)) {
             return;
         }
+        if (msg.type === 'applyCompletion' || msg.type === 'runAction' || msg.type === 'runLens' || msg.type === 'runHoverCommand') {
+            // The write it may make is the page's own: no word of a change from outside for it.
+            this.requestedUntil = Date.now() + REQUESTED_WRITE_MS;
+        }
         this.receive(msg);
         this.linksAndImages.receive(msg);
         this.language.receive(msg);
@@ -658,6 +727,10 @@ export class VisualEditorSession implements vscode.Disposable {
                         this.host.log(`[ERROR] Visual Editor: saving failed: ${message(error)}`);
                     });
                 }
+                break;
+            case 'history':
+                // Behind the edit the page flushed before it asked.
+                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text));
                 break;
             case 'render':
                 void this.render(msg.requestId, msg.src);
@@ -1109,6 +1182,12 @@ export class VisualEditorSession implements vscode.Disposable {
         // the text of the version posted.
         const text = this.document.getText();
         const version = this.document.version;
+        // What the page held, and why the text changed since: told with the document.
+        const shown = this.webviewText;
+        const cause = this.changeCause;
+        this.changeCause = null;
+        const dropped = this.editDropped;
+        this.editDropped = false;
         let json;
         let inline;
         try {
@@ -1130,6 +1209,7 @@ export class VisualEditorSession implements vscode.Disposable {
         this.postedVersion = version;
         // A caret reported for the text before is stale; the page reports it again for this one.
         this.setCaret(undefined);
+        const why = this.causeOf(shown, text, cause);
         await this.webview.postMessage({
             type: 'document',
             json,
@@ -1140,6 +1220,8 @@ export class VisualEditorSession implements vscode.Disposable {
             // A page loaded again while an export runs shows it running, by its format, until its `exportDone`.
             ...(this.exporting === null ? {} : { exporting: this.exporting }),
             ...(readOnly === undefined ? {} : { readOnly }),
+            ...why,
+            ...(dropped ? { editDropped: true as const } : {}),
         });
         this.postedReadOnly = JSON.stringify(readOnly ?? null);
         // A link followed here before the page had the document lands now.
@@ -1220,8 +1302,11 @@ export class VisualEditorSession implements vscode.Disposable {
         }
         const current = this.document.getText();
         if (current !== this.webviewText) {
-            // Another writer's change: the edit is dropped, blocks and all (`changed`).
+            // Another writer's change: the edit is dropped, blocks and all (`changed`); the page says its typing was not kept.
             this.parsedAhead = undefined;
+            if (text !== this.webviewText) {
+                this.editDropped = true;
+            }
             await this.post();
             return;
         }
@@ -1252,6 +1337,9 @@ export class VisualEditorSession implements vscode.Disposable {
         );
         const applied = await vscode.workspace.applyEdit(edit);
         this.lastEditLanded = applied;
+        if (applied) {
+            this.rememberOwn(current, this.document.getText());
+        }
         if (applied && refused !== undefined) {
             // Written without the blocks: now the refusal stands (without the edit written, it is `changed`).
             await this.refuseInsert((insert as InsertedBlocks).requestId, refused);
@@ -1315,12 +1403,21 @@ export class VisualEditorSession implements vscode.Disposable {
         }
     }
 
-    private documentChanged(): void {
+    private documentChanged(reason?: vscode.TextDocumentChangeReason): void {
         if (this.document.getText() === this.webviewText) {
             return;
         }
         // Another writer's change: the caret was a position in the text before it.
         this.setCaret(undefined);
+        if (this.historyRunning) {
+            // VS Code's undo for the page: `runHistory` posts what it made.
+            return;
+        }
+        const cause: ChangeCause = reason === vscode.TextDocumentChangeReason.Undo ? 'undo'
+            : reason === vscode.TextDocumentChangeReason.Redo ? 'redo'
+                : Date.now() < this.requestedUntil ? 'requested' : 'outside';
+        // Changes of more than one kind before the page is shown them count as another writer's.
+        this.changeCause = this.changeCause === null || this.changeCause === cause ? cause : 'outside';
         if (this.resyncTimer !== undefined) {
             clearTimeout(this.resyncTimer);
         }
@@ -1330,12 +1427,161 @@ export class VisualEditorSession implements vscode.Disposable {
                 if (this.document.getText() !== this.webviewText) {
                     await this.post();
                 } else if (this.caretPosition === undefined && !this.broken) {
+                    this.changeCause = null;
                     // The change came and went: no document is posted, and the
                     // page, whose caret did not move, would not report it again.
                     await this.postQuietly({ type: 'reportCaret' });
                 }
             });
         }, RESYNC_DELAY_MS);
+    }
+
+    /**
+     * What the page is told with a document of `text` about why it changed
+     * from `shown`, the text it held: VS Code's undo or redo (`history`), and
+     * whether the step was another writer's; a write it asked for
+     * (`requested`), which counts as its own from then on; else nothing —
+     * another writer's change, or no change.
+     */
+    private causeOf(shown: string | undefined, text: string, cause: ChangeCause | null): { history?: HistoryCause; requested?: true } {
+        if (shown === undefined || shown === text || cause === null || cause === 'outside') {
+            return {};
+        }
+        if (cause === 'requested') {
+            this.rememberOwn(shown, text);
+            return { requested: true };
+        }
+        // An undo takes a change back: from its after to its before; a redo brings it again.
+        const step = cause === 'undo' ? `${textPrint(text)}>${textPrint(shown)}` : `${textPrint(shown)}>${textPrint(text)}`;
+        return { history: { kind: cause, outside: !this.ownChanges.includes(step) } };
+    }
+
+    /** Remember a change the page made or asked for, from `before` to `after` (`ownChanges`). */
+    private rememberOwn(before: string, after: string): void {
+        if (before === after) {
+            return;
+        }
+        this.ownChanges.push(`${textPrint(before)}>${textPrint(after)}`);
+        if (this.ownChanges.length > OWN_CHANGES_KEPT) {
+            this.ownChanges.splice(0, this.ownChanges.length - OWN_CHANGES_KEPT);
+        }
+    }
+
+    /**
+     * The page's `history` (3A): Ctrl+Z or Ctrl+Y in it does what it would do
+     * in a text editor of the file — the latest change, whoever made it.
+     *
+     * With `text`, the page took back (or brought again) a step of its own,
+     * which reached the document as `steps` edits: VS Code's undo (redo) is
+     * run until the document holds `text`, `steps` times at most, so that VS
+     * Code's history moves with the page's and a later undo there — the page's
+     * when its own steps are used up, the text editor's, the Edit menu's —
+     * goes on from the right place. Where it does not end on `text` (the page's
+     * step and VS Code's did not match), `text` is written as an edit, as
+     * before 3A: the document always ends as the page shows it.
+     *
+     * Without `text`, the step is VS Code's: another writer's change, or one of
+     * the page's its history no longer holds. Its undo (redo) is run `steps`
+     * times and the result posted with `history` — nothing when there was
+     * nothing to undo, silently, as in a text editor.
+     *
+     * Only for the document the page was last posted while it holds the page's
+     * text (else a newer document is on its way, and the step is dropped as a
+     * stale edit is), and only while the page's panel is the active editor:
+     * VS Code's commands act on the active one. A read-only document has no
+     * history to run.
+     */
+    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string): Promise<void> {
+        if (this.broken || this.readOnly !== undefined || baseVersion !== this.postedVersion || (kind !== 'undo' && kind !== 'redo')) {
+            return;
+        }
+        if (this.document.getText() !== this.webviewText) {
+            // Another writer's change, not shown yet: the page is shown it first, and its step is dropped.
+            await this.post();
+            return;
+        }
+        const count = Math.max(0, Math.min(MAX_HISTORY_STEPS, Math.floor(Number(steps) || 0)));
+        const active = this.host.active?.() ?? true;
+        if (typeof text !== 'string') {
+            if (!active || count === 0) {
+                return;
+            }
+            this.historyRunning = true;
+            try {
+                for (let i = 0; i < count && await this.runCommand(kind); i++) {
+                    // one of VS Code's steps
+                }
+            } finally {
+                this.historyRunning = false;
+            }
+            if (this.document.getText() !== this.webviewText) {
+                this.changeCause = kind;
+                await this.post();
+            }
+            return;
+        }
+        // The page shows `text` already: a change to it is the page's own coming back.
+        this.webviewText = text;
+        this.setCaret(undefined);
+        this.historyRunning = true;
+        try {
+            for (let i = 0; i < count && active && this.document.getText() !== text && await this.runCommand(kind); i++) {
+                // one of VS Code's steps
+            }
+        } finally {
+            this.historyRunning = false;
+        }
+        const current = this.document.getText();
+        if (current !== text) {
+            // VS Code's steps were not the page's: the page's text is written, as any edit of its own.
+            const replacement = minimalReplacement(current, text);
+            if (replacement !== null) {
+                this.host.log(`[INFO] Visual Editor: VS Code's ${kind} did not match the page's; its text was written instead.`);
+                const edit = new vscode.WorkspaceEdit();
+                edit.replace(this.document.uri, new vscode.Range(this.document.positionAt(replacement.start), this.document.positionAt(replacement.end)), replacement.text);
+                if (!(await vscode.workspace.applyEdit(edit)) || this.document.getText() !== text) {
+                    await this.post();
+                    return;
+                }
+                this.rememberOwn(current, text);
+            }
+        }
+        this.lenses.schedule();
+        this.codeActions.invalidate();
+    }
+
+    /**
+     * VS Code's `undo` or `redo` on the active editor, and whether it changed
+     * the document — waited for up to `HISTORY_SETTLE_MS` after the command
+     * returned, since the change comes as a message of its own.
+     */
+    private async runCommand(kind: HistoryKind): Promise<boolean> {
+        const version = this.document.version;
+        let listener: vscode.Disposable | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const changed = new Promise<void>(resolve => {
+            listener = vscode.workspace.onDidChangeTextDocument(e => {
+                if (e.document.uri.toString() === this.document.uri.toString()) {
+                    resolve();
+                }
+            });
+        });
+        try {
+            await this.execute(kind);
+            if (this.document.version === version) {
+                await Promise.race([changed, new Promise<void>(resolve => {
+                    timer = setTimeout(resolve, HISTORY_SETTLE_MS);
+                })]);
+            }
+        } catch (error) {
+            this.host.log(`[WARN] Visual Editor: VS Code's ${kind} failed: ${message(error)}`);
+        } finally {
+            listener?.dispose();
+            if (timer !== undefined) {
+                clearTimeout(timer);
+            }
+        }
+        return this.document.version !== version;
     }
 
     private async render(requestId: number, src: string): Promise<void> {
