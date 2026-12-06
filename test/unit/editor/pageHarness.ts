@@ -154,6 +154,9 @@ export const MOD: puppeteer.KeyInput = process.platform === 'darwin' ? 'Meta' : 
 /** How a hint names undo (`hint.ts`): `Cmd+Z` on macOS, `Ctrl+Z` elsewhere. */
 export const UNDO = process.platform === 'darwin' ? 'Cmd+Z' : 'Ctrl+Z';
 
+/** How a hint names redo (`redoKey` in `hint.ts`), the key VS Code redoes with: `Ctrl+Y` on Windows, `Cmd+Shift+Z` on macOS, `Ctrl+Shift+Z` on Linux. */
+export const REDO = process.platform === 'win32' ? 'Ctrl+Y' : process.platform === 'darwin' ? 'Cmd+Shift+Z' : 'Ctrl+Shift+Z';
+
 /**
  * The options for pressing `key` with `MOD` held where the browser's own editing
  * command should run (select all, copy, cut, paste, a native field's undo): on

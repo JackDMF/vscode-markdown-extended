@@ -1624,8 +1624,11 @@ edit the page sent, each one element, and every other writer's change, in order.
 cannot run it itself — `undo` pressed in a webview never reaches VS Code's command — so it
 asks the host (`history`), and the host runs `executeCommand('undo' | 'redo')` while the
 panel is active (with the page focused that is the custom editor's undo, which reaches the
-document; the page sees no `beforeinput` and no loop). Edit › Undo in the menu bar already
-runs that command; only the page's tagging of its answer is new.
+document; the page sees no `beforeinput` and no loop). Edit › Undo in the menu bar runs that
+command directly, not through the page: VS Code's plain undo — its document comes as any
+undo VS Code ran (`history`), with no hint and no caret placed, since the menu holds the
+keyboard, and the page's own typing comes back one sent edit at a time (Daniel, 2026-12-06:
+left so, worded so in the README and the CHANGELOG).
 
 The page's own history (prosemirror-history) stays the better hand for the steps on top
 that the page made since anything else touched the file: it groups typing as it always
@@ -1638,9 +1641,21 @@ times, and when the counts disagree writes the page's text as an edit instead (l
 With none, the page posts `history` without text: the host runs VS Code's `undo` once and
 posts the document it produced with `history { kind, outside }`. Every change the page did
 not make is a **barrier**: a host document with another text than the page sent, and one
-that came and went (`reportCaret`). The host's answer to an edit that inserted blocks for
-another extension (`insertBlock`) is the page's own, and none. Below it the page's steps are VS Code's, one edit at a
-time — as in a text editor; the page's history keeps them, mapped, but no longer takes them.
+that came and went (`reportCaret`, told even when the page reported its caret meanwhile).
+The host's answer to an edit whose inserted blocks (`insertBlock`) it refused is the page's
+own, and none; one holding another writer's change (the edit dropped) is one. Below it the
+page's steps are VS Code's, one edit at a time — as in a text editor; the page's history
+keeps them, mapped, but no longer takes them.
+
+A step is one where the history's depth changes (`startsHistoryStep`) — one more, or fewer
+where prosemirror-history cuts its oldest 20 at the 121st. Each keeps the host's text before
+it, and once undone the text with it: a step the page's history dropped (its block replaced
+by the host's parse) is VS Code's, and its `history` carries that text as `until`, where the
+host stops however many steps the page counted. A key held down, or pressed twice before
+the answer arrives, sends its next press against the document the page still shows: the host
+runs it if that document's only successors are answers to presses (`pressBases`), else
+drops it. While VS Code's undo or redo runs for the page, a change of another reason is
+another writer's: the host stops, writes nothing over it, and posts the document as it is.
 
 Whether a step VS Code took was another writer's the host knows from the change's
 fingerprint (`textPrint`: length and FNV-1a of the text before and after): the session

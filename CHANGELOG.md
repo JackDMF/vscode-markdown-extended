@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- Ctrl+Z (Cmd+Z) in the Visual Editor now takes back the latest change to the file, whoever made it — a Replace All in the search view or in a text editor beside, another extension, Claude Code — and then your own typing, in the order it all came. Ctrl+Shift+Z (Cmd+Shift+Z, Ctrl+Y on Windows) brings it back; before, Ctrl+Z undid only your own typing, and after a change from outside often nothing.
+- Ctrl+Z (Cmd+Z) in the Visual Editor now takes back the latest change to the file, whoever made it — your typing, a Replace All, another extension, Claude Code — in the order it came. Ctrl+Shift+Z (Cmd+Shift+Z, Ctrl+Y on Windows) brings it back.
 - After Ctrl+Z or the redo key takes back or brings again a change made outside, the caret goes to the changed place nearest to it, scrolling only when that place is off screen, and a hint names the key that reverses it.
 - While you are in the Visual Editor, another writer changing the text on screen says so: `Changed outside the editor — Ctrl+Z undoes`. A replace you made yourself in the search view or a text editor beside says nothing when you come back.
 - Typing still on its way (the last quarter second) when the file changes outside the editor is no longer lost without a word: a hint says it wasn't kept.
-- Undoing your own typing in the Visual Editor now also moves VS Code's undo history, so Edit › Undo, the palette's Undo or Ctrl+Z in a text editor of the file go on from there instead of bringing back what you had just undone.
+- Undoing your own typing in the Visual Editor now also moves VS Code's undo history, so Ctrl+Z in a text editor of the file goes on from there instead of bringing back what you had just undone. Edit › Undo in the menu bar stays VS Code's own undo: no hint, and your typing comes back in smaller pieces.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 

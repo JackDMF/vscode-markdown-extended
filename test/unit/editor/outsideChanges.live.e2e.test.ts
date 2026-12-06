@@ -18,12 +18,10 @@ import {
     LIVE, VISUAL_EDITOR, Workbench, clickText, closeAll, connectWorkbench, delay, frameCaret, frameHint, inWorkspace, menuEntry, pageText, press,
     replaceInSearchView, replaceInTextEditor, textOf, until, waitFrames, workbenchDialogs,
 } from './liveWorkbench';
+import { MOD, REDO, UNDO } from './pageHarness';
 
 const SOURCE = '# Undo\n\nLine one alpha.\n\nLine two alpha again.\n';
 const OMEGA = SOURCE.replace(/alpha/g, 'omega');
-const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
-const UNDO = process.platform === 'darwin' ? 'Cmd+Z' : 'Ctrl+Z';
-const REDO = process.platform === 'darwin' ? 'Cmd+Shift+Z' : process.platform === 'win32' ? 'Ctrl+Y' : 'Ctrl+Shift+Z';
 const OUT = process.env.MEP_LIVE_OUT;
 
 suite('Editor changes from outside and one undo, live (e2e)', function () {
@@ -116,6 +114,7 @@ suite('Editor changes from outside and one undo, live (e2e)', function () {
         await undoKey();
         assert.ok(await holds(doc, typed), `first Ctrl+Z: the replace went: ${JSON.stringify(textOf(uri))}`);
         await delay(600);
+        assert.strictEqual(doc.getText(), typed, 'one Ctrl+Z, one step: "Q" still there');
         await undoKey();
         assert.ok(await holds(doc, SOURCE), `second Ctrl+Z: "Q" went: ${JSON.stringify(textOf(uri))}`);
         await delay(600);
@@ -148,7 +147,7 @@ suite('Editor changes from outside and one undo, live (e2e)', function () {
         await closeAll();
     });
 
-    test('acceptance 4: Edit › Undo in the menu bar does what Ctrl+Z does — the page\'s typing, another writer\'s replace', async function () {
+    test('acceptance 4: Edit › Undo in the menu bar is VS Code\'s own undo — it takes back the page\'s typing and another writer\'s replace, and the page says nothing', async function () {
         this.timeout(120000);
         const { frame, doc } = await openPage('u4.md');
         await clickText(wb, frame, 'Line one', 0);
@@ -157,6 +156,7 @@ suite('Editor changes from outside and one undo, live (e2e)', function () {
         assert.ok(await menuEntry(wb, 'Edit', 'Undo'), 'the Edit menu has Undo');
         assert.ok(await holds(doc, SOURCE), `Edit › Undo took the typing back: ${JSON.stringify(doc.getText())}`);
         await until(async () => (!(await pageText(frame)).includes('QLine') ? true : undefined), 5000);
+        assert.strictEqual(await frameHint(frame), null, 'the page\'s own typing, taken back: no hint');
         await replaceInTextEditor(doc, vscode.ViewColumn.Two, 'alpha', 'omega');
         const [page] = await waitFrames(wb, 1);
         await until(async () => ((await pageText(page)).includes('omega') ? true : undefined), 5000);
@@ -164,7 +164,11 @@ suite('Editor changes from outside and one undo, live (e2e)', function () {
         assert.ok(await menuEntry(wb, 'Edit', 'Undo'));
         assert.ok(await holds(doc, SOURCE), `Edit › Undo took the replace back: ${JSON.stringify(doc.getText())}`);
         await delay(500);
-        note('4.afterMenuUndo', { hint: await frameHint(page), page: await pageText(page) });
+        const afterMenu = { hint: await frameHint(page), page: await pageText(page) };
+        note('4.afterMenuUndo', afterMenu);
+        // Daniel 2026-12-06: the menu's undo stays VS Code's plain one — the menu holds the keyboard, so no hint is shown.
+        assert.strictEqual(afterMenu.hint, null, 'another writer\'s replace taken back from the menu: no hint (the menu has the keyboard)');
+        assert.ok(afterMenu.page.includes('alpha') && !afterMenu.page.includes('omega'), afterMenu.page);
         await closeAll();
     });
 
@@ -185,6 +189,41 @@ suite('Editor changes from outside and one undo, live (e2e)', function () {
         assert.deepStrictEqual(told, { text: `Changed outside the editor — ${UNDO} undoes`, tone: 'neutral' });
         await undoKey();
         assert.ok(await holds(doc, SOURCE), `Ctrl+Z took the change back: ${JSON.stringify(doc.getText())}`);
+        await closeAll();
+    });
+
+    test('S2: two changes from outside, Ctrl+Z twice quickly: both undone; held down over three, all three', async function () {
+        this.timeout(120000);
+        const { uri, frame, doc } = await openPage('u8.md');
+        const write = async (from: string, to: string) => {
+            const at = doc.getText().indexOf(from);
+            const edit = new vscode.WorkspaceEdit();
+            edit.replace(uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + from.length)), to);
+            assert.ok(await vscode.workspace.applyEdit(edit));
+        };
+        await clickText(wb, frame, 'Line two', 2);
+        await write('one alpha', 'one omega');
+        await write('two alpha', 'two omega');
+        await until(async () => ((await pageText(frame)).includes('two omega') ? true : undefined), 5000);
+        await delay(300);
+        await undoKey();
+        await undoKey();
+        assert.ok(await holds(doc, SOURCE), `both undone: ${JSON.stringify(doc.getText())}`);
+        await delay(600);
+        await write('Line one', 'Line 1');
+        await write('Line two', 'Line 2');
+        await write('again', 'once more');
+        await until(async () => ((await pageText(frame)).includes('once more') ? true : undefined), 5000);
+        await delay(300);
+        // Held down: the key's repeats, quicker than the answers.
+        await wb.page.keyboard.down(MOD);
+        for (let i = 0; i < 3; i++) {
+            await wb.page.keyboard.press('z');
+            await delay(30);
+        }
+        await wb.page.keyboard.up(MOD);
+        assert.ok(await holds(doc, SOURCE), `all three undone: ${JSON.stringify(doc.getText())}`);
+        note('S2.page', await pageText(frame));
         await closeAll();
     });
 

@@ -390,7 +390,8 @@ made it — your typing, a Replace All in the search view, another extension —
 `Ctrl+Shift+Z` (`Cmd+Shift+Z`, `Ctrl+Y` on Windows) brings it back. A change from outside
 taken back or brought again puts the caret at the change and says so; one that comes while
 you are in the editor and changes what is on screen says *Changed outside the editor —
-Ctrl+Z undoes*.
+Ctrl+Z undoes*. **Edit › Undo** in the menu bar stays VS Code's own undo: it says nothing and
+takes your typing back in smaller pieces.
 
 ### What is edited in place
 
