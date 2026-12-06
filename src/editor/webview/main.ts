@@ -42,7 +42,7 @@ import { PropertiesView } from './properties';
 import { lensPlugin, lensVerbsAt, setLensesTransaction } from './lenses';
 import { linkClickPlugin } from './links';
 import { objectToolbarPlugin } from './objectToolbar';
-import { editorPlugins } from './plugins';
+import { HistoryCommands, editorPlugins } from './plugins';
 import { sortFootnotesCommand } from './footnotes';
 import { resyncTransaction } from './resync';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
@@ -322,7 +322,7 @@ const port: EditorPort = {
         // receives exactly the lines the panel changed.
         view.dispatch(closeHistory(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, src })));
     },
-    history: kind => (view ? (kind === 'undo' ? undo : redo)(view.state, view.dispatch) : false),
+    history: kind => (view ? historyCommands[kind](view.state, view.dispatch, view) : false),
     hint: (text, near) => {
         if (view) {
             showHint(view, text, 'neutral', near);
@@ -1102,12 +1102,21 @@ function showDiagnostics(version: number, items: Extract<HostMessage, { type: 'd
     view.dispatch(setDiagnosticsTransaction(view.state, pageMap(view.state.doc), items));
 }
 
+/**
+ * What undoes and redoes in the page — the keys, the browser's own undo
+ * (`beforeinput`), the properties panel: one place for all of them.
+ */
+const historyCommands: HistoryCommands = {
+    undo: (state, dispatch) => undo(state, dispatch),
+    redo: (state, dispatch) => redo(state, dispatch),
+};
+
 const plugins = [
     // First of all: on a read-only page typing, paste, drop and cut are refused before anything else sees them.
     readOnlyPlugin(() => pageLock),
     // First, before the editor's keymaps: while its list is open, Enter, Tab and the arrows are the list's.
     completionPlugin(languagePort),
-    ...editorPlugins(),
+    ...editorPlugins(undefined, historyCommands),
     pendingRangePlugin(),
     linkClickPlugin(href => port.openLink(href)),
     toolbarPlugin({

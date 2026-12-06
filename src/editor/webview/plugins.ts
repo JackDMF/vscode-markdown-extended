@@ -81,12 +81,24 @@ function markBindings(): Record<string, Command> {
     return bindings;
 }
 
-function markdownKeymap(): Plugin {
+/**
+ * What undoes and what redoes in the page: ProseMirror's history by default;
+ * the page passes its own (`main.ts`), which decides whether a step is the
+ * page's to take back or VS Code's.
+ */
+export interface HistoryCommands {
+    undo: Command;
+    redo: Command;
+}
+
+const PAGE_HISTORY: HistoryCommands = { undo, redo };
+
+function markdownKeymap(commands: HistoryCommands): Plugin {
     const item = nodes.list_item;
     return keymap({
         // The binding the undo hints name (`keys.ts`): the key a hint offers is this one.
-        [UNDO_BINDING]: undo,
-        ...Object.fromEntries(REDO_BINDINGS.map(binding => [binding, redo])),
+        [UNDO_BINDING]: commands.undo,
+        ...Object.fromEntries(REDO_BINDINGS.map(binding => [binding, commands.redo])),
         // Backspace right after an input rule fired gives back what was typed.
         'Backspace': undoInputRule,
         // By mark type, written with the delimiter of the row's mark that names
@@ -120,6 +132,30 @@ function markdownKeymap(): Plugin {
  * no-op). Only for a key on the editable text itself, and not while an IME
  * composes: a field inside a node view keeps its own selection.
  */
+/**
+ * The browser's own undo and redo (`beforeinput` with `historyUndo` or
+ * `historyRedo`: a native Edit menu, `execCommand('undo')`) take the same
+ * commands as the keys. Before ProseMirror's history plugin, which would
+ * undo its own step whatever the page decides.
+ */
+function historyInput(commands: HistoryCommands): Plugin {
+    return new Plugin({
+        props: {
+            handleDOMEvents: {
+                beforeinput(view, event) {
+                    const command = event.inputType === 'historyUndo' ? commands.undo : event.inputType === 'historyRedo' ? commands.redo : null;
+                    if (command === null || !view.editable) {
+                        return false;
+                    }
+                    event.preventDefault();
+                    command(view.state, view.dispatch, view);
+                    return true;
+                },
+            },
+        },
+    });
+}
+
 export function domSelectionFirst(): Plugin {
     return new Plugin({
         props: {
@@ -139,8 +175,10 @@ export function domSelectionFirst(): Plugin {
  * Every plugin the editor state is built with, in the order they must run.
  * `wikiEmbeds` says whether the host's engine reads wiki embeds: the page's
  * definition of it (`currentReadsWikiEmbeds`), unless a test says otherwise.
+ * `commands`: what the undo and redo keys run (ProseMirror's history unless
+ * the page passes its own).
  */
-export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds): Plugin[] {
+export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds, commands: HistoryCommands = PAGE_HISTORY): Plugin[] {
     const embedInput = wikiEmbedInputRules(wikiEmbeds);
     return [
         // First: every key below reads the selection the DOM shows.
@@ -164,10 +202,11 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         noteKeymap(),
         wrapperKeymap(),
         tableKeymap(),
-        markdownKeymap(),
+        markdownKeymap(commands),
         // Before the joins of `baseKeymap`, which would delete a source block beside the caret in one keystroke.
         sourceBlockKeymap(),
         keymap(baseKeymap),
+        historyInput(commands),
         history(),
         dropCursor(),
         gapCursor(),
