@@ -333,6 +333,26 @@ suite('Editor host: one timeline with VS Code\'s undo (3A)', function () {
         assert.strictEqual(f.webview.last().version, f.document.version);
     });
 
+    test('S2: held down, a press made on the first answer still runs after the second answer was posted', async () => {
+        f = await open();
+        await writeOutside(f, 'alpha', 'omega');
+        await writeOutside(f, 'two', 'deux');
+        await writeOutside(f, 'one', 'uno');
+        await settle(f);
+        const posted = f.webview.documents().length;
+        const base = f.webview.last().version;
+        // The key repeat overlaps the answers: two presses on the document shown, both answered…
+        f.webview.send({ type: 'history', kind: 'undo', steps: 1, baseVersion: base });
+        f.webview.send({ type: 'history', kind: 'undo', steps: 1, baseVersion: base });
+        await settle(f);
+        const answers = f.webview.documents().slice(posted);
+        assert.strictEqual(answers.length, 2, 'one answer to each press');
+        // …and the third pressed once the first answer arrived, reaching the host after the second was posted.
+        await history(f, 'undo', 1, undefined, answers[0].version);
+        assert.strictEqual(f.document.getText(), SOURCE, 'all three presses ran');
+        assert.strictEqual(f.webview.last().version, f.document.version);
+    });
+
     test('S2: a press made before another writer\'s change was shown is still dropped', async () => {
         f = await open();
         await writeOutside(f, 'alpha', 'omega');

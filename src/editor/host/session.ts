@@ -340,9 +340,11 @@ export class VisualEditorSession implements vscode.Disposable {
     /**
      * Versions the page may still press Ctrl+Z or the redo key against: each
      * document posted as the answer to one of its presses adds the version
-     * that press was made on. A key held down, or pressed twice quickly, sends
-     * the next press before that answer arrives — it means "the latest change"
-     * as in a text editor, and runs. Any other document clears them.
+     * that press was made on and the one it replaced, and keeps those added
+     * before — each document whose only successors are answers to presses. A
+     * key held down, or pressed twice quickly, sends the next press before
+     * the answers arrive — it means "the latest change" as in a text editor,
+     * and runs. Any other document clears them.
      */
     private readonly pressBases = new Set<number>();
     /**
@@ -1545,13 +1547,20 @@ export class VisualEditorSession implements vscode.Disposable {
             } finally {
                 this.historyRunning = false;
             }
-            if (this.document.getText() !== this.webviewText) {
+            const made = this.document.getText();
+            if (made !== this.webviewText) {
                 const foreign = this.historyForeign;
                 this.changeCause = foreign ? 'outside' : kind;
+                // Still open once this answer is posted: the document it replaces, and those pressed on before it.
+                const pressable = [...this.pressBases, this.postedVersion, baseVersion];
                 await this.post();
-                if (!foreign) {
-                    // The answer to this press: one pressed on top of it, before it arrives, goes on from here.
-                    this.pressBases.add(baseVersion);
+                // Only an answer that is the press's alone: one holding another writer's change, come while it was
+                // posted, is not, and a press made before it must not take that change back.
+                if (!foreign && this.webviewText === made) {
+                    // The answer to this press: one pressed on top of any of them, before it arrives, goes on from here.
+                    for (const version of pressable) {
+                        this.pressBases.add(version);
+                    }
                 }
             }
             return;
