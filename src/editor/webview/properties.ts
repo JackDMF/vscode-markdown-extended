@@ -860,11 +860,11 @@ export class PropertiesView implements NodeView, SourceEditor {
             return;
         }
         const focused = area.ownerDocument.activeElement === area;
-        const typed = lostInBox(area.value, this.areaConfirmed, standing ? this.parts.body : null);
+        const lost = lostInBox(area.value, this.areaConfirmed, standing ? this.parts.body : null);
         this.closeSource(false, false);
         this.port.sourceChangedOutside({
             what: 'front matter',
-            typed,
+            ...lost,
             focused,
             pos: () => (standing ? this.getPos() : undefined),
             editor: this,
@@ -884,9 +884,9 @@ export class PropertiesView implements NodeView, SourceEditor {
             return;
         }
         const focused = area.ownerDocument.activeElement === area;
-        const typed = lostInBox(area.value, this.areaSource, null);
+        const lost = lostInBox(area.value, this.areaSource, null);
         this.closeSource(false, false);
-        this.port.sourceParsed({ typed, focused, editor: this });
+        this.port.sourceParsed({ ...lost, focused, editor: this });
     }
 
     private writeSource(value: string): void {
