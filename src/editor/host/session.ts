@@ -333,6 +333,18 @@ export class VisualEditorSession implements vscode.Disposable {
     private editDropped = false;
     /** VS Code's undo or redo runs for the page (`history`): the changes it makes are its own to post, not another writer's. */
     private historyRunning = false;
+    /** Which of the two runs while `historyRunning`: a change of another reason meanwhile is another writer's. */
+    private historyKind: HistoryKind = 'undo';
+    /** Another writer changed the document while VS Code's undo or redo ran for the page (`runHistory`). */
+    private historyForeign = false;
+    /**
+     * Versions the page may still press Ctrl+Z or the redo key against: each
+     * document posted as the answer to one of its presses adds the version
+     * that press was made on. A key held down, or pressed twice quickly, sends
+     * the next press before that answer arrives — it means "the latest change"
+     * as in a text editor, and runs. Any other document clears them.
+     */
+    private readonly pressBases = new Set<number>();
     /**
      * The page's own changes — its edits, the writes it asked for — as
      * fingerprints of the text before and after (`textPrint`), the last
@@ -1167,6 +1179,7 @@ export class VisualEditorSession implements vscode.Disposable {
 
     /** Parse the document as it is now and hand it to the webview, or say why it cannot be shown. */
     private async post(): Promise<void> {
+        this.pressBases.clear();
         let md: MarkdownIt;
         try {
             md = await this.host.engine();
@@ -1410,7 +1423,12 @@ export class VisualEditorSession implements vscode.Disposable {
         // Another writer's change: the caret was a position in the text before it.
         this.setCaret(undefined);
         if (this.historyRunning) {
-            // VS Code's undo for the page: `runHistory` posts what it made.
+            // VS Code's undo for the page: `runHistory` posts what it made. A change of another reason meanwhile is
+            // another writer's: `runHistory` stops, writes nothing over it and posts the document as it is.
+            const own = this.historyKind === 'undo' ? vscode.TextDocumentChangeReason.Undo : vscode.TextDocumentChangeReason.Redo;
+            if (reason !== own) {
+                this.historyForeign = true;
+            }
             return;
         }
         const cause: ChangeCause = reason === vscode.TextDocumentChangeReason.Undo ? 'undo'
@@ -1426,7 +1444,9 @@ export class VisualEditorSession implements vscode.Disposable {
             this.enqueue(async () => {
                 if (this.document.getText() !== this.webviewText) {
                     await this.post();
-                } else if (this.caretPosition === undefined && !this.broken) {
+                } else if (!this.broken) {
+                    // Also when the page reported its caret meanwhile: the change is in VS Code's history, above the
+                    // page's steps, and the page must hear of it (3A). The caret it reports again is the same one.
                     this.changeCause = null;
                     // The change came and went: no document is posted, and the
                     // page, whose caret did not move, would not report it again.
@@ -1492,7 +1512,17 @@ export class VisualEditorSession implements vscode.Disposable {
      * history to run.
      */
     private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string): Promise<void> {
-        if (this.broken || this.readOnly !== undefined || baseVersion !== this.postedVersion || (kind !== 'undo' && kind !== 'redo')) {
+        // A press made before the answer to the one before it arrived (`pressBases`) is VS Code's step, never the page's own.
+        const onShown = baseVersion === this.postedVersion || (typeof text !== 'string' && this.pressBases.has(baseVersion));
+        if (this.broken || !onShown || (kind !== 'undo' && kind !== 'redo')) {
+            return;
+        }
+        if (this.readOnly !== undefined) {
+            // Nothing is undone in a read-only document. A page that took a step of its own back already is shown
+            // the text again, as a refused edit is.
+            if (typeof text === 'string') {
+                await this.post();
+            }
             return;
         }
         if (this.document.getText() !== this.webviewText) {
@@ -1506,32 +1536,44 @@ export class VisualEditorSession implements vscode.Disposable {
             if (!active || count === 0) {
                 return;
             }
-            this.historyRunning = true;
+            this.startHistory(kind);
             try {
-                for (let i = 0; i < count && await this.runCommand(kind); i++) {
+                for (let i = 0; i < count && !this.historyForeign && await this.runCommand(kind); i++) {
                     // one of VS Code's steps
                 }
             } finally {
                 this.historyRunning = false;
             }
             if (this.document.getText() !== this.webviewText) {
-                this.changeCause = kind;
+                const foreign = this.historyForeign;
+                this.changeCause = foreign ? 'outside' : kind;
                 await this.post();
+                if (!foreign) {
+                    // The answer to this press: one pressed on top of it, before it arrives, goes on from here.
+                    this.pressBases.add(baseVersion);
+                }
             }
             return;
         }
         // The page shows `text` already: a change to it is the page's own coming back.
         this.webviewText = text;
         this.setCaret(undefined);
-        this.historyRunning = true;
+        this.startHistory(kind);
         try {
-            for (let i = 0; i < count && active && this.document.getText() !== text && await this.runCommand(kind); i++) {
+            for (let i = 0; i < count && active && !this.historyForeign && this.document.getText() !== text && await this.runCommand(kind); i++) {
                 // one of VS Code's steps
             }
         } finally {
             this.historyRunning = false;
         }
         const current = this.document.getText();
+        if (this.historyForeign && current !== text) {
+            // Another writer changed the file meanwhile: never written over. The page is shown the file as it is —
+            // a change it did not make, so its barrier and its hint — and Ctrl+Z goes on from there.
+            this.changeCause = 'outside';
+            await this.post();
+            return;
+        }
         if (current !== text) {
             // VS Code's steps were not the page's: the page's text is written, as any edit of its own.
             const replacement = minimalReplacement(current, text);
@@ -1548,6 +1590,13 @@ export class VisualEditorSession implements vscode.Disposable {
         }
         this.lenses.schedule();
         this.codeActions.invalidate();
+    }
+
+    /** VS Code's `kind` starts to run for the page: its own changes from here on are not posted, another writer's are watched for. */
+    private startHistory(kind: HistoryKind): void {
+        this.historyRunning = true;
+        this.historyKind = kind;
+        this.historyForeign = false;
     }
 
     /**

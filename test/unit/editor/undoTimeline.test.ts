@@ -273,6 +273,90 @@ suite('Editor host: one timeline with VS Code\'s undo (3A)', function () {
         assert.strictEqual(f.document.getText(), SOURCE.replace('alpha', 'omega'));
     });
 
+    test('B1: another writer changes the file while VS Code\'s redo runs for the page\'s step: nothing written over it, the page is shown it', async () => {
+        f = await open();
+        const posted = f.webview.documents().length;
+        // The page redid a step of its own; VS Code has nothing to redo, so the host waits for a change that never comes.
+        f.webview.send({ type: 'history', kind: 'redo', steps: 1, baseVersion: f.webview.last().version, text: SOURCE.replace('Line one', 'ALine one') });
+        await delay(60);
+        await writeOutside(f, 'two', 'deux');
+        await settle(f);
+        await delay(400);
+        await f.session.settled();
+        assert.ok(f.document.getText().includes('deux'), `the other writer's change stays: ${JSON.stringify(f.document.getText())}`);
+        assert.ok(!f.document.getText().includes('ALine'), 'the page\'s text was not written over it');
+        assert.ok(f.webview.documents().length > posted, 'the page is shown the file');
+        assert.strictEqual(f.webview.last().version, f.document.version);
+        assert.strictEqual(f.webview.last().history, undefined, 'another writer\'s change, not an undo');
+    });
+
+    test('B1: with more steps to run, VS Code\'s undo does not go on into another writer\'s change that came meanwhile', async () => {
+        f = await open();
+        f.webview.send({ type: 'history', kind: 'undo', steps: 2, baseVersion: f.webview.last().version, text: SOURCE.replace('Line one', 'ALine one') });
+        await delay(60);
+        await writeOutside(f, 'two', 'deux');
+        await delay(800);
+        await settle(f);
+        assert.ok(f.document.getText().includes('deux'), `not undone by the page's step: ${JSON.stringify(f.document.getText())}`);
+        assert.ok(!f.document.getText().includes('ALine'));
+        assert.strictEqual(f.webview.last().version, f.document.version);
+    });
+
+    test('N1: a step of the page\'s own on a read-only document is answered with the document, as a refused edit is', async () => {
+        const readOnly: ReadOnly = { reason: 'not-writable', openFile: false };
+        f = await open({ readOnlyOf: () => Promise.resolve(readOnly) });
+        const posted = f.webview.documents().length;
+        await history(f, 'undo', 1, SOURCE.replace('Line one', 'ALine one'));
+        assert.strictEqual(f.document.getText(), SOURCE);
+        assert.strictEqual(f.webview.documents().length, posted + 1, 'the page, which took its step back already, is shown the text again');
+    });
+
+    test('S2: Ctrl+Z pressed twice before the first answer arrives takes back two of VS Code\'s steps; held down, as many as pressed', async () => {
+        f = await open();
+        await writeOutside(f, 'alpha', 'omega');
+        await writeOutside(f, 'two', 'deux');
+        await writeOutside(f, 'one', 'uno');
+        await settle(f);
+        const base = f.webview.last().version;
+        // Two presses on the same document: the second before the answer to the first.
+        f.webview.send({ type: 'history', kind: 'undo', steps: 1, baseVersion: base });
+        f.webview.send({ type: 'history', kind: 'undo', steps: 1, baseVersion: base });
+        await settle(f);
+        assert.strictEqual(f.document.getText(), SOURCE.replace('alpha', 'omega'), 'both presses ran');
+        // Held: the redo key three times on the document the last answer posted, the next ones before their answers.
+        const again = f.webview.last().version;
+        for (let i = 0; i < 3; i++) {
+            f.webview.send({ type: 'history', kind: 'redo', steps: 1, baseVersion: again });
+        }
+        await settle(f);
+        assert.strictEqual(f.document.getText(), SOURCE.replace('alpha', 'omega').replace('two', 'deux').replace('one', 'uno'), 'two redone; the third finds nothing to redo');
+        assert.strictEqual(f.webview.last().version, f.document.version);
+    });
+
+    test('S2: a press made before another writer\'s change was shown is still dropped', async () => {
+        f = await open();
+        await writeOutside(f, 'alpha', 'omega');
+        await settle(f);
+        const base = f.webview.last().version;
+        await history(f, 'undo');
+        await writeOutside(f, 'two', 'deux');
+        await settle(f);
+        // Pressed against the document before the undo's answer, arriving after another writer's change was shown.
+        await history(f, 'undo', 1, undefined, base);
+        assert.ok(f.document.getText().includes('deux'), 'the change the press never saw is not undone by it');
+    });
+
+    test('N4: a change that came and went while the page reported its caret is still told (reportCaret)', async () => {
+        const fx = f = await open();
+        const reports = () => fx.webview.posted.filter(m => m.type === 'reportCaret').length;
+        const before = reports();
+        await writeOutside(f, 'alpha', 'omega');
+        await writeOutside(f, 'omega', 'alpha');
+        f.webview.send({ type: 'caret', baseVersion: f.webview.last().version, position: { line: 2, character: 3 } });
+        await settle(f);
+        assert.strictEqual(reports(), before + 1);
+    });
+
     test('a text\'s fingerprint is its length and a hash of its code units', () => {
         assert.strictEqual(textPrint('abc'), textPrint('abc'));
         assert.notStrictEqual(textPrint('abc'), textPrint('abd'));
