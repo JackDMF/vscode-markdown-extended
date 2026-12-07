@@ -1246,10 +1246,13 @@ scrolled so the key's line is in view. The fences are not in the box: they are w
 block front matter, and a box that could delete one would turn the YAML into a rule and a
 setext heading on the next parse. An emptied box leaves `---` twice. A `---` line typed *in*
 the box does end the front matter there, though, and only the host's parse can show what follows
-as the blocks it is. So every commit from the box — `Ctrl+Enter`, leaving it, a save — asks for
-that parse (`commitFrontMatter` with `fromSource`, which sets `reparseWanted` as a source block's
-commit does: at once, or in the save's own edit); a row's edit does not, as no row can end the
-front matter. Through 4.17.0 none did: the panel kept the whole text as its YAML until some other
+as the blocks it is. So a commit from the box — `Ctrl+Enter`, leaving it, a save — whose YAML
+holds such a line asks for that parse (`holdsFenceLine`, the parser's rule per line: up to three
+spaces, at least as many dashes as the opening fence, then white space only, or `...`;
+`commitFrontMatter` with `reparse`, which sets `reparseWanted` as a source block's commit does: at
+once, or in the save's own edit). Any other commit, and a row's edit, asks for none: a parse drops
+the edit still waiting in the delay, so typing right after leaving the box would be lost for a
+parse that changes nothing (Daniel, 2026-12-07). Through 4.17.0 no commit asked for it: the panel kept the whole text as its YAML until some other
 parse came, which then gave it the shortened YAML while the box stayed open with the whole text,
 and the next save wrote the rest a second time — or a change from outside elsewhere closed the box
 as unapplied and put that text, already in the file, on the clipboard. The panel now closes a box

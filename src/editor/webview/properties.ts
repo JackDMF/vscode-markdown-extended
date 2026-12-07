@@ -29,7 +29,7 @@ import { Node } from 'prosemirror-model';
 import { NodeView } from 'prosemirror-view';
 import {
     FrontMatterParts, KeyRef, Property, PropertiesRead, addItem, addProperty, eolOf, isDate, joinFrontMatter, readProperties,
-    removeItem, removeProperty, setBoolean, setText, splitFrontMatter,
+    holdsFenceLine, removeItem, removeProperty, setBoolean, setText, splitFrontMatter,
 } from '../frontMatter';
 import { CompletionListView } from './completionList';
 import { DeclaredControl, panelRole } from './focusPlace';
@@ -894,7 +894,8 @@ export class PropertiesView implements NodeView, SourceEditor {
         const text = value.replace(/\r\n?/g, '\n');
         const body = text.trim() === '' ? '' : text.replace(/\n/g, eol) + eol;
         if (body !== this.parts.body) {
-            this.write(body, true);
+            // A line that ends the front matter makes what follows blocks of their own: the host's parse shows them (#54).
+            this.write(body, holdsFenceLine(body, this.parts.open));
         }
     }
 
@@ -904,9 +905,9 @@ export class PropertiesView implements NodeView, SourceEditor {
      * The new YAML as the node's `src`: one transaction, one undo step. False
      * when nothing was written — no place, or a read-only page (#190), which
      * says why at the header — so that no caller says a change was made.
-     * `fromSource`: the source box's text, which asks for the host's parse.
+     * `reparse`: ask for the host's parse (the source box wrote a fence line).
      */
-    private write(body: string, fromSource = false): boolean {
+    private write(body: string, reparse = false): boolean {
         const pos = this.getPos();
         if (pos === undefined || this.port.refuseReadOnly?.(this.header)) {
             return false;
@@ -915,7 +916,7 @@ export class PropertiesView implements NodeView, SourceEditor {
         if (src !== this.node.attrs.src) {
             this.writing = true;
             try {
-                this.port.commitFrontMatter(pos, src, fromSource);
+                this.port.commitFrontMatter(pos, src, reparse);
             } finally {
                 this.writing = false;
             }

@@ -28,11 +28,13 @@ export interface EditorPort {
     showImages(container: HTMLElement): void;
     /**
      * Replace the front matter's `src` (the properties panel wrote its YAML in
-     * place, `properties.ts`). `fromSource`: written from the source box, whose
-     * text can end the front matter at a `---` line typed in it — the edit
-     * asks for the host's parse (`reparse`), as a source block's commit does.
+     * place, `properties.ts`). `reparse`: the source box wrote a line that
+     * ends the front matter (`holdsFenceLine`), so what follows it is blocks of
+     * their own — the edit asks for the host's parse, as a source block's
+     * commit does. Without such a line nothing asks for it, so typing sent
+     * right after is never dropped for a parse that changes nothing.
      */
-    commitFrontMatter(pos: number, src: string, fromSource?: boolean): void;
+    commitFrontMatter(pos: number, src: string, reparse?: boolean): void;
     /** The editor's own undo or redo, for a key pressed in the properties panel; false when there was nothing to undo. */
     history(kind: 'undo' | 'redo'): boolean;
     /** Say `text` in the caret hint, under `near`. */
@@ -187,7 +189,7 @@ export interface SourceEditor {
      * parse split. The properties' rows and YAML commit as before: front
      * matter ends at its closing line, and nothing is inserted before it. A
      * `---` line typed in the YAML box ends it earlier, though: that commit
-     * asks for the host's parse too (`commitFrontMatter`, `fromSource`), and
+     * asks for the host's parse too (`commitFrontMatter`, `reparse`), and
      * the parse closes the box on the shortened YAML (#54).
      */
     holdsUnapplied?(): boolean;

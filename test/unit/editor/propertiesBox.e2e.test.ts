@@ -4,7 +4,7 @@ import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { parseDocument, parsedDocumentToJSON } from '../../../src/editor/parse';
 import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
 import { WebviewMessage } from '../../../src/editor/protocol';
-import { closeEditorPage, delay, editCommand, EditorPage, MOD, EXTENSION_ID, openEditorPage, settle, shot } from './pageHarness';
+import { clickText, closeEditorPage, delay, editCommand, EditorPage, MOD, EXTENSION_ID, openEditorPage, settle, shot } from './pageHarness';
 import { contrastOf } from './refusals.e2e.test';
 import { DARK_MODERN, LIGHT_MODERN, applyTheme } from './themes';
 
@@ -215,6 +215,55 @@ suite('Editor properties: the source box and the page\'s own parse (e2e)', () =>
             assert.deepStrictEqual(await copied(), []);
         });
     }
+
+    for (const [how, commit] of [
+        ['a save', async () => save()],
+        ['Ctrl+Enter', async () => {
+            await page.keyboard.down(MOD);
+            await page.keyboard.press('Enter');
+            await page.keyboard.up(MOD);
+        }],
+        ['leaving the box', async () => {
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        }],
+    ] as const) {
+        test(`${how} on the box with no line that ends the front matter asks for no parse`, async function () {
+            this.timeout(30000);
+            if (!await open(FRONT)) {
+                this.skip();
+            }
+            await openYamlBox();
+            await page.keyboard.type('\nauthor: me\nnote: a --- b');
+            await commit();
+            await settle();
+            const last = (await edits()).pop();
+            assert.strictEqual(last?.text, FRONT.replace('tags: a\n', 'tags: a\nauthor: me\nnote: a --- b\n'));
+            assert.notStrictEqual(last.reparse, true, 'no fence line, no parse');
+        });
+    }
+
+    test('typing in the text right after leaving the box with no fence line is kept: no parse comes to drop it (review M-A)', async function () {
+        this.timeout(30000);
+        if (!await open(FRONT)) {
+            this.skip();
+        }
+        await openYamlBox();
+        await page.keyboard.type('\nauthor: me');
+        // The click into the text leaves the box (its blur commits it); the typing follows at once.
+        await clickText(page, 'Some text.');
+        await page.keyboard.press('End');
+        await page.keyboard.type(' XYZ');
+        // The host answers the commit as it does: with the parse, should the commit have asked for one —
+        // which would arrive while the typing still waits in the edit delay, and drop it.
+        const asked = (await edits()).find(e => e.reparse === true);
+        if (asked !== undefined) {
+            await showDocument(asked.text);
+        }
+        await settle();
+        const all = await edits();
+        assert.strictEqual(all[all.length - 1]?.text, '---\ntitle: Page\ntags: a\nauthor: me\n---\n\nSome text. XYZ\n', 'the typing is in the file');
+        assert.ok(all.every(e => e.reparse !== true), JSON.stringify(all.map(e => e.reparse)));
+    });
 
     test('a row\'s edit asks for no parse: a row cannot end the front matter', async function () {
         this.timeout(30000);

@@ -97,6 +97,21 @@ export function joinFrontMatter(parts: FrontMatterParts): string {
     return parts.open + parts.body + parts.close;
 }
 
+/**
+ * Whether `body`, the YAML between the fences, holds a line the parser takes
+ * for the front matter's end (`markdown-it-front-matter`, which the host's
+ * engine and the preview register): up to three spaces, at least as many
+ * dashes as the opening line (`open`) has, then white space only — or `...`,
+ * however indented, with nothing after it. Typed into the source box, such a
+ * line ends the front matter there, and what follows it is blocks of their
+ * own: only the host's parse can show them (#54).
+ */
+export function holdsFenceLine(body: string, open: string): boolean {
+    const dashes = Math.max(3, /^-*/.exec(open)?.[0].length ?? 0);
+    const closing = new RegExp(`^ {0,3}-{${dashes},}[ \\t]*$|^[ \\t]*\\.\\.\\.$`);
+    return body.split(/\r\n|\r|\n/).some(line => closing.test(line));
+}
+
 /** The properties the YAML holds, one per top-level key, in the file's order. */
 export function readProperties(body: string): PropertiesRead {
     const doc = parse(body);

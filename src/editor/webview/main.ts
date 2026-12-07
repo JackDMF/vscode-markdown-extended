@@ -320,7 +320,7 @@ const port: EditorPort = {
     sourceParsed: change => {
         closedByParse.push(change);
     },
-    commitFrontMatter: (pos, src, fromSource) => {
+    commitFrontMatter: (pos, src, reparse) => {
         if (!view) {
             return;
         }
@@ -333,10 +333,11 @@ const port: EditorPort = {
         // the removal. The serializer writes `src` as it stands, so the host
         // receives exactly the lines the panel changed.
         view.dispatch(closeHistory(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, src })));
-        // The YAML box's text can end the front matter at a `---` line typed in it (#54): only the host's parse
-        // shows what follows as the blocks it is, and closes a box a save left open over the shortened YAML
-        // before anything else comes. Asked as a source block's commit asks it: at once, or in the save's edit.
-        if (fromSource) {
+        // The YAML box wrote a line that ends the front matter (#54): only the host's parse shows what follows
+        // as the blocks it is, and closes a box a save left open over the shortened YAML before anything else
+        // comes. Asked as a source block's commit asks it: at once, or in the save's edit. Only then — a
+        // parse drops the edit still in the delay, typing made right after leaving the box.
+        if (reparse) {
             reparseWanted = true;
             if (!committingForSave) {
                 flush();
