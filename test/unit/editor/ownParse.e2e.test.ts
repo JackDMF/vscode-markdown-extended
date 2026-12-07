@@ -348,6 +348,37 @@ suite('Editor typing while the host parses the page\'s own text (e2e)', () => {
         assert.deepStrictEqual((await histories()).map(h => [h.kind, h.steps, h.text]), [['undo', 1, undefined]], 'VS Code\'s step: the page\'s steps no longer match the file');
     });
 
+    /** The same version posted again under another `seq`, as after an insertion refused with nothing written. */
+    const sameVersionNewSeq = async () => {
+        md ??= await buildEditorEngine(EXTENSION_ID, () => undefined);
+        await (editor as EditorPage).send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, PLAIN, {})), version, seq: 77, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
+        await delay(150);
+    };
+
+    test('the caret carries the seq of the document the page holds: the host tells two documents of one version apart by it', async function () {
+        this.timeout(30000);
+        if (!await open(PLAIN)) {
+            this.skip();
+        }
+        await sameVersionNewSeq();
+        await clickText(page, 'Second', 3);
+        await delay(250);
+        const caret = (await posted()).filter((m): m is Extract<WebviewMessage, { type: 'caret' }> => m.type === 'caret').pop();
+        assert.deepStrictEqual([caret?.baseVersion, caret?.baseSeq], [version, 77]);
+    });
+
+    test('a map answer carries the seq of the document the page holds', async function () {
+        this.timeout(30000);
+        if (!await open(PLAIN)) {
+            this.skip();
+        }
+        await sameVersionNewSeq();
+        await (editor as EditorPage).send({ type: 'map', id: 5, toSource: [3], toPage: [] });
+        await delay(100);
+        const mapped = (await posted()).filter((m): m is Extract<WebviewMessage, { type: 'mapped' }> => m.type === 'mapped').pop();
+        assert.deepStrictEqual([mapped?.id, mapped?.baseVersion, mapped?.baseSeq], [5, version, 77]);
+    });
+
     test('a document of another text while typing waits is still a change from outside: the typing is not kept, and the page says so', async function () {
         this.timeout(30000);
         if (!await open(PLAIN)) {

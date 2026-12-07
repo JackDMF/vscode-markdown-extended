@@ -8,6 +8,8 @@ export const CARET_DELAY_MS = 100;
 export interface CaretPort {
     /** The version of the document the page shows, `undefined` without one (the error state). */
     version(): number | undefined;
+    /** That document's `seq`, sent back with the caret (`baseSeq`); `undefined` from a host that sends none. */
+    seq?(): number | undefined;
     /** Whether an edit is waiting in the delay, or a save is committing its source boxes. */
     editPending(): boolean;
     /** The text the host holds for the page: the one it sent, or the last one sent to it. */
@@ -115,6 +117,7 @@ export class CaretReporter {
             return;
         }
         this.last = key;
-        this.port.post({ type: 'caret', baseVersion: version, position: caret, ...(selection === null ? {} : { selection }) });
+        const seq = this.port.seq?.();
+        this.port.post({ type: 'caret', baseVersion: version, ...(seq === undefined ? {} : { baseSeq: seq }), position: caret, ...(selection === null ? {} : { selection }) });
     }
 }

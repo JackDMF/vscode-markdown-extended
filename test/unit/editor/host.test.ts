@@ -2899,6 +2899,81 @@ suite('Editor host: what the page sends while its own text is parsed again', () 
         }
     });
 
+    /** An insertion the host refuses with nothing written: the same version posted again, under a new `seq`. */
+    async function refusedInPlace() {
+        const file = 'Intro paragraph.\n\n```js\nlet a = 1;\n';
+        const s = await open(file);
+        const md = await buildEditorEngine(EXTENSION_ID, () => undefined);
+        const result = insertBlockIn(s.uri, QUOTE);
+        const asked = await until(() => s.webview.posted.find((m): m is InsertBlockMessage => m.type === 'insertBlock'), 2000);
+        assert.ok(asked);
+        const { version: base, seq } = s.posted();
+        const { text, insert } = insertAsThePage(md, file, QUOTE, 1, asked.requestId);
+        s.webview.send({ type: 'edit', text, baseVersion: base, baseSeq: seq, reparse: true, insert });
+        s.webview.send({ type: 'blockInserted', requestId: asked.requestId, inserted: true });
+        assert.deepStrictEqual(await result, { inserted: false, reason: 'not-separate' });
+        await s.session.settled();
+        const after = s.posted();
+        assert.deepStrictEqual([after.version, s.document.getText()], [base, file], 'nothing written: the version as it was');
+        assert.notStrictEqual(after.seq, seq);
+        return { ...s, base, staleSeq: seq, freshSeq: after.seq };
+    }
+
+    test('blocks the host refuses with nothing written: a caret from the text with them is not taken, though the version is the same; one from the parse after is', async function () {
+        this.timeout(10000);
+        const s = await refusedInPlace();
+        try {
+            // Reported from the text with the blocks, before their refusal reached the page.
+            s.webview.send({ type: 'caret', baseVersion: s.base, baseSeq: s.staleSeq, position: { line: 4, character: 2 } });
+            await s.session.settled();
+            assert.strictEqual(s.session.caret, undefined, 'a caret in the text with the blocks is not taken');
+            s.webview.send({ type: 'caret', baseVersion: s.base, baseSeq: s.freshSeq, position: { line: 2, character: 3 } });
+            await s.session.settled();
+            assert.deepStrictEqual(s.session.caret, new vscode.Position(2, 3), 'one from the parse after is');
+        } finally {
+            s.close();
+        }
+    });
+
+    test('blocks the host refuses with nothing written: a map answer from the text with them is dropped; one from the parse after is taken', async function () {
+        this.timeout(10000);
+        const s = await refusedInPlace();
+        try {
+            const maps = () => s.webview.posted.filter((m): m is MapMessage => m.type === 'map');
+            const before = maps().length;
+            const stale = s.session.toSource(3);
+            const staleAsk = await until(() => maps()[before], 2000);
+            assert.ok(staleAsk);
+            s.webview.send({ type: 'mapped', id: staleAsk.id, baseVersion: s.base, baseSeq: s.staleSeq, toSource: [{ line: 4, character: 0, approximate: false }], toPage: [] });
+            assert.strictEqual(await stale, undefined, 'a map answer from the text with the blocks is dropped');
+            const fresh = s.session.toSource(3);
+            const freshAsk = await until(() => maps()[before + 1], 2000);
+            assert.ok(freshAsk);
+            s.webview.send({ type: 'mapped', id: freshAsk.id, baseVersion: s.base, baseSeq: s.freshSeq, toSource: [{ line: 0, character: 3, approximate: false }], toPage: [] });
+            assert.deepStrictEqual(await fresh, { position: new vscode.Position(0, 3), approximate: false });
+        } finally {
+            s.close();
+        }
+    });
+
+    test('blocks the host refuses with nothing written: a quick-fix question in the text with them is answered with nothing; one in the parse after is asked', async function () {
+        this.timeout(10000);
+        const s = await refusedInPlace();
+        try {
+            const ranges: (vscode.Range | null)[] = [];
+            (s.session as unknown as { codeActions: { quickFixes(id: number, range: vscode.Range | null): Promise<void> } }).codeActions.quickFixes = async (_id, range) => {
+                ranges.push(range);
+            };
+            const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } };
+            s.webview.send({ type: 'quickFixesFor', requestId: 1, baseVersion: s.base, baseSeq: s.staleSeq, range });
+            s.webview.send({ type: 'quickFixesFor', requestId: 2, baseVersion: s.base, baseSeq: s.freshSeq, range });
+            await s.session.settled();
+            assert.deepStrictEqual(ranges.map(r => r === null ? null : [r.start.line, r.start.character, r.end.line, r.end.character]), [null, [0, 0, 0, 5]]);
+        } finally {
+            s.close();
+        }
+    });
+
     test('blocks that stand alone: their parse is an echo, and typing the page sent behind them is written', async function () {
         this.timeout(10000);
         const file = 'Intro paragraph.\n\nLast paragraph.\n';

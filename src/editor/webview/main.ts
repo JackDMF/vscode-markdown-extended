@@ -151,6 +151,7 @@ function serialize(doc: Node): string {
  */
 const caretReporter = new CaretReporter({
     version: () => current?.version,
+    seq: () => current?.seq,
     editPending: () => editTimer !== undefined || committingForSave,
     hostText: () => hostText,
     measure: () => {
@@ -241,12 +242,13 @@ function answerMap(id: number, toSource: readonly number[] = [], toPage: readonl
         type: 'mapped',
         id,
         baseVersion: current.version,
+        ...baseSeq(),
         toSource: toSource.map(pos => map.sourcePositionOf(pos)),
         toPage: toPage.map(position => map.pagePositionOf(position)),
     });
 }
 
-/** The `seq` of the document the page holds, for what it writes against it (`edit`, `history`). */
+/** The `seq` of the document the page holds, for what it writes or reports against it (`edit`, `history`, `mapped`, `caret`, `quickFixesFor`). */
 function baseSeq(): { baseSeq?: number } {
     return current?.seq === undefined ? {} : { baseSeq: current.seq };
 }
@@ -1128,6 +1130,7 @@ let acceptOnEnter: AcceptOnEnter = 'on';
  */
 const languagePort = {
     version: () => current?.version,
+    seq: () => current?.seq,
     flush: () => flush(),
     map: () => (view && current ? pageMap(view.state.doc) : undefined),
     post,

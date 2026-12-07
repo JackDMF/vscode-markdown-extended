@@ -503,19 +503,22 @@ export type WebviewMessage =
      * the document holds another text. `selection` (since 4.12.0) is the
      * selection's two ends, `active` the caret, for a non-empty text selection
      * whose ends both map exactly (`selectionOf`); absent otherwise.
+     * `baseSeq`, as for `edit`.
      */
-    | { type: 'caret'; baseVersion: number; position: SourcePosition | null; selection?: SourceSelection }
+    | { type: 'caret'; baseVersion: number; baseSeq?: number; position: SourcePosition | null; selection?: SourceSelection }
     /**
      * The answer to `map`: one entry per position asked, in order, `null` for
      * one that is none. `baseVersion` is the document the page shows, `-1`
      * without one; sent after the page's pending edit. The host takes it in
      * its queue, behind that edit, and only for the document it last posted
      * while the document holds the page's text — any other answer is dropped.
+     * `baseSeq`, as for `edit`.
      */
     | {
         type: 'mapped';
         id: number;
         baseVersion: number;
+        baseSeq?: number;
         toSource: (MappedSourcePosition | null)[];
         toPage: (MappedPagePosition | null)[];
     }
@@ -549,8 +552,8 @@ export type WebviewMessage =
      * extension once the edit has been applied.
      */
     | { type: 'blockInserted'; requestId: number; inserted: boolean; reason?: InsertRefusal }
-    /** The quick fixes for a diagnostic's source `range`, in the text of `baseVersion`; answered with `quickFixes`. */
-    | { type: 'quickFixesFor'; requestId: number; baseVersion: number; range: SourceRange }
+    /** The quick fixes for a diagnostic's source `range`, in the text of `baseVersion` (`baseSeq`, as for `edit`); answered with `quickFixes`. */
+    | { type: 'quickFixesFor'; requestId: number; baseVersion: number; baseSeq?: number; range: SourceRange }
     /** Ask the hover providers at `position` (the pointer, rested), in the text of `baseVersion`; answered with `hoverResult`. */
     | { type: 'hover'; requestId: number; baseVersion: number; position: SourcePosition }
     /** Run the command link `id` of the last `hoverResult` — one the hover was trusted to run. */

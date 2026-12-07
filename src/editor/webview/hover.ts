@@ -40,6 +40,8 @@ const ON_TEXT_SLACK = 12;
 
 export interface HoverPort {
     version(): number | undefined;
+    /** The `seq` of that document, sent back with what is asked of it (`baseSeq`); `undefined` from a host that sends none. */
+    seq?(): number | undefined;
     flush(): void;
     map(): PositionMap | undefined;
     post(message: WebviewMessage): void;
@@ -312,6 +314,7 @@ class PointerCard implements PluginView {
         if (version === undefined || completionOpen(this.view) || this.view.composing) {
             return;
         }
+        const seq = this.port.seq?.();
         const probe = this.probe(x, y);
         if (probe === null) {
             return;
@@ -363,7 +366,7 @@ class PointerCard implements PluginView {
             }
             const requestId = ++this.seq;
             next.fixRequests.set(requestId, index);
-            this.port.post({ type: 'quickFixesFor', requestId, baseVersion: version, range });
+            this.port.post({ type: 'quickFixesFor', requestId, baseVersion: version, ...(seq === undefined ? {} : { baseSeq: seq }), range });
         });
         if (probe.onText) {
             const position = this.port.map()?.sourcePositionOf(probe.pos);

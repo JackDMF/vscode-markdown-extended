@@ -588,7 +588,7 @@ export class VisualEditorSession implements vscode.Disposable {
         if (settle === undefined) {
             return;
         }
-        const current = !this.broken && this.heldBases.has(answer.baseVersion) && this.document.getText() === this.webviewText;
+        const current = !this.broken && this.holdsBase(answer.baseVersion, answer.baseSeq) && this.document.getText() === this.webviewText;
         const complete = Array.isArray(answer.toSource) && Array.isArray(answer.toPage);
         settle(current && complete ? answer : undefined);
     }
@@ -830,7 +830,7 @@ export class VisualEditorSession implements vscode.Disposable {
             case 'caret':
                 // In the queue, behind the edit the page sent before it: the
                 // position is in the text that edit leaves.
-                this.enqueue(async () => this.takeCaret(msg.baseVersion, msg.position, msg.selection));
+                this.enqueue(async () => this.takeCaret(msg.baseVersion, msg.position, msg.selection, msg.baseSeq));
                 break;
             case 'mapped':
                 // Behind the edit the page flushed before answering, likewise.
@@ -857,7 +857,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 // another document is answered with nothing.
                 this.enqueue(async () => {
                     const r = msg.range;
-                    const range = this.heldBases.has(msg.baseVersion) && !this.broken && validRange(r)
+                    const range = this.holdsBase(msg.baseVersion, msg.baseSeq) && !this.broken && validRange(r)
                         ? new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character)
                         : null;
                     void this.codeActions.quickFixes(msg.requestId, range);
@@ -1074,8 +1074,8 @@ export class VisualEditorSession implements vscode.Disposable {
      * and while the document holds the page's text; any other is stale and
      * dropped, and the page reports again after the document it is sent.
      */
-    private takeCaret(baseVersion: number, position: SourcePosition | null, selection?: SourceSelection): void {
-        if (this.broken || !this.heldBases.has(baseVersion) || this.document.getText() !== this.webviewText) {
+    private takeCaret(baseVersion: number, position: SourcePosition | null, selection?: SourceSelection, baseSeq?: number): void {
+        if (this.broken || !this.holdsBase(baseVersion, baseSeq) || this.document.getText() !== this.webviewText) {
             return;
         }
         if (!validPosition(position)) {
