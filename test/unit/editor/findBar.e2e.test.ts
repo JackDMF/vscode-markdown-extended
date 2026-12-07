@@ -247,6 +247,27 @@ suite('Editor find bar (e2e)', () => {
         assert.strictEqual(at.whole, 0);
     });
 
+    test('a source block with no rendering shows its source, and its source is what is found and framed', async function () {
+        this.timeout(30000);
+        await open(this);
+        md ??= await buildEditorEngine(EXTENSION_ID, () => undefined);
+        // As the page gets a block no token renders: its html empty, its source shown as source.
+        const json = parsedDocumentToJSON(parseDocument(md, FIND_DOC, {}));
+        const raw = (json.doc.content as { type: string; attrs: Record<string, unknown> }[]).find(n => n.type === 'raw_block');
+        assert.ok(raw, 'the fixture has a source block');
+        raw.attrs.html = '';
+        version++;
+        await (editor as EditorPage).send({ type: 'document', json, version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
+        await delay(200);
+        assert.ok((await page.$eval('.mep-raw-block', el => el.textContent ?? '')).includes('<div>'), 'the source shown');
+        await clickText(page, 'Lektion');
+        await findKeys();
+        await replaceQuery('<div>');
+        assert.strictEqual((await bar()).count, '1 of 1', 'found in the source it shows');
+        const at = await atomFrame('.mep-raw-block');
+        assert.ok(at.frame && at.holder && at.frame.width < at.holder.width / 3, JSON.stringify(at));
+    });
+
     test('a tall source block: each step frames the next word in it and brings that word into view, never the block\'s top; Esc puts the caret right after the block', async function () {
         this.timeout(40000);
         const lines = Array.from({ length: 90 }, (_, i) => `<p>Zeile ${i + 1}${i % 30 === 10 ? ' mit Jehova' : ''}</p>`);
