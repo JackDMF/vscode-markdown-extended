@@ -1,11 +1,15 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as puppeteer from 'puppeteer';
 import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { judgeInsertion } from '../../../src/editor/host/insertCheck';
 import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
 import { parseDocument, parsedDocumentToJSON } from '../../../src/editor/parse';
 import { WebviewMessage } from '../../../src/editor/protocol';
-import { EditMessage, EditorPage, EXTENSION_ID, MOD, clickText, closeEditorPage, delay, openEditorPage, settle } from './pageHarness';
+import { EditMessage, EditorPage, EXTENSION_ID, MOD, SHOTS_DIR, clickText, closeEditorPage, delay, openEditorPage, settle } from './pageHarness';
+import { contrastOf } from './refusals.e2e.test';
+import { DARK_MODERN, LIGHT_MODERN, Theme, applyTheme } from './themes';
 
 type History = Extract<WebviewMessage, { type: 'history' }>;
 type CopyText = Extract<WebviewMessage, { type: 'copyText' }>;
@@ -14,6 +18,7 @@ const RAW = 'First.\n\n<div>raw</div>\n\nLast.\n';
 const FRONT = '---\ntitle: Page\ntags: a\n---\n\nSome text.\n';
 const PLAIN = 'Intro paragraph.\n\nSecond paragraph here.\n\nLast paragraph.\n';
 const TYPING_LOST = 'Your last typing wasn\'t kept — the file changed outside the editor at the same moment.';
+const TYPING_LOST_WITH_REFUSED = 'Your last typing wasn\'t kept — a block another extension inserted was refused at the same moment.';
 
 /**
  * Typing while the host parses the page's own text: a source box's commit, a
@@ -305,7 +310,7 @@ suite('Editor typing while the host parses the page\'s own text (e2e)', () => {
         await (editor as EditorPage).send({ type: 'insertBlockRefused', requestId: 1, reason: 'not-separate' });
         await showDocument(verdict.text as string);
         assert.ok(!(await text()).includes('XYZ'), 'the page shows the file');
-        assert.deepStrictEqual(await hint(), { text: TYPING_LOST, tone: 'refusal', shown: true });
+        assert.deepStrictEqual(await hint(), { text: TYPING_LOST_WITH_REFUSED, tone: 'refusal', shown: true });
         await undoKey();
         assert.deepStrictEqual((await histories()).map(h => [h.kind, h.steps, h.text]), [['undo', 1, undefined]], 'VS Code\'s step: the page\'s steps no longer match the file');
     });
@@ -320,4 +325,95 @@ suite('Editor typing while the host parses the page\'s own text (e2e)', () => {
         assert.ok(!(await text()).includes('XYZ'));
         assert.deepStrictEqual(await hint(), { text: TYPING_LOST, tone: 'refusal', shown: true });
     });
+});
+
+/**
+ * The hint for typing lost to a refused insertion, in Dark Modern and Light
+ * Modern at 380 px: readable (text at least 4.5:1 on the hint's own surface),
+ * inside the window and not cut off. With `MEP_SHOTS_DIR` each is saved.
+ */
+suite('Editor typing while the host parses the page\'s own text: the hint in themes, narrow (e2e)', () => {
+    const slug = (theme: Theme) => theme.name.toLowerCase().replace(/\s+/g, '-');
+    const WIDTH = 380;
+    const HEIGHT = 420;
+    for (const theme of [DARK_MODERN, LIGHT_MODERN]) {
+        test(`${theme.name} at ${WIDTH} px: typing lost to a refused block, said readably and whole`, async function () {
+            this.timeout(40000);
+            const editor = await openEditorPage({ width: WIDTH, height: HEIGHT, styles: ['markdown-extended.css'] });
+            if (!editor) {
+                this.skip();
+            }
+            const page = (editor as EditorPage).page;
+            try {
+                await applyTheme(page, theme);
+                const md = await buildEditorEngine(EXTENSION_ID, () => undefined);
+                const SOURCE = 'Intro paragraph.\n\n```js\nlet a = 1;\n';
+                let version = 0;
+                const send = async (text: string) => {
+                    version++;
+                    await (editor as EditorPage).send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, text, {})), version, seq: version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
+                    await delay(150);
+                };
+                await send(SOURCE);
+                await page.waitForSelector('.ProseMirror');
+                await clickText(page, 'let a', 3);
+                await (editor as EditorPage).send({ type: 'insertBlock', requestId: 1, src: '> Quoted.', focus: false });
+                await page.waitForFunction(() => (window as unknown as { posted: { type: string }[] }).posted.some(m => m.type === 'blockInserted'), { timeout: 2000 });
+                await clickText(page, 'Intro');
+                await page.keyboard.type('XYZ');
+                const inserted = (await (editor as EditorPage).posted()).filter((m): m is EditMessage => m.type === 'edit' && m.insert !== undefined).pop();
+                assert.ok(inserted?.insert, 'the insertion went to the host');
+                const verdict = judgeInsertion(md, inserted.text, inserted.insert);
+                assert.strictEqual(verdict.refused, 'not-separate');
+                await (editor as EditorPage).send({ type: 'insertBlockRefused', requestId: 1, reason: 'not-separate' });
+                await send(verdict.text as string);
+                await page.waitForSelector('.mep-hint:not([hidden])', { timeout: 2000 });
+                await delay(250);
+                const m = await page.$eval('.mep-hint', el => {
+                    const parse = (c: string): number[] => {
+                        const x = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c);
+                        return x ? [Number(x[1]), Number(x[2]), Number(x[3]), x[4] === undefined ? 1 : Number(x[4])] : [0, 0, 0, 0];
+                    };
+                    const layers: number[][] = [];
+                    for (let p: Element | null = el; p; p = p.parentElement) {
+                        const layer = parse(getComputedStyle(p).backgroundColor);
+                        if (layer[3] > 0) {
+                            layers.push(layer);
+                        }
+                        if (layer[3] >= 1) {
+                            break;
+                        }
+                    }
+                    let rgb = [255, 255, 255];
+                    for (const [r, g, b, a] of layers.reverse()) {
+                        rgb = [r * a + rgb[0] * (1 - a), g * a + rgb[1] * (1 - a), b * a + rgb[2] * (1 - a)];
+                    }
+                    const box = el.getBoundingClientRect();
+                    const line = parseFloat(getComputedStyle(el).lineHeight);
+                    return {
+                        text: el.textContent ?? '', colour: getComputedStyle(el).color, back: `rgb(${rgb.map(v => Math.round(v)).join(', ')})`,
+                        left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: window.innerWidth, height: window.innerHeight,
+                        cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+                        lines: Number.isFinite(line) && line > 0 ? Math.round(el.clientHeight / line) : undefined,
+                    };
+                });
+                const contrast = Number(contrastOf(m.colour, m.back).toFixed(2));
+                const name = `own-parse-refused-${slug(theme)}-${WIDTH}`;
+                console.log(`      ${name}: ${contrast}:1 (${m.colour} on ${m.back}), ${Math.round(m.left)}–${Math.round(m.right)} of ${m.width}, ${Math.round(m.top)}–${Math.round(m.bottom)} of ${m.height}, about ${m.lines} lines, cut ${m.cut}`);
+                if (SHOTS_DIR) {
+                    fs.mkdirSync(SHOTS_DIR, { recursive: true });
+                    const session = await page.createCDPSession();
+                    const { data } = await session.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1 } });
+                    fs.writeFileSync(path.join(SHOTS_DIR, `${name}.png`), Buffer.from(data, 'base64'));
+                }
+                assert.strictEqual(m.text, TYPING_LOST_WITH_REFUSED);
+                assert.ok(contrast >= 4.5, `${name}: ${contrast}:1 (${m.colour} on ${m.back})`);
+                assert.ok(m.left >= 0 && m.right <= m.width, `${name}: the hint stands in the window (${m.left}–${m.right} of ${m.width})`);
+                assert.ok(m.top >= 0 && m.bottom <= m.height, `${name}: the hint stands in the window (${m.top}–${m.bottom} of ${m.height})`);
+                assert.ok(!m.cut, `${name}: the hint's text is not cut off`);
+            } finally {
+                await (editor as EditorPage).close();
+            }
+        });
+    }
 });

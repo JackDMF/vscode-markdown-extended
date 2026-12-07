@@ -636,6 +636,9 @@ interface RefusedInsertion {
 /** Why the page took no block another extension inserted, where the host's parse would have read it into what is around it. */
 const NOT_SEPARATE_HINT = 'Block not inserted — it would not stand on its own here (for example, an open code fence would take it in).';
 
+/** Typing made while a block another extension inserted was on its way, and the host refused the block: neither reached the file (Daniel 2026-12-07). */
+const TYPING_LOST_WITH_REFUSED = 'Your last typing wasn\'t kept — a block another extension inserted was refused at the same moment.';
+
 /**
  * The `insertBlock` requests this page has answered, or that the host withdrew
  * before the page saw them (`insertBlockCancel`), by id: each is answered once,
@@ -1496,7 +1499,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
             shown.dispatch(shown.state.tr.setSelection(bookmark.map(resync.mapping).resolve(shown.state.doc)).setMeta('addToHistory', false));
             // Typing lost with the refusal says more than the refusal: the extension hears why its block was not written.
             if (typedSinceRefused) {
-                showRefusal(shown, TYPING_LOST);
+                showRefusal(shown, TYPING_LOST_WITH_REFUSED);
             } else if (say) {
                 showRefusal(shown, NOT_SEPARATE_HINT);
             }

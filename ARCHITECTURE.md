@@ -1611,8 +1611,9 @@ Where a safe merge is impossible the page says so: typing made while an insertio
 refused was on its way (`not-separate`, `error-state`) — the host's answer is the text
 without the blocks and without the typing, and an edit sent behind the inserting one is
 dropped, since the page computed it with the blocks in — is not kept, and the page shows
-the 3A refusal *Your last typing wasn't kept …* (instead of the block's refusal) and puts a
-barrier. A document of another text, or one that becomes read-only, is taken as before.
+*Your last typing wasn't kept — a block another extension inserted was refused at the same
+moment.* (refusal tone, instead of the block's refusal; the extension still hears
+`not-separate`) and puts a barrier. A document of another text, or one that becomes read-only, is taken as before.
 
 **Saving.** Ctrl+S anywhere in the page — the editor, a raw block's source textarea, the
 page background — is kept from VS Code: a capture-phase listener on the page's window
@@ -1739,8 +1740,10 @@ What the page says, in the caret hint, neutral, as every disappearance does:
   own steps says nothing, as ever.
 - *Your last typing wasn't kept — the file changed outside the editor at the same moment.*
   (refusal tone): typing still in the 250 ms delay when another writer's document arrived,
-  an edit the host dropped as stale (`editDropped`), or typing made while an insertion the
-  host refused was on its way (*Host and page*, above).
+  or an edit the host dropped as stale (`editDropped`).
+- *Your last typing wasn't kept — a block another extension inserted was refused at the same
+  moment.* (refusal tone): typing made while an insertion the host refused was on its way
+  (*Host and page*, above); it is said instead of the block's refusal.
 
 Whatever the page draws while it takes the document in — a source box it closed (#23), a
 field whose target went, an insertion it refused — takes precedence over these (`hintsDrawn`

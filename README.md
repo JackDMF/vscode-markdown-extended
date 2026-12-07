@@ -1036,7 +1036,8 @@ rather than a second heading, so the id and the anchor are never written twice.
   kept. Everything sent before stays: `Ctrl+Z` takes back the change from outside first,
   then your own steps, one edit at a time as the text editor would. Typing while the editor
   reads back its own change — an **Edit source** box applied, left or saved, a block another
-  extension inserted — is kept; only where that block is refused is it lost, with the same hint.
+  extension inserted — is kept; only where that block is refused is it lost, and a hint
+  says so.
 - An open **Edit source** box — a source block's, or the properties' YAML — closes when its
   block changes outside the editor: what you typed in it is not applied over the change but
   put on the clipboard, and a hint at the block says so. A change elsewhere in the file
