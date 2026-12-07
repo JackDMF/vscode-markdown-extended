@@ -2875,6 +2875,28 @@ suite('Editor host: what the page sends while its own text is parsed again', () 
         }
     });
 
+    test('a page loaded anew: its first document is no echo and has a seq of its own; what the page before it sent against the same version is dropped, what it sends is written', async function () {
+        this.timeout(10000);
+        const s = await open(FILE);
+        try {
+            const before = s.posted();
+            s.webview.send({ type: 'ready' });
+            await s.session.settled();
+            const reloaded = s.posted();
+            assert.strictEqual(reloaded.version, before.version, 'the same document');
+            assert.ok(typeof reloaded.seq === 'number' && typeof before.seq === 'number' && reloaded.seq > before.seq, `a seq of its own (${before.seq} → ${reloaded.seq})`);
+            assert.strictEqual(reloaded.echo, undefined, 'the page loaded anew held nothing: no echo');
+            s.webview.send({ type: 'edit', text: TYPED, baseVersion: before.version, baseSeq: before.seq });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), FILE, 'the page before the reload is gone: its edit is not written');
+            s.webview.send({ type: 'edit', text: TYPED, baseVersion: reloaded.version, baseSeq: reloaded.seq });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), TYPED);
+        } finally {
+            s.close();
+        }
+    });
+
     test('blocks the host refuses (not-separate) with nothing written: the parse of the text without them is no echo, and typing the page sent behind them — the blocks still in it — is not written, though the version is the same', async function () {
         this.timeout(10000);
         const file = 'Intro paragraph.\n\n```js\nlet a = 1;\n';

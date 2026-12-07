@@ -379,6 +379,26 @@ suite('Editor typing while the host parses the page\'s own text (e2e)', () => {
         assert.deepStrictEqual([mapped?.id, mapped?.baseVersion, mapped?.baseSeq], [5, version, 77]);
     });
 
+    test('an echo that makes the page read-only is taken in as before: the page shows the document, and asks for no parse', async function () {
+        this.timeout(30000);
+        if (!await open(PLAIN)) {
+            this.skip();
+        }
+        await typeAtEnd('Second', ' XYZ');
+        await stillInDelay('XYZ');
+        md ??= await buildEditorEngine(EXTENSION_ID, () => undefined);
+        version++;
+        await (editor as EditorPage).send({
+            type: 'document', json: parsedDocumentToJSON(parseDocument(md, PLAIN, {})), version, seq: version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE,
+            echo: true, readOnly: { reason: 'not-writable', openFile: false },
+        });
+        await delay(150);
+        await settle();
+        await delay(300);
+        assert.ok(!(await text()).includes('XYZ'), 'the page shows the read-only document');
+        assert.ok((await edits()).every(e => !e.text.includes('XYZ')), 'nothing asked of a document that cannot be written');
+    });
+
     test('a document of another text while typing waits is still a change from outside: the typing is not kept, and the page says so', async function () {
         this.timeout(30000);
         if (!await open(PLAIN)) {
