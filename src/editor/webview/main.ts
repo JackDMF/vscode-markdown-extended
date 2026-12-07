@@ -19,6 +19,7 @@ import type { Mappable } from 'prosemirror-transform';
 import { EditorView, NodeViewConstructor } from 'prosemirror-view';
 import type { ParsedDocumentJSON } from '../parse';
 import { PositionMap, SourcePosition, caretOf, createPositionMap, selectionOf } from '../positions';
+import type { SeedMode } from '../find';
 import type { AcceptOnEnter, CodeActionItem, ExportFormatName, HistoryCause, HistoryKind, HostMessage, InsertRefusal, InsertedBlocks, LensRow, LinkChoice, LinkedFile, WebviewMessage } from '../protocol';
 import { minimalReplacement } from '../minimalEdit';
 import { PRESERVE_SOURCE_META } from '../fidelity';
@@ -30,6 +31,7 @@ import { CaretReporter } from './caret';
 import { completionBeforeDocument, completionBeforeSave, completionDocumentShown, completionHeld, completionMessage, completionPlugin, completionSettingsChanged } from './completion';
 import { keepingLine, touchesNote } from './lane';
 import { diagnosticsPlugin, setDiagnosticsTransaction } from './diagnostics';
+import { findPlugin } from './find';
 import { focusPlace } from './focusPlace';
 import { announceHint, applyKey, dismissRefusal, hintsDrawn, redoKey, showChangeHint, showHint, showRefusal, undoKey } from './hint';
 import { hoverDocumentShown, hoverMessage, hoverPlugin } from './hover';
@@ -1095,6 +1097,28 @@ const sourceContext = () => ({
 /** VS Code's `editor.acceptSuggestionOnEnter` for Markdown, as the host last posted it (`completionSettings`); its default until then. */
 let acceptOnEnter: AcceptOnEnter = 'on';
 
+/** VS Code's `editor.find.seedSearchStringFromSelection`, as the host last posted it (`findSettings`); its default until then. */
+let findSeed: SeedMode = 'always';
+
+/** The rendered text of a source block or injected content, by its HTML: what the find bar searches in it (`find.ts`). */
+const atomTexts = new Map<string, string>();
+
+function atomText(node: Node): string {
+    const html = typeof node.attrs.html === 'string' ? node.attrs.html : '';
+    let text = atomTexts.get(html);
+    if (text === undefined) {
+        const holder = document.createElement('template');
+        holder.innerHTML = html;
+        holder.content.querySelectorAll('script, style, template').forEach(el => el.remove());
+        text = holder.content.textContent ?? '';
+        if (atomTexts.size >= 500) {
+            atomTexts.clear();
+        }
+        atomTexts.set(html, text);
+    }
+    return text;
+}
+
 /**
  * What completion and the pointer's card need from the page: the version of
  * the document shown, the pending edit sent first — every question they ask is
@@ -1267,6 +1291,8 @@ const plugins = [
         insertFiles: (uris, gesture) => askFiles({ type: 'insertFiles', uris }, files => insertLinkedFiles(files, gesture)),
         saveImage: saveBitmap,
     }, placeDrop),
+    // Last: its bar goes under the row, and Esc in the text closes it only when nothing inside the text took the key.
+    findPlugin({ atomText, seedMode: () => findSeed }),
 ];
 
 /** Room above the caret for the formatting row fixed at the top when ProseMirror scrolls the selection into view. */
@@ -1909,6 +1935,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             if (view) {
                 completionSettingsChanged(view);
             }
+            break;
+        case 'findSettings':
+            findSeed = msg.seed;
             break;
         case 'diagnostics':
             showDiagnostics(msg.version, msg.items);

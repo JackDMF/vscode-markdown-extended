@@ -609,6 +609,138 @@ img.mep-pending-range {
 .mep-menu-caret > .codicon { font-size: 14px; line-height: 1; }
 
 /* ------------------------------------------------------------------------- */
+/* The find bar (roadmap 2B): a second line of the header, under the row     */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Under the row, not floating at the top right as VS Code's widget does: the
+ * margin notes stand there. It shares the row's ground (Daniel, 2026-12-06), so
+ * the header reads as one surface of two lines; the field is VS Code's input,
+ * Match Case its option toggle. Open, the page keeps its line free too: the
+ * text moves down once, by that line, not on every key.
+ */
+.mep-editor { --mep-find-height: 31px; }
+.mep-editor.mep-find-open { --mep-head-height: calc(var(--mep-row-height) + var(--mep-find-height)); }
+.mep-find {
+    position: fixed;
+    top: var(--mep-row-height);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    height: var(--mep-find-height);
+    margin: 0;
+    padding: 0 8px;
+    overflow: hidden;
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: calc(var(--vscode-font-size, 13px) - 1px);
+    line-height: 20px;
+    color: var(--vscode-foreground, CanvasText);
+    background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background, Canvas));
+    border-bottom: 1px solid var(--mep-chrome-border);
+}
+.mep-find[hidden] { display: none; }
+.mep-find-field {
+    display: flex;
+    flex: 0 1 30ch;
+    align-items: center;
+    min-width: 6ch;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0 2px 0 6px;
+    color: var(--vscode-input-foreground, inherit);
+    background: var(--vscode-input-background, Canvas);
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px;
+}
+.mep-find-field:focus-within {
+    border-color: var(--vscode-focusBorder, Highlight);
+    outline: 1px solid var(--vscode-focusBorder, Highlight);
+    outline-offset: -1px;
+}
+.mep-find-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    outline: none;
+}
+.mep-find .mep-find-input:focus,
+.mep-find .mep-find-input:focus-visible { outline: none; }
+.mep-find-input::placeholder { color: var(--vscode-input-placeholderForeground, GrayText); }
+.mep-find-count { flex: none; min-width: 6.5ch; padding: 0 6px; white-space: nowrap; color: var(--vscode-foreground, CanvasText); }
+/* No results: muted, not red — nothing went wrong. */
+.mep-find-count.mep-find-none { color: var(--vscode-descriptionForeground, GrayText); }
+.mep-find-count-short { display: none; }
+.mep-find .mep-find-btn,
+.mep-find .mep-find-option { justify-content: center; width: 24px; padding: 0; }
+.mep-find .codicon { font-size: 16px; }
+/* Match Case stands beside the field; inside it only where the bar is narrowest (below). */
+.mep-find .mep-find-option-inside { display: none; width: 20px; height: 18px; margin-left: 2px; }
+.mep-find .mep-find-option-inside .codicon { font-size: 14px; }
+.mep-find-live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+/* Narrow: a shorter field and `3/12`; narrowest, Match Case goes inside the field. Previous, next and close never leave. */
+@media (max-width: 599px) {
+    .mep-find-field { flex-basis: 16ch; }
+    .mep-find-count { min-width: 0; }
+    .mep-find-count-full { display: none; }
+    .mep-find-count-short { display: inline; }
+}
+@media (max-width: 419px) {
+    .mep-find .mep-find-option-beside { display: none; }
+    .mep-find .mep-find-option-inside { display: inline-flex; }
+}
+
+/*
+ * The hits (style A, Daniel 2026-12-04, `search-hit-style/`): framed in the
+ * theme's text colour — no colour of the six marks, a pencil frame in the
+ * margin of a book, at least 5.8:1 on every highlight in Dark and Light Modern
+ * — square, the current one solid 2 px and the others dashed 1 px: the shape
+ * tells them apart, not a second colour. A border with a padding and a
+ * negative margin as wide, so the text does not move; a word whose pieces lie
+ * on both sides of a mark's edge draws the edges between them not at all
+ * (`mep-find-start` before the edge, `mep-find-end` after it), one box. High
+ * Contrast frames in its own border colours. A source block or injected
+ * content is framed whole, an admonition's title bar for a hit in its title.
+ */
+.ProseMirror .mep-find-hit {
+    border: 1px dashed var(--vscode-editor-foreground, CanvasText);
+    border-radius: 0;
+    padding: 1px;
+    margin-inline: -2px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.ProseMirror .mep-find-hit.mep-find-current { border: 2px solid var(--vscode-editor-foreground, CanvasText); padding: 0; }
+.vscode-high-contrast .ProseMirror .mep-find-hit { border-color: var(--vscode-contrastBorder, CanvasText); }
+.vscode-high-contrast .ProseMirror .mep-find-hit.mep-find-current { border-color: var(--vscode-contrastActiveBorder, CanvasText); }
+.ProseMirror .mep-find-hit.mep-find-start { border-right-width: 0; padding-right: 0; margin-right: 0; }
+.ProseMirror .mep-find-hit.mep-find-end { border-left-width: 0; padding-left: 0; margin-left: 0; }
+.ProseMirror .mep-find-block,
+.ProseMirror .admonition.mep-find-title > .admonition-title {
+    outline: 1px dashed var(--vscode-editor-foreground, CanvasText);
+    outline-offset: 2px;
+}
+.ProseMirror .mep-find-block.mep-find-block-current,
+.ProseMirror .admonition.mep-find-title-current > .admonition-title { outline: 2px solid var(--vscode-editor-foreground, CanvasText); }
+.vscode-high-contrast .ProseMirror :is(.mep-find-block, .admonition.mep-find-title > .admonition-title) { outline-color: var(--vscode-contrastBorder, CanvasText); }
+.vscode-high-contrast .ProseMirror :is(.mep-find-block.mep-find-block-current, .admonition.mep-find-title-current > .admonition-title) { outline-color: var(--vscode-contrastActiveBorder, CanvasText); }
+
+/* ------------------------------------------------------------------------- */
 /* Menus: the workbench's context menu                                       */
 /* ------------------------------------------------------------------------- */
 

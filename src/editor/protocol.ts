@@ -1,4 +1,5 @@
 import type { ExportFormatName } from '../services/exporter/formats';
+import type { SeedMode } from './find';
 import type { InlineEngineDefinition } from './inlineEngine';
 import type { ParsedDocumentJSON } from './parse';
 import type { MappedPagePosition, MappedSourcePosition, SourcePosition, SourceRange, SourceSelection } from './positions';
@@ -313,6 +314,14 @@ export type HostMessage =
      * default (`on`).
      */
     | { type: 'completionSettings'; acceptSuggestionOnEnter: AcceptOnEnter }
+    /**
+     * VS Code's `editor.find.seedSearchStringFromSelection`, read for Markdown:
+     * what Ctrl/Cmd+F takes into the find bar's field — the selection, or the
+     * word at the caret too (`always`), or nothing. Posted with
+     * `completionSettings`; until the first, the page takes VS Code's default
+     * (`always`).
+     */
+    | { type: 'findSettings'; seed: SeedMode }
     /**
      * The answer to `applyCompletion`, after the document it produced was
      * posted: where the caret goes in that document's text (the end of the

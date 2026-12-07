@@ -34,8 +34,8 @@ export const PROBING_CLASS = 'mep-probing';
  */
 const OCCUPIED = '.ProseMirror > table td, .ProseMirror > table th, img:not(.ProseMirror-separator), .mep-atom, .mep-inline-atom, .mep-lens-row';
 
-/** The lines of the header fixed at the editor's top: the formatting row. */
-const HEAD_LINES = ':scope > .mep-toolbar';
+/** The lines of the header fixed at the editor's top: the formatting row, and the find bar under it while it is open. */
+const HEAD_LINES = ':scope > .mep-toolbar, :scope > .mep-find:not([hidden])';
 
 /**
  * The bottom of the header fixed at the editor's top in `mount` — the
