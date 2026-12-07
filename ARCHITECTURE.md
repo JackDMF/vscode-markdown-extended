@@ -1368,6 +1368,7 @@ text the other — never a diff:
 | host → page | `map { id, toSource?, toPage? }` | Map these page positions to source positions and these source positions to page positions, with the page's own document (below) |
 | host → page | `completions { requestId, version, items, incomplete }` | The completions at the caret, `{ label, detail?, kind?, insertText, range?, sortText?, filterText?, snippetOrEdits? }` each, VS Code's order, capped; empty when stale (below, *Completion, diagnostics and hover*) |
 | host → page | `completionSettings { acceptSuggestionOnEnter }` | VS Code's `editor.acceptSuggestionOnEnter` for Markdown (`on`, `smart`, `off`): after every `document` and when it changes |
+| host → page | `findSettings { seed }` | VS Code's `editor.find.seedSearchStringFromSelection` for Markdown (`never`, `always`, `selection`), which the find bar seeds its field by: after every `document` and when it changes (below, *Finding text*) |
 | host → page | `completionApplied { requestId, version, caret }` | After the document the applied completion produced: where the caret goes in it, `null` when nothing was applied |
 | host → page | `diagnostics { version, items }` | Every diagnostic VS Code holds for the document, `{ range, severity, message, code?, source? }` each, in the text the host holds for the page |
 | host → page | `quickFixes { requestId, items }` | The quick fixes for a diagnostic's range, `CodeActionItem`s run with `runAction` |
@@ -3238,6 +3239,55 @@ and a file over Remote (SSH, WSL, a container) stay editable.
   left to VS Code.
 - **Reuse.** The diff's review mode (1B) is meant to be the same `PageLock` with its own words
   and buttons; `PageLockAction.id` grows with it.
+
+### Finding text
+
+Ctrl/Cmd+F in the page opens the editor's own find line (2B), the second line of the fixed
+header under the formatting row; VS Code's find widget does not reach into a webview's
+content.
+
+- **What matches** (`find.ts`, pure, imported by the host for its types only). The text is
+  read as drawn, not as written: `runsOf` walks the document — a textblock is a *text* run
+  with one position per character (a leaf or a note edge is a `\u0000` that no query
+  matches, so a hit never spans a note's reference and its text); a source or injected block
+  is one *block* run whose text the page reads from its rendered HTML (`atomText` in
+  `main.ts`, script, style and template removed, cached); an admonition's title is a *title*
+  run on the node. The front matter is not searched. `foldText` keeps every length, so a
+  match's offsets are positions: any `\p{Zs}` is a space, „ “ ” are `"`, ‚ ‘ ’ are `'`, and
+  without Match Case a letter is lower-cased when that keeps its length. Hits do not overlap
+  and stop at `MAX_HITS` (999, shown `999+`).
+- **State** (`webview/find.ts`, `findPlugin`, last among the plugins). The plugin state holds
+  the open flag, the query, Match Case, the hits and the current one, and the caret the last
+  step started from; metas open, close, set the query or Match Case, or step. Any change of
+  the document while the line is open searches again and keeps the current hit the same
+  occurrence through the mapping (`sameOrNext`). A step starts from the caret when it moved
+  since the last step, else from the current hit, round the end. The query and Match Case
+  live in the module while the page lives; nothing goes to `vscode.getState()` or the host.
+- **Drawing.** A text hit is inline decorations, one per text node it covers
+  (`mep-find-hit`, `mep-find-current`; `mep-find-start` / `mep-find-end` where it goes on
+  across a mark's edge, so the pieces read as one box); a block or a title is a node
+  decoration (`mep-find-block`, `mep-find-title`). Style A: a frame in the editor's
+  foreground — High Contrast's contrast borders —, square, the current solid 2 px, the
+  others dashed 1 px, drawn as a box-shadow or an outline so the text does not move.
+- **The line** (`FindBarView`, a `PluginView`) is inserted before the editor's DOM; while
+  open, `.mep-find-open` on the mount makes `--mep-head-height` the row and the line, which
+  the padding, the sticky source chips and `rowCeiling` (`clearance.ts`) read. Its buttons
+  never take the focus from a pointer press; its tooltips are the row's (`Tooltips`).
+  `focusPlace.ts` reads the line as a control (`chromeControl`), so the row shows its lock
+  while the focus is in it. The current hit is brought into view below the header only when
+  it is out of view; a `role=status` region says the count and the hit's context.
+- **Keys.** A window capture listener takes Ctrl/Cmd+F, F3 / Shift+F3, on Windows and Linux
+  Ctrl+H, on a Mac Cmd+G / Cmd+Shift+G and Cmd+Option+F, before VS Code's webview forwarding
+  sees them (as for Ctrl/Cmd+S). Inside the line every key is kept from VS Code but Ctrl/Cmd+S.
+  Opening seeds the field as `editor.find.seedSearchStringFromSelection` for Markdown says
+  (`findSettings`, posted by `LanguageFeatures` with `completionSettings`): `always` the
+  selection or the word at the caret, `selection` only a selection, `never` nothing. Esc closes
+  the line in the transaction that puts the caret at the current hit's end, nothing selected
+  (after a block or title hit: the first text position after it), and gives the text the
+  focus. F3 with the line closed opens it with the last query and steps, the focus staying.
+- **Read-only.** Find changes no document, so it works unchanged under a `PageLock`.
+- **Later.** Replace (in the text editor, then in the page), whole word and regular
+  expressions; a word's frame inside a source block.
 
 ### Inserting blocks for another extension
 

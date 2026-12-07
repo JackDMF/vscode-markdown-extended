@@ -487,6 +487,24 @@ To remove, convert or edit a note as a whole, use its bar (below).
 | `Shift+Enter` | Refused: a cell holds one line |
 | Arrow keys, a drag across cells | Move between cells, select cells |
 
+### Finding text
+
+`Ctrl+F` (`Cmd+F`) opens a find line under the formatting row. It searches the text as you
+see it — not the Markdown — so `Gott ist` finds the words across a mark, a space finds a
+no-break space, `"` finds „ “ ” and `'` finds ’. Every hit is framed, the current one solid;
+a hit inside a source block or an admonition's title frames the block or the title. It
+works in a read-only document too.
+
+| Keys | Does |
+| ---- | ---- |
+| `Ctrl+F` (`Cmd+F`), on Windows and Linux also `Ctrl+H` | Opens the find line, the selected word in its field (as VS Code's `editor.find.seedSearchStringFromSelection` says) |
+| `Enter` / `Shift+Enter` in the field | Next / previous match, round the end |
+| `F3` / `Shift+F3` (on a Mac also `Cmd+G` / `Cmd+Shift+G`) | Next / previous match, from the text too |
+| `Alt+C` (on a Mac `Option+C`) | Match Case on or off |
+| `Esc` | Closes it; the caret goes to the end of the current hit, nothing selected |
+
+There is no replace yet: replace in a text editor of the file.
+
 ### Every object carries its verbs
 
 A note, a link, an image, a source block, an included snippet: each is an *object*, and
