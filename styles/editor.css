@@ -706,8 +706,11 @@ img.mep-pending-range {
  * negative margin as wide, so the text does not move; a word whose pieces lie
  * on both sides of a mark's edge draws the edges between them not at all
  * (`mep-find-start` before the edge, `mep-find-end` after it), one box. High
- * Contrast frames in its own border colours. A source block or injected
- * content is framed whole, an admonition's title bar for a hit in its title.
+ * Contrast frames in its own border colours. A word in a source block's or
+ * injected content's rendering, or in an admonition's title, is framed by a
+ * box of the same size laid over it (`.mep-find-layer`, `findFrames.ts`):
+ * those are atoms, whose DOM the page does not change; where the word is not
+ * found there, the block is framed whole, 2 px off its edge.
  */
 .ProseMirror .mep-find-hit {
     border: 1px dashed var(--vscode-editor-foreground, CanvasText);
@@ -722,15 +725,25 @@ img.mep-pending-range {
 .vscode-high-contrast .ProseMirror .mep-find-hit.mep-find-current { border-color: var(--vscode-contrastActiveBorder, CanvasText); }
 .ProseMirror .mep-find-hit.mep-find-start { border-right-width: 0; padding-right: 0; margin-right: 0; }
 .ProseMirror .mep-find-hit.mep-find-end { border-left-width: 0; padding-left: 0; margin-left: 0; }
-.ProseMirror .mep-find-block,
-.ProseMirror .admonition.mep-find-title > .admonition-title {
-    outline: 1px dashed var(--vscode-editor-foreground, CanvasText);
-    outline-offset: 2px;
+.mep-find-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    /* Over a rendering and its rail, under every bar and menu. */
+    z-index: 2;
+    pointer-events: none;
 }
-.ProseMirror .mep-find-block.mep-find-block-current,
-.ProseMirror .admonition.mep-find-title-current > .admonition-title { outline: 2px solid var(--vscode-editor-foreground, CanvasText); }
-.vscode-high-contrast .ProseMirror :is(.mep-find-block, .admonition.mep-find-title > .admonition-title) { outline-color: var(--vscode-contrastBorder, CanvasText); }
-.vscode-high-contrast .ProseMirror :is(.mep-find-block.mep-find-block-current, .admonition.mep-find-title-current > .admonition-title) { outline-color: var(--vscode-contrastActiveBorder, CanvasText); }
+.mep-find-layer > .mep-find-box {
+    position: absolute;
+    box-sizing: border-box;
+    border: 1px dashed var(--vscode-editor-foreground, CanvasText);
+    border-radius: 0;
+}
+.mep-find-layer > .mep-find-box.mep-find-box-current { border: 2px solid var(--vscode-editor-foreground, CanvasText); }
+.vscode-high-contrast .mep-find-layer > .mep-find-box { border-color: var(--vscode-contrastBorder, CanvasText); }
+.vscode-high-contrast .mep-find-layer > .mep-find-box.mep-find-box-current { border-color: var(--vscode-contrastActiveBorder, CanvasText); }
 
 /* ------------------------------------------------------------------------- */
 /* Menus: the workbench's context menu                                       */

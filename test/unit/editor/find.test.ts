@@ -4,7 +4,7 @@ import { EditorState, TextSelection } from 'prosemirror-state';
 import { DecorationSet } from 'prosemirror-view';
 import { MAX_HITS, countLabel, findHits, foldText, hitContext, occurrences, seedModeOf, stepFromCaret, stepFromHit, wordAround } from '../../../src/editor/find';
 import { parseDocument } from '../../../src/editor/parse';
-import { FindHost, findKey, findPlugin, seedOf } from '../../../src/editor/webview/find';
+import { DRAW_ALL, FindHost, drawnRange, findKey, findPlugin, seedOf } from '../../../src/editor/webview/find';
 import { hostEngine } from './helpers';
 
 const md = hostEngine();
@@ -100,7 +100,7 @@ suite('Editor find: what matches (2B)', () => {
         assert.deepStrictEqual(covered(doc, '1notiz'), []);
     });
 
-    test('a source block\'s rendered text: each occurrence is a hit of the whole block; an admonition\'s title is its title bar', () => {
+    test('a source block\'s rendered text: each occurrence is a hit of its own, told apart by its ordinal; an admonition\'s title too', () => {
         const doc = docOf(['<div>raw</div>', '', '!!! note "Gott und wir"', '    Text mit Gott.', ''].join('\n'));
         const result = findHits(doc, 'gott', false, node => (node.type.name === 'raw_block' ? 'Gott im Block, Gott' : ''));
         assert.deepStrictEqual(result.hits.map(h => [h.kind, h.ordinal]), [['block', 0], ['block', 1], ['title', 0], ['text', 0]]);
@@ -108,12 +108,14 @@ suite('Editor find: what matches (2B)', () => {
         assert.strictEqual(result.hits[0].to, doc.child(0).nodeSize, 'and its end');
     });
 
-    test(`at most ${MAX_HITS} hits; the count then says ${MAX_HITS}+`, () => {
+    test(`past ${MAX_HITS} hits every one is found; the count says ${MAX_HITS}+, and the last is reached back from the first`, () => {
         const doc = docOf(`${'a '.repeat(1200)}\n`);
         const result = findHits(doc, 'a', false, noAtoms);
-        assert.strictEqual(result.hits.length, MAX_HITS);
+        assert.strictEqual(result.hits.length, 1200);
         assert.strictEqual(result.more, true);
         assert.strictEqual(countLabel('a', 4, result.hits.length, result.more, false), `5 of ${MAX_HITS}+`);
+        assert.strictEqual(stepFromHit(result.hits.length, 0, -1), 1199, 'back from the first: the 1200th');
+        assert.strictEqual(stepFromCaret(result.hits, result.hits[1100].from, 1), 1100, 'from a caret far down');
     });
 
     test('the count: nothing for an empty field, "No results", "3 of 12", narrow "3/12"', () => {
@@ -170,6 +172,8 @@ suite('Editor find: the bar\'s state (2B)', () => {
     }
     const open = (state: EditorState, query: string, origin = state.selection.from) => state.apply(state.tr.setMeta(findKey, { kind: 'open', query, origin }));
     const step = (state: EditorState, direction: 1 | -1) => state.apply(state.tr.setMeta(findKey, { kind: 'step', direction }));
+    /** What the view's timer sends once the typing pauses. */
+    const refresh = (state: EditorState) => state.apply(state.tr.setMeta(findKey, { kind: 'refresh' }));
     const find = (state: EditorState) => findKey.getState(state) as NonNullable<ReturnType<typeof findKey.getState>>;
     const currentText = (state: EditorState) => {
         const s = find(state);
@@ -196,13 +200,19 @@ suite('Editor find: the bar\'s state (2B)', () => {
         assert.deepStrictEqual(state.selection.toJSON(), before);
     });
 
-    test('the document changes: the current hit stays the same occurrence, the count follows', () => {
+    test('the document changes: the hits follow without a search; found again on refresh, the current hit the same occurrence, the count follows', () => {
         let state = open(stateOf('Gott eins, Gott zwei.\n', 1), 'gott');
         state = step(state, 1);
         const was = currentText(state);
+        const moved = `Gott@${Number(was?.split('@')[1]) + 5}`;
         state = state.apply(state.tr.insertText('Gott ', 1));
+        assert.strictEqual(find(state).stale, true, 'to be found again');
+        assert.strictEqual(find(state).result.hits.length, 2, 'mapped, not searched: the typed one is not counted yet');
+        assert.strictEqual(currentText(state), moved, 'the same occurrence, moved');
+        state = refresh(state);
+        assert.strictEqual(find(state).stale, false);
         assert.strictEqual(find(state).result.hits.length, 3);
-        assert.strictEqual(currentText(state), `Gott@${Number(was?.split('@')[1]) + 5}`, 'the same occurrence, moved');
+        assert.strictEqual(currentText(state), moved, 'still the same occurrence');
     });
 
     test('the current hit removed: the next one is current', () => {
@@ -212,6 +222,8 @@ suite('Editor find: the bar\'s state (2B)', () => {
         state = state.apply(state.tr.delete(from, to));
         assert.strictEqual(find(state).result.hits.length, 2);
         assert.strictEqual(find(state).current, 1, '"Gott drei" is now the second');
+        state = refresh(state);
+        assert.strictEqual(find(state).current, 1, 'and stays it when found again');
     });
 
     test('a caret moved since (a click into the page): the next step goes on from the caret, and so does a new query', () => {
@@ -243,17 +255,32 @@ suite('Editor find: the bar\'s state (2B)', () => {
         assert.deepStrictEqual(classes, ['mep-find-hit mep-find-current mep-find-start', 'mep-find-hit mep-find-current mep-find-end']);
     });
 
-    test('a source block is framed whole once, however many hits it holds; current while any of them is', () => {
+    test('a source block\'s hits are stepped one by one and drawn by the view, not as decorations in the text', () => {
         const doc = docOf('<div>raw</div>\n\nGott.\n');
         let state = EditorState.create({ doc, plugins: [findPlugin(host(n => (n.type.name === 'raw_block' ? 'Gott Gott' : '')))] });
         state = open(state, 'gott', 0);
-        const nodeDecos = () => find(state).decorations.find().map(d => (d as unknown as { type: { attrs: { class: string } } }).type.attrs.class).filter(c => c.startsWith('mep-find-block'));
-        assert.deepStrictEqual(nodeDecos(), ['mep-find-block mep-find-block-current']);
+        const classes = () => find(state).decorations.find().map(d => (d as unknown as { type: { attrs: { class: string } } }).type.attrs.class);
+        assert.deepStrictEqual(find(state).result.hits.map(h => [h.kind, h.ordinal]), [['block', 0], ['block', 1], ['text', 0]]);
+        assert.deepStrictEqual(classes(), ['mep-find-hit'], 'only the word in the text');
         state = step(state, 1);
-        assert.strictEqual(find(state).current, 1);
-        assert.deepStrictEqual(nodeDecos(), ['mep-find-block mep-find-block-current'], 'the second hit is the same block');
+        assert.strictEqual(find(state).current, 1, 'the block\'s second word');
         state = step(state, 1);
-        assert.deepStrictEqual(nodeDecos(), ['mep-find-block']);
+        assert.deepStrictEqual(classes(), ['mep-find-hit mep-find-current']);
+    });
+
+    test(`past ${DRAW_ALL} hits only those near the screen are drawn, and the current one; up to it, all`, () => {
+        let state = open(stateOf(`${'Gott '.repeat(3000)}\n`, 1), 'gott');
+        const drawn = () => find(state).decorations.find().length;
+        assert.strictEqual(find(state).result.hits.length, 3000);
+        assert.ok(drawn() < 1000, `around the current one while no window is known (${drawn()})`);
+        const far = find(state).result.hits[2500];
+        state = state.apply(state.tr.setMeta(findKey, { kind: 'window', from: far.from, to: far.from + 100 }));
+        const at = find(state).decorations.find().map(d => d.from);
+        assert.ok(at.some(p => p >= far.from && p <= far.from + 100), 'those on screen');
+        assert.ok(at.includes(find(state).result.hits[0].from), 'the current one, wherever it is');
+        assert.ok(at.length < 1000, `not all (${at.length})`);
+        const few = drawnRange(find(state).result.hits.slice(0, DRAW_ALL), 0, { from: 1, to: 2 });
+        assert.deepStrictEqual(few, { lo: 0, hi: DRAW_ALL }, `up to ${DRAW_ALL}: all`);
     });
 
     test('Ctrl+F takes the selection, or the word at the caret — as VS Code\'s setting says', () => {

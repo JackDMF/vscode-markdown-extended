@@ -24,6 +24,8 @@ const LESSON = [
     '!!! note "Zum Nachdenken"',
     '    Wende ==das Gelernte== auf dich an: **Was hat das mit mir zu tun?** ~~Welcher Grundsatz aus Gottes Wort ist gemeint?~~ *Wie kann ich meinen Dienst verbessern?* _Wie hilft mir das in der Versammlung?_ __Wie wird meine Freundschaft mit Gott noch inniger?__ ==Gottes Liebe== macht gottgefällige Menschen froh.',
     '',
+    '<div class="quelle">Aus einem Quellblock: <b>Gott</b> lehrt, und Gottes Wort leitet.</div>',
+    '',
 ].join('\n');
 
 const slug = (theme: Theme) => theme.name.toLowerCase().replace(/\s+/g, '-');
@@ -73,6 +75,38 @@ function seen(page: puppeteer.Page, selector: string, prop: 'color' | 'borderTop
         const style = getComputedStyle(el) as unknown as Record<string, string>;
         return { colour: style[p], back: `rgb(${rgb.map(x => Math.round(x)).join(', ')})`, text: el.textContent ?? '', inMark: el.closest('mark') !== null };
     }, selector, prop, index, fromParent);
+}
+
+/** A frame laid over a source block's word (`findFrames.ts`): its border colour, and the surface under its middle — the backgrounds laid over each other. */
+function framed(page: puppeteer.Page, index: number) {
+    return page.evaluate(i => {
+        const box = document.querySelectorAll('.mep-find-layer > .mep-find-box')[i] as HTMLElement;
+        const r = box.getBoundingClientRect();
+        const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const parse = (c: string): number[] => {
+            const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c);
+            if (m) {
+                return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+            }
+            const s = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(c);
+            return s ? [Number(s[1]) * 255, Number(s[2]) * 255, Number(s[3]) * 255, s[4] === undefined ? 1 : Number(s[4])] : [0, 0, 0, 0];
+        };
+        const layers: number[][] = [];
+        for (let e: Element | null = under; e; e = e.parentElement) {
+            const layer = parse(getComputedStyle(e).backgroundColor);
+            if (layer[3] > 0) {
+                layers.push(layer);
+            }
+            if (layer[3] >= 1) {
+                break;
+            }
+        }
+        let rgb = [255, 255, 255];
+        for (const [red, green, blue, a] of layers.reverse()) {
+            rgb = [red * a + rgb[0] * (1 - a), green * a + rgb[1] * (1 - a), blue * a + rgb[2] * (1 - a)];
+        }
+        return { colour: getComputedStyle(box).borderTopColor, back: `rgb(${rgb.map(x => Math.round(x)).join(', ')})`, text: under?.textContent?.slice(0, 40) ?? '' };
+    }, index);
 }
 
 /**
@@ -171,6 +205,15 @@ suite('Editor find bar: themes, widths and contrast (e2e)', () => {
                     const hit = await seen(page, '.mep-find-hit', 'borderTopColor', i, true);
                     const current = await page.evaluate(k => document.querySelectorAll('.mep-find-hit')[k].classList.contains('mep-find-current'), i);
                     take(`hit ${i + 1}${current ? ' (current)' : ''}`, hit, 3);
+                }
+                // Each word framed in a source block (a box over its rendering): its frame against what is under its middle, the block on screen.
+                await page.$eval('.mep-raw-block', el => el.scrollIntoView({ block: 'center' }));
+                await delay(300);
+                await save(`${name}-block.png`);
+                const frames = await page.$$eval('.mep-find-layer > .mep-find-box', els => els.length);
+                assert.ok(frames >= 2, `the source block's words framed (${frames})`);
+                for (let i = 0; i < frames; i++) {
+                    take(`frame in a source block ${i + 1}`, await framed(page, i), 3);
                 }
                 // Match Case on: its border against the bar.
                 await page.keyboard.down('Alt');

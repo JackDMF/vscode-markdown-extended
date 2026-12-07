@@ -208,18 +208,99 @@ suite('Editor find bar (e2e)', () => {
         assert.strictEqual((await bar()).count, '1 of 1', '" finds „ “');
     });
 
-    test('a source block is framed whole, an admonition\'s title bar for a hit in its title; each occurrence counts', async function () {
+    /** The current frame laid over an atom's word (`findFrames.ts`), and the box of the element `holder` it stands in. */
+    const atomFrame = (holder: string) => page.evaluate(sel => {
+        const box = document.querySelector('.mep-find-layer > .mep-find-box-current') as HTMLElement | null;
+        const host = document.querySelector(sel) as HTMLElement | null;
+        const r = box?.getBoundingClientRect();
+        const h = host?.getBoundingClientRect();
+        return {
+            frame: r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height, style: `${getComputedStyle(box as HTMLElement).borderTopStyle} ${getComputedStyle(box as HTMLElement).borderTopWidth}` } : null,
+            holder: h ? { top: h.top, bottom: h.bottom, left: h.left, right: h.right, width: h.width } : null,
+            whole: document.querySelectorAll('.mep-find-box-whole').length,
+            others: document.querySelectorAll('.mep-find-layer > .mep-find-box:not(.mep-find-box-current)').length,
+        };
+    }, holder);
+
+    test('a word in a source block and in an admonition\'s title is framed itself, not its block; each occurrence counts', async function () {
         this.timeout(30000);
         await open(this);
         await clickText(page, 'Lektion');
         await findKeys();
         await replaceQuery('quellblock');
         assert.strictEqual((await bar()).count, '1 of 1');
-        assert.strictEqual(await page.$$eval('.mep-raw-block.mep-find-block.mep-find-block-current', els => els.length), 1);
+        let at = await atomFrame('.mep-raw-block');
+        assert.ok(at.frame && at.holder, JSON.stringify(at));
+        assert.strictEqual(at.frame.style, 'solid 2px');
+        assert.strictEqual(at.whole, 0, 'not the block');
+        assert.ok(at.frame.width < at.holder.width / 3, `the word's width, not the block's (${at.frame.width} of ${at.holder.width})`);
+        assert.ok(at.frame.top >= at.holder.top - 4 && at.frame.bottom <= at.holder.bottom + 4, 'inside the block');
+        await replaceQuery('gott im quell');
+        await replaceQuery('gott');
+        // In the block: two words, each its own hit; the first is current after the text hits before it.
+        const blockHits = await page.$$eval('.mep-find-layer > .mep-find-box', els => els.length);
+        assert.ok(blockHits >= 3, `the block's two words and the title's word are framed (${blockHits})`);
         await replaceQuery('und wir');
-        assert.strictEqual(await page.$$eval('.admonition.mep-find-title-current > .admonition-title', els => els.length), 1);
-        const outline = await page.$eval('.admonition.mep-find-title-current > .admonition-title', el => `${getComputedStyle(el).outlineStyle} ${getComputedStyle(el).outlineWidth}`);
-        assert.strictEqual(outline, 'solid 2px');
+        at = await atomFrame('.admonition > .admonition-title');
+        assert.ok(at.frame && at.holder, JSON.stringify(at));
+        assert.ok(at.frame.width < at.holder.width / 2, `the words in the title, not its bar (${at.frame.width} of ${at.holder.width})`);
+        assert.strictEqual(at.whole, 0);
+    });
+
+    test('a tall source block: each step frames the next word in it and brings that word into view, never the block\'s top; Esc puts the caret right after the block', async function () {
+        this.timeout(40000);
+        const lines = Array.from({ length: 90 }, (_, i) => `<p>Zeile ${i + 1}${i % 30 === 10 ? ' mit Jehova' : ''}</p>`);
+        await open(this, ['# Lang', '', 'Davor.', '', `<div>${lines.join('')}</div>`, '', 'Danach im Text.', ''].join('\n'), { height: 500 });
+        await clickText(page, 'Davor');
+        await findKeys();
+        await replaceQuery('jehova');
+        assert.strictEqual((await bar()).count, '1 of 3');
+        const ceiling = await page.evaluate(() => (document.querySelector('.mep-find') as HTMLElement).getBoundingClientRect().bottom);
+        let lastY = -1;
+        for (let k = 1; k <= 3; k++) {
+            if (k > 1) {
+                await press('Enter');
+            }
+            const at = await atomFrame('.mep-raw-block');
+            const y = await page.evaluate(() => window.scrollY);
+            assert.ok(at.frame && at.holder, `hit ${k}: ${JSON.stringify(at)}`);
+            assert.ok(at.frame.top >= ceiling && at.frame.bottom <= 500, `hit ${k}'s word in view under the header (${at.frame.top}–${at.frame.bottom})`);
+            assert.ok(at.frame.width < at.holder.width / 3, `hit ${k}: the word framed`);
+            assert.ok(y > lastY, `hit ${k}: the page went on down (${lastY} → ${y}), not back to the block's top`);
+            lastY = y;
+        }
+        await press('Escape');
+        const after = await page.evaluate(() => {
+            const sel = getSelection() as Selection;
+            return { collapsed: sel.isCollapsed, text: sel.anchorNode?.textContent ?? '', offset: sel.anchorOffset, inText: document.activeElement?.classList.contains('ProseMirror') ?? false };
+        });
+        assert.deepStrictEqual(after, { collapsed: true, text: 'Danach im Text.', offset: 0, inText: true }, 'right after the block: the next text\'s start');
+    });
+
+    test(`past ${999} hits: the count says 999+, every hit is reached — back from the first to the last, from the caret far down — and only those near the screen are drawn`, async function () {
+        this.timeout(60000);
+        const paragraphs = Array.from({ length: 300 }, (_, i) => `Absatz ${i + 1}: Gott, Gott, Gott und Gott.`);
+        await open(this, ['# Viele', '', ...paragraphs.flatMap(p => [p, ''])].join('\n'));
+        await clickText(page, 'Viele');
+        await findKeys();
+        await replaceQuery('gott');
+        assert.strictEqual((await bar()).count, '1 of 999+');
+        await press('Enter', true);
+        assert.strictEqual((await bar()).count, '1200 of 999+', 'back from the first: the last, the 1200th');
+        const current = await page.evaluate(() => {
+            const el = document.querySelector('.ProseMirror .mep-find-current') as HTMLElement | null;
+            const r = el?.getBoundingClientRect();
+            return { text: el?.closest('p')?.textContent ?? '', inView: r !== undefined && r.top >= 0 && r.bottom <= window.innerHeight };
+        });
+        assert.deepStrictEqual(current, { text: 'Absatz 300: Gott, Gott, Gott und Gott.', inView: true });
+        const drawn = await page.$$eval('.ProseMirror .mep-find-hit', els => els.length);
+        assert.ok(drawn > 0 && drawn < 1200, `only those near the screen are drawn (${drawn} of 1200)`);
+        await press('Escape');
+        await page.evaluate(() => Array.from(document.querySelectorAll('.ProseMirror p')).find(p => p.textContent?.startsWith('Absatz 250:'))?.scrollIntoView({ block: 'center' }));
+        await delay(100);
+        await clickText(page, 'Absatz 250:');
+        await press('F3');
+        assert.strictEqual((await bar()).count, '997 of 999+', 'F3 from the caret in "Absatz 250": its first Gott, the 997th');
     });
 
     test('Enter and Shift+Enter step, wrapping; ↓ and ↑ do the same with the keyboard left in the field; Alt+C is Match Case', async function () {
@@ -321,7 +402,8 @@ suite('Editor find bar (e2e)', () => {
         assert.strictEqual((await bar()).count, '1 of 2');
         await clickText(page, 'Letzter');
         await type('Absatz ');
-        await delay(100);
+        // Found again once the typing pauses.
+        await delay(300);
         assert.strictEqual((await bar()).count, '1 of 3', 'the new one counted; the current one the same');
         assert.strictEqual((await bar()).open, true, 'the bar stays');
         await page.focus(SELECTOR.input);

@@ -14,9 +14,12 @@
  *   and `'` is ’ ‘ ‚ — typed on any keyboard, found as printed. Nothing else
  *   is folded: ä is not a, ß is not ss.
  * - **Case** is ignored unless Match Case is on.
- * - **Where a hit is drawn** (Q7): in text, the word; in a source block or
- *   injected content, which the page draws as one atom, the whole block; in
- *   an admonition's title, the title bar. Each occurrence is one hit.
+ * - **Where a hit is drawn** (Q7, Daniel 2026-12-07): the word — in text, in
+ *   the rendering of a source block or injected content (an atom: the page
+ *   finds the word in its DOM), in an admonition's title. Each occurrence is
+ *   one hit.
+ * - **Every hit is found** (Daniel 2026-12-07): past `MAX_HITS` the count
+ *   says `999+`, and each hit is still reached by stepping.
  *
  * Folding never changes a string's length, so an index in the folded text is
  * an index in the text, and a character's position in the document is read
@@ -27,7 +30,7 @@
 
 import type { Node } from 'prosemirror-model';
 
-/** The most hits counted and drawn; more show as `999+` (sketch 3.6). */
+/** The most hits the count names; more show as `999+` (sketch 3.6). All are found and reached. */
 export const MAX_HITS = 999;
 
 /** Where a hit is drawn: the word in the text, a whole atom block, or an admonition's title bar. */
@@ -52,7 +55,7 @@ export interface FindHit {
 
 export interface FindResult {
     hits: FindHit[];
-    /** More than `MAX_HITS` were there; only the first are in `hits`. */
+    /** More than `MAX_HITS`: the count says `999+`. Every hit is in `hits`. */
     more: boolean;
     /** Each run's text as shown, for what a screen reader is told about a hit. */
     texts: string[];
@@ -174,8 +177,8 @@ function runsOf(doc: Node, atomText: (node: Node) => string): Run[] {
 }
 
 /**
- * Every hit of `query` in `doc`, in document order, at most `MAX_HITS`. An
- * empty query finds nothing. `atomText` gives the text a source block or
+ * Every hit of `query` in `doc`, in document order. An empty query finds
+ * nothing. `atomText` gives the text a source block or
  * injected content shows (its rendering's text).
  */
 export function findHits(doc: Node, query: string, matchCase: boolean, atomText: (node: Node) => string): FindResult {
@@ -195,16 +198,28 @@ export function findHits(doc: Node, query: string, matchCase: boolean, atomText:
         const index = texts.length;
         texts.push(run.text.split(SEPARATOR).join(' '));
         for (let k = 0; k < found.length; k++) {
-            if (hits.length === MAX_HITS) {
-                more = true;
-                return { hits, more, texts };
-            }
             const offset = found[k];
             const [from, to] = run.at === null ? [run.pos, run.end] : [run.at[offset], run.at[offset + length - 1] + 1];
             hits.push({ kind: run.kind, from, to, run: index, offset, length, ordinal: k });
         }
     }
+    more = hits.length > MAX_HITS;
     return { hits, more, texts };
+}
+
+/** The first hit (by index) that ends after `pos`: where the hits overlapping a range from `pos` start. `hits.length` for none. */
+export function firstEndingAfter(hits: readonly FindHit[], pos: number): number {
+    let lo = 0;
+    let hi = hits.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (hits[mid].to <= pos) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
 }
 
 /** The first hit at or after `pos`, wrapping to the first; `-1` for none. */
@@ -212,8 +227,23 @@ export function firstAtOrAfter(hits: readonly FindHit[], pos: number): number {
     if (hits.length === 0) {
         return -1;
     }
-    const i = hits.findIndex(h => h.from >= pos);
-    return i < 0 ? 0 : i;
+    const at = startingAtOrAfter(hits, pos);
+    return at === hits.length ? 0 : at;
+}
+
+/** The index of the first hit that starts at or after `pos`, `hits.length` for none (the hits are in document order). */
+function startingAtOrAfter(hits: readonly FindHit[], pos: number): number {
+    let lo = 0;
+    let hi = hits.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (hits[mid].from < pos) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
 }
 
 /**
@@ -229,12 +259,9 @@ export function stepFromCaret(hits: readonly FindHit[], caret: number, direction
     if (direction === 1) {
         return firstAtOrAfter(hits, caret);
     }
-    for (let i = hits.length - 1; i >= 0; i--) {
-        if (hits[i].from < caret) {
-            return i;
-        }
-    }
-    return hits.length - 1;
+    // The one before the first that starts at or after the caret, wrapping to the last.
+    const at = startingAtOrAfter(hits, caret);
+    return at === 0 ? hits.length - 1 : at - 1;
 }
 
 /** The hit a step goes to from hit `current`: the next or the previous, wrapping. */

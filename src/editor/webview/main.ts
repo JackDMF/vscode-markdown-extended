@@ -1105,6 +1105,10 @@ const atomTexts = new Map<string, string>();
 
 function atomText(node: Node): string {
     const html = typeof node.attrs.html === 'string' ? node.attrs.html : '';
+    // A source block with no rendering shows its source (`RawBlockView`): that is what is read.
+    if (html === '' && node.type === editorSchema.nodes.raw_block) {
+        return typeof node.attrs.src === 'string' ? node.attrs.src : '';
+    }
     let text = atomTexts.get(html);
     if (text === undefined) {
         const holder = document.createElement('template');
