@@ -1361,16 +1361,7 @@ interface DocumentCause {
 const TYPING_LOST = 'Your last typing wasn\'t kept — the file changed outside the editor at the same moment.';
 
 function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly, why: DocumentCause = {}): void {
-    // An edit still waiting in the delay is dropped: it was computed against
-    // the document this one supersedes, and the host would refuse it for its
-    // stale base. The keystrokes it carried vanish with it — the price of never
-    // merging (README, "Limits") — and the page says so (3A).
     const waiting = editTimer !== undefined && view !== undefined && current !== undefined ? serialize(view.state.doc) : undefined;
-    if (editTimer !== undefined) {
-        clearTimeout(editTimer);
-        editTimer = undefined;
-    }
-    pendingInStep = false;
     // The text the host held for the page before this document: one other than this is a change the page did not make.
     const sent = hostText;
     // Whatever the page draws while it takes this document in (a field or a box it closed, an insertion it refused) says more than "changed outside".
@@ -1381,8 +1372,6 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const answersInsert = selectionBeforeRefused !== undefined && why.editDropped !== true;
     // An insertion on its way: what the host dropped with it is another extension's block, not the person's typing.
     const inserting = insertedBlock !== undefined;
-    // A parse is what a pending reparse asked for, and this is one.
-    reparseWanted = false;
     actionEpoch++;
     // Read by the toolbars as they redraw for the state below.
     includesOffered = includes;
@@ -1395,6 +1384,17 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap };
     const incoming = serialize(doc);
+    // An edit still waiting in the delay is dropped: it was computed against
+    // the document this one supersedes, and the host would refuse it for its
+    // stale base. The keystrokes it carried vanish with it — the price of never
+    // merging (README, "Limits") — and the page says so (3A).
+    if (editTimer !== undefined) {
+        clearTimeout(editTimer);
+        editTimer = undefined;
+    }
+    pendingInStep = false;
+    // A parse is what a pending reparse asked for, and this is one.
+    reparseWanted = false;
     // Whether the host's text differs from what the page shows: a reparse or a save's echo of the same text leaves a refusal standing.
     const changesText = view !== undefined && incoming !== serialize(view.state.doc);
     // Whether it differs from what the page sent: another writer, VS Code's undo or redo, a write the page asked for.
