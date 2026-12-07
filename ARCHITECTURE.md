@@ -1389,11 +1389,11 @@ text the other — never a diff:
 | page → host | `insertFiles { requestId, uris }` | Files dropped from VS Code's Explorer view, as uris, to be made relative to the document (below) |
 | page → host | `saveImage { requestId, bytes, suggestedName }` | Write a copy of a bitmap (base64) beside the document: a pasted screenshot, an image dropped from the system (below) |
 | page → host | `resolveImages { requestId, srcs }` | Where the page may load these images from (below) |
-| page → host | `caret { baseVersion, position }` | Where the caret is in the text the host holds — 0-based line and UTF-16 character, `null` for none — 100 ms after the selection settles, behind the pending edit (below, *Source positions*) |
-| page → host | `mapped { id, baseVersion, toSource, toPage }` | The answer to `map`, one entry per position asked (`null` for none), behind the pending edit (below) |
+| page → host | `caret { baseVersion, baseSeq, position }` | Where the caret is in the text the host holds — 0-based line and UTF-16 character, `null` for none — 100 ms after the selection settles, behind the pending edit (below, *Source positions*) |
+| page → host | `mapped { id, baseVersion, baseSeq, toSource, toPage }` | The answer to `map`, one entry per position asked (`null` for none), behind the pending edit (below) |
 | page → host | `complete { requestId, baseVersion, position, triggerCharacter? }` | Ask the completion providers at the caret: a non-word character was typed, or `Ctrl+Space` (none); behind the pending edit |
 | page → host | `applyCompletion { requestId, index, baseVersion, position }` | Accept item `index`: the host applies its edit to the source and posts the document |
-| page → host | `quickFixesFor { requestId, baseVersion, range }` | The quick fixes for a diagnostic the card shows |
+| page → host | `quickFixesFor { requestId, baseVersion, baseSeq, range }` | The quick fixes for a diagnostic the card shows |
 | page → host | `hover { requestId, baseVersion, position }` | Ask the hover providers where the pointer rested |
 | page → host | `runHoverCommand { id }` | Run a command link of the last `hoverResult` |
 | page → host | `showHoverInEditor { requestId }` | **Show more**: VS Code's hover in the text editor, at that hover's position |
@@ -1578,34 +1578,38 @@ text equal to the page's is the page's own edit and is not posted back; any othe
 re-parsed and posted. In the error state nothing is written.
 
 **Typing while the page's own text is parsed.** A source box's commit, a YAML box that
-writes a fence line, a save from an open box and a block inserted for another extension
-send their edit with `reparse`, and a changed engine posts the same text again: the host's
-answer is the page's own text, a round trip later (the edit, `applyEdit`, the parse, the
-post). Typing made meanwhile was dropped with no word through the YAML box fix: the answer
-came with the text the page had sent, the page took it as its own parse and cleared the
-edit still in the delay, and an edit already sent behind the reparse carried the version
-before the answer, which the host dropped as stale. Now the host keeps the text the page
-holds by its own last word (`pageSaid`: its last edit, its own step taken back or brought
-again, else the document last posted) and posts a document of exactly that text, with no
-other cause, as an `echo`. An echo changes no text the page holds, so the versions it
-supersedes stay ones the page's messages may be based on (`heldBases`, the last 32; any
-other document starts them anew): an edit, a `history` press, a caret, a `mapped` answer or
-a quick-fix request against them is taken as against the last posted version. What the page
-writes (`edit`, `history`) carries the document's `seq` as well (`baseSeq`, `heldSeqs`): a
-document that shows the page another text without a new version — an insertion refused
-with nothing written — leaves the version held, and only the `seq` tells an edit made before
-it (the refused blocks still in it, written over the refusal through 4.17.0) from one made
-after. The page
-(`keepGoneOn`) takes an echo whose text is not what it holds — typing in the delay, or an
-edit sent after that text — as no new document: it keeps its document, the typing and its
-history, takes the version, and asks for the parse of what it holds now (the edit in the
-delay asks when it goes; with none, the last edit sent asked already, or an edit of the same
-text asks now). That parse is taken in as before, once the page has not gone on past it,
-so a box the parse closes (#50) and a block the parse makes another kind are settled then.
-No step is added to either history: the typing went as the edits it always would. An
-insertion for another extension on its way is then not taken into the page's history
-(`takeIntoHistory`) and its caret not placed: its step would land above the typing done after
-it. Its edit and the typing's are VS Code's to undo, in the order they came (a barrier).
+writes a fence line, a save from an open box and a block inserted for another extension send
+their edit with `reparse`, and a changed engine posts the same text again: the host's answer
+is the page's own text, a round trip later (the edit, `applyEdit`, the parse, the post).
+Typing made meanwhile was dropped with no word through the YAML box fix: the answer came
+with the text the page had sent, the page took it as its own parse and cleared the edit
+still in the delay, and an edit already sent behind the reparse carried the version before
+the answer, which the host dropped as stale. Now the host keeps the text the page holds by
+its own last word (`pageSaid`: its last edit, its own step taken back or brought again, else
+the document last posted; only a message the host took counts — one dropped as stale was
+sent from a text the page leaves, and another writer's text equal to it is no echo) and
+posts a document of exactly that text, with no other cause, as an `echo`. An echo changes no
+text the page holds, so the versions it supersedes stay ones the page's messages may be
+based on (`heldBases`, the last 32; any other document starts them anew): an edit, a
+`history` press, a caret, a `mapped` answer or a quick-fix request against them is taken as
+against the last posted version. What the page writes or reports against a document (`edit`,
+`history`, `caret`, `mapped`, `quickFixesFor`) carries its `seq` as well (`baseSeq`,
+`heldSeqs`): a document that shows the page another text without a new version — an
+insertion refused with nothing written — leaves the version held, and only the `seq` tells
+an edit made before it (the refused blocks still in it, written over the refusal through
+4.17.0) from one made after. The page (`keepGoneOn`) takes an echo whose text is not what it
+holds — typing in the delay, or an edit sent after that text — as no new document; so too an
+echo of the text it holds where it sent another since (typed, sent, then deleted back to
+it): the host wrote that other text over the echo's base, and taken in, the echo would leave
+the file and the page apart. It keeps its document, the typing and its history, takes the
+version, and asks for the parse of what it holds now (the edit in the delay asks when it
+goes; with none, the last edit sent asked already, or an edit of the same text asks now).
+That parse is taken in as before, once the page has not gone on past it, so a box the parse
+closes (#50) and a block the parse makes another kind are settled then. No step is added to
+either history: the typing went as the edits it always would. An insertion for another
+extension on its way is then not taken into the page's history (`takeIntoHistory`) and its
+caret not placed: its step would land above the typing done after it. Its edit and the
+typing's are VS Code's to undo, in the order they came (a barrier).
 
 Where a safe merge is impossible the page says so: typing made while an insertion the host
 refused was on its way (`not-separate`, `error-state`) — the host's answer is the text
