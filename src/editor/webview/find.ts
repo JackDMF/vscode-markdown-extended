@@ -28,7 +28,7 @@ import { Node } from 'prosemirror-model';
 import { EditorState, Plugin, PluginKey, PluginView, Selection, TextSelection, Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { REDO_BINDINGS, UNDO_BINDING, bindingMatches, isMacPlatform } from '../keys';
-import { FindHit, FindResult, MAX_HITS, SeedMode, countLabel, findHits, firstAtOrAfter, firstEndingAfter, hitContext, sameOrNext, stepFromCaret, stepFromHit, wordAround } from '../find';
+import { FindHit, FindResult, SeedMode, countLabel, findHits, firstAtOrAfter, firstEndingAfter, hitContext, sameOrNext, stepFromCaret, stepFromHit, wordAround } from '../find';
 import { rowCeiling } from './clearance';
 import { announceHint } from './hint';
 import { FIND_BAR_CLASS } from './focusPlace';
@@ -80,7 +80,7 @@ export const findKey = new PluginKey<FindState>('mepFind');
 const OPEN_CLASS = 'mep-find-open';
 
 /** Up to this many hits all are drawn; past it, those near the screen (`FindState.window`) and the current one. */
-export const DRAW_ALL = MAX_HITS;
+export const DRAW_ALL = 999;
 
 /** Hits drawn on each side beyond those on screen, past `DRAW_ALL`: room to scroll before the window moves. */
 const DRAW_BEYOND = 200;
@@ -88,7 +88,7 @@ const DRAW_BEYOND = 200;
 /** How long the bar waits after a change to the document before it finds again: a keystroke costs a mapping, not a search. */
 export const REFRESH_MS = 150;
 
-const NO_RESULT: FindResult = { hits: [], more: false, texts: [] };
+const NO_RESULT: FindResult = { hits: [], texts: [] };
 
 /** The query and Match Case, kept while the page lives — over the bar closing and over a view built anew after the error state. */
 const kept = { query: '', matchCase: false };
@@ -184,7 +184,7 @@ function mappedThrough(s: FindState, tr: Transaction): FindState {
     if (current < 0 && was !== undefined) {
         current = firstAtOrAfter(hits, tr.mapping.map(was.from));
     }
-    const result = { ...s.result, hits, more: hits.length > MAX_HITS };
+    const result = { ...s.result, hits };
     const same = current >= 0 && was !== undefined && hits[current].ordinal === was.ordinal && hits[current].run === was.run;
     return { ...s, result, current, stale: true, decorations: same ? s.decorations.map(tr.mapping, tr.doc) : decorationsFor(tr.doc, result, current, s.window) };
 }
@@ -485,8 +485,8 @@ class FindBarView implements PluginView {
             this.input.value = s.query;
         }
         const total = s.result.hits.length;
-        this.count.full.textContent = countLabel(s.query, s.current, total, s.result.more, false);
-        this.count.short.textContent = countLabel(s.query, s.current, total, s.result.more, true);
+        this.count.full.textContent = countLabel(s.query, s.current, total, false);
+        this.count.short.textContent = countLabel(s.query, s.current, total, true);
         this.count.holder.classList.toggle('mep-find-none', s.query !== '' && total === 0);
         for (const el of this.cases) {
             el.setAttribute('aria-checked', String(s.matchCase));
@@ -740,7 +740,7 @@ class FindBarView implements PluginView {
 
     /** Tell a screen reader the count and the words around the current hit, once per move: through the mount's one status region (`hint.ts`). */
     private say(s: FindState): void {
-        const count = countLabel(s.query, s.current, s.result.hits.length, s.result.more, false);
+        const count = countLabel(s.query, s.current, s.result.hits.length, false);
         const hit = s.result.hits[s.current];
         const text = hit === undefined ? count : `${count}: ${hitContext(s.result, hit)}`;
         if (text === this.said) {

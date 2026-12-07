@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { DecorationSet } from 'prosemirror-view';
-import { MAX_HITS, countLabel, findHits, foldText, hitContext, occurrences, seedModeOf, stepFromCaret, stepFromHit, wordAround } from '../../../src/editor/find';
+import { countLabel, findHits, foldText, hitContext, occurrences, seedModeOf, stepFromCaret, stepFromHit, wordAround } from '../../../src/editor/find';
 import { parseDocument } from '../../../src/editor/parse';
 import { DRAW_ALL, FindHost, drawnRange, findKey, findPlugin, seedOf } from '../../../src/editor/webview/find';
 import { hostEngine } from './helpers';
@@ -108,21 +108,21 @@ suite('Editor find: what matches (2B)', () => {
         assert.strictEqual(result.hits[0].to, doc.child(0).nodeSize, 'and its end');
     });
 
-    test(`past ${MAX_HITS} hits every one is found; the count says ${MAX_HITS}+, and the last is reached back from the first`, () => {
+    test('past 999 hits every one is found and counted — "5 of 1200" —, and the last is reached back from the first', () => {
         const doc = docOf(`${'a '.repeat(1200)}\n`);
         const result = findHits(doc, 'a', false, noAtoms);
         assert.strictEqual(result.hits.length, 1200);
-        assert.strictEqual(result.more, true);
-        assert.strictEqual(countLabel('a', 4, result.hits.length, result.more, false), `5 of ${MAX_HITS}+`);
+        assert.strictEqual(countLabel('a', 4, result.hits.length, false), '5 of 1200');
+        assert.strictEqual(countLabel('a', 1199, result.hits.length, true), '1200/1200', 'narrow');
         assert.strictEqual(stepFromHit(result.hits.length, 0, -1), 1199, 'back from the first: the 1200th');
         assert.strictEqual(stepFromCaret(result.hits, result.hits[1100].from, 1), 1100, 'from a caret far down');
     });
 
     test('the count: nothing for an empty field, "No results", "3 of 12", narrow "3/12"', () => {
-        assert.strictEqual(countLabel('', -1, 0, false, false), '');
-        assert.strictEqual(countLabel('x', -1, 0, false, false), 'No results');
-        assert.strictEqual(countLabel('x', 2, 12, false, false), '3 of 12');
-        assert.strictEqual(countLabel('x', 2, 12, false, true), '3/12');
+        assert.strictEqual(countLabel('', -1, 0, false), '');
+        assert.strictEqual(countLabel('x', -1, 0, false), 'No results');
+        assert.strictEqual(countLabel('x', 2, 12, false), '3 of 12');
+        assert.strictEqual(countLabel('x', 2, 12, true), '3/12');
     });
 
     test('folding keeps every length, so an index found is an index in the text', () => {

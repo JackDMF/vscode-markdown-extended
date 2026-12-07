@@ -298,16 +298,16 @@ suite('Editor find bar (e2e)', () => {
         assert.deepStrictEqual(after, { collapsed: true, text: 'Danach im Text.', offset: 0, inText: true }, 'right after the block: the next text\'s start');
     });
 
-    test(`past ${999} hits: the count says 999+, every hit is reached — back from the first to the last, from the caret far down — and only those near the screen are drawn`, async function () {
+    test(`past ${999} hits: the count names them all, every hit is reached — back from the first to the last, from the caret far down — and only those near the screen are drawn`, async function () {
         this.timeout(60000);
         const paragraphs = Array.from({ length: 300 }, (_, i) => `Absatz ${i + 1}: Gott, Gott, Gott und Gott.`);
         await open(this, ['# Viele', '', ...paragraphs.flatMap(p => [p, ''])].join('\n'));
         await clickText(page, 'Viele');
         await findKeys();
         await replaceQuery('gott');
-        assert.strictEqual((await bar()).count, '1 of 999+');
+        assert.strictEqual((await bar()).count, '1 of 1200', 'every hit counted, no "999+"');
         await press('Enter', true);
-        assert.strictEqual((await bar()).count, '1200 of 999+', 'back from the first: the last, the 1200th');
+        assert.strictEqual((await bar()).count, '1200 of 1200', 'back from the first: the last, the 1200th');
         const current = await page.evaluate(() => {
             const el = document.querySelector('.ProseMirror .mep-find-current') as HTMLElement | null;
             const r = el?.getBoundingClientRect();
@@ -321,7 +321,7 @@ suite('Editor find bar (e2e)', () => {
         await delay(100);
         await clickText(page, 'Absatz 250:');
         await press('F3');
-        assert.strictEqual((await bar()).count, '997 of 999+', 'F3 from the caret in "Absatz 250": its first Gott, the 997th');
+        assert.strictEqual((await bar()).count, '997 of 1200', 'F3 from the caret in "Absatz 250": its first Gott, the 997th');
     });
 
     test('Enter and Shift+Enter step, wrapping; ↓ and ↑ do the same with the keyboard left in the field; Alt+C is Match Case', async function () {

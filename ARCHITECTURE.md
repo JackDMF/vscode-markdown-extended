@@ -3257,8 +3257,8 @@ content.
   any `\p{Zs}` is a space, „ “ ” are `"`, ‚ ‘ ’ are `'`, and without Match Case a letter is
   lower-cased when that keeps its length. Hits do not overlap; a block's or a title's hits
   share the node's position and are told apart by their `ordinal` in the run. Every hit is
-  kept, however many: past `MAX_HITS` (999) the count says `999+`, and stepping, F3 and a
-  step from the caret reach them all (binary searches over the hits in document order).
+  kept and counted, however many (`1200 of 1855`; Daniel 2026-12-07), and stepping, F3 and
+  a step from the caret reach them all (binary searches over the hits in document order).
 - **State** (`webview/find.ts`, `findPlugin`, last among the plugins). The plugin state holds
   the open flag, the query, Match Case, the hits and the current one, and the caret the last
   step started from; metas open, close, set the query or Match Case, step, `refresh` and

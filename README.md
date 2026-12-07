@@ -492,8 +492,8 @@ To remove, convert or edit a note as a whole, use its bar (below).
 `Ctrl+F` (`Cmd+F`) opens a find line under the formatting row. It searches the text as you
 see it — not the Markdown — so `Gott ist` finds the words across a mark, a space finds a
 no-break space, `"` finds „ “ ” and `'` finds ’. Every hit is framed, the current one solid —
-a word in a source block's rendering or in an admonition's title too. Past 999 hits the count
-says `999+`, and each is still reached. It works in a read-only document too.
+a word in a source block's rendering or in an admonition's title too. The count names every
+hit, however many (`1200 of 1855`). It works in a read-only document too.
 
 | Keys | Does |
 | ---- | ---- |

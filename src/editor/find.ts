@@ -18,8 +18,8 @@
  *   the rendering of a source block or injected content (an atom: the page
  *   finds the word in its DOM), in an admonition's title. Each occurrence is
  *   one hit.
- * - **Every hit is found** (Daniel 2026-12-07): past `MAX_HITS` the count
- *   says `999+`, and each hit is still reached by stepping.
+ * - **Every hit is found and counted** (Daniel 2026-12-07): the count names
+ *   them all (`1200 of 1855`), and each is reached by stepping.
  *
  * Folding never changes a string's length, so an index in the folded text is
  * an index in the text, and a character's position in the document is read
@@ -29,9 +29,6 @@
  */
 
 import type { Node } from 'prosemirror-model';
-
-/** The most hits the count names; more show as `999+` (sketch 3.6). All are found and reached. */
-export const MAX_HITS = 999;
 
 /** Where a hit is drawn: the word in the text, a whole atom block, or an admonition's title bar. */
 export type HitKind = 'text' | 'block' | 'title';
@@ -55,8 +52,6 @@ export interface FindHit {
 
 export interface FindResult {
     hits: FindHit[];
-    /** More than `MAX_HITS`: the count says `999+`. Every hit is in `hits`. */
-    more: boolean;
     /** Each run's text as shown, for what a screen reader is told about a hit. */
     texts: string[];
 }
@@ -184,11 +179,10 @@ function runsOf(doc: Node, atomText: (node: Node) => string): Run[] {
 export function findHits(doc: Node, query: string, matchCase: boolean, atomText: (node: Node) => string): FindResult {
     const hits: FindHit[] = [];
     const texts: string[] = [];
-    let more = false;
     // Folding keeps lengths: a hit is as long as the query (an atom's separator never typed).
     const length = query.split(SEPARATOR).join('').length;
     if (length === 0) {
-        return { hits, more, texts };
+        return { hits, texts };
     }
     for (const run of runsOf(doc, atomText)) {
         const found = occurrences(run.text, query, matchCase);
@@ -203,8 +197,7 @@ export function findHits(doc: Node, query: string, matchCase: boolean, atomText:
             hits.push({ kind: run.kind, from, to, run: index, offset, length, ordinal: k });
         }
     }
-    more = hits.length > MAX_HITS;
-    return { hits, more, texts };
+    return { hits, texts };
 }
 
 /** The first hit (by index) that ends after `pos`: where the hits overlapping a range from `pos` start. `hits.length` for none. */
@@ -290,15 +283,15 @@ export function sameOrNext(hits: readonly FindHit[], was: FindHit, mapped: { fro
     return firstAtOrAfter(hits, mapped.from);
 }
 
-/** What the count says: nothing for an empty query, `No results`, else `3 of 12` (narrow `3/12`); past `MAX_HITS`, `999+`. */
-export function countLabel(query: string, current: number, total: number, more: boolean, narrow: boolean): string {
+/** What the count says: nothing for an empty query, `No results`, else `3 of 12` (narrow `3/12`) — every hit counted, `1200 of 1855` too. */
+export function countLabel(query: string, current: number, total: number, narrow: boolean): string {
     if (query === '') {
         return '';
     }
     if (total === 0) {
         return 'No results';
     }
-    const of = `${more ? `${MAX_HITS}+` : total}`;
+    const of = `${total}`;
     const k = current < 0 ? '?' : `${current + 1}`;
     return narrow ? `${k}/${of}` : `${k} of ${of}`;
 }

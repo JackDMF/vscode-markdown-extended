@@ -11,7 +11,7 @@
 - An Edit source box you emptied, then closed by a change from outside or by its save becoming separate blocks, no longer overwrites your clipboard with nothing: the hint says your change was not applied and leaves the clipboard out.
 - The Visual Editor has its own find: Ctrl+F (Cmd+F) opens a line under the formatting row, and Enter, Shift+Enter, F3 or its ↑ ↓ buttons go from hit to hit, every hit framed and the current one solid — a word in a source block's rendering too. It searches the text as you see it — across marks, a space for a no-break space, `"` for „ “ ” — with Match Case (Alt+C, Cmd+Option+C on a Mac), also in read-only documents.
 - Esc closes find with the caret at the end of the current hit, nothing selected, so you type on there. Opening it puts the selected word in the field, as VS Code's `editor.find.seedSearchStringFromSelection` says.
-- Find reaches every hit, past 999 too (the count then says 999+), and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
+- Find counts and reaches every hit, past 999 too, and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 
