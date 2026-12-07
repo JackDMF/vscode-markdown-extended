@@ -183,11 +183,17 @@ export type HostMessage =
      * page's; `requested`, a write the page asked for (a completion, a code
      * action, a lens); neither, another writer's change. `editDropped`: an
      * edit the page sent was not written, the file having changed meanwhile —
-     * the typing it carried is in no document.
+     * the typing it carried is in no document. `echo`: the text is the one the
+     * page itself last sent (or was last shown), parsed again — a reparse it
+     * asked for, an engine changed — and nothing else changed it; what the
+     * page sent after that text is written over it, not dropped, so a page
+     * that has gone on since keeps its own document and asks for the parse of
+     * what it holds now. `seq`: the session's count of documents posted, which
+     * the page sends back with what it writes (`baseSeq`).
      */
     | {
-        type: 'document'; json: ParsedDocumentJSON; version: number; defaultWrap: number; includes: boolean; inline: InlineEngineDefinition;
-        exporting?: ExportFormatName; readOnly?: ReadOnly; history?: HistoryCause; requested?: true; editDropped?: true;
+        type: 'document'; json: ParsedDocumentJSON; version: number; seq?: number; defaultWrap: number; includes: boolean; inline: InlineEngineDefinition;
+        exporting?: ExportFormatName; readOnly?: ReadOnly; history?: HistoryCause; requested?: true; editDropped?: true; echo?: true;
     }
     /** The answer to a `render` request: the raw block's source rendered by the host's engine. */
     | { type: 'rendered'; requestId: number; html: string }
@@ -399,9 +405,11 @@ export type WebviewMessage =
      * text is the page's own — the one case the page asks to see its edit again.
      * With `insert`, the edit carries blocks another extension inserted
      * (`insertBlock`), which the host writes only if they stand alone in its
-     * parse (`InsertedBlocks`).
+     * parse (`InsertedBlocks`). `baseSeq`: the `seq` of that document, which
+     * tells two documents of one version apart (an insertion refused with
+     * nothing written leaves the version as it was).
      */
-    | { type: 'edit'; text: string; baseVersion: number; save?: true; reparse?: true; insert?: InsertedBlocks }
+    | { type: 'edit'; text: string; baseVersion: number; baseSeq?: number; save?: true; reparse?: true; insert?: InsertedBlocks }
     /**
      * Undo or redo (`kind`) in the page, which keeps one timeline with VS
      * Code's (3A). With `text`, the page took back or brought again a step of
@@ -415,9 +423,9 @@ export type WebviewMessage =
      * result with `history`. Taken only for document `baseVersion` while the
      * document holds the page's text (a press made before the answer to the
      * one before it arrived, too), and only while the page's panel is the
-     * active editor.
+     * active editor. `baseSeq`, as for `edit`.
      */
-    | { type: 'history'; kind: HistoryKind; steps: number; baseVersion: number; text?: string; until?: string }
+    | { type: 'history'; kind: HistoryKind; steps: number; baseVersion: number; baseSeq?: number; text?: string; until?: string }
     /** Render a raw block's source after the person edited it. */
     | { type: 'render'; requestId: number; src: string }
     /** Open the snippet file an include expansion was read from (`mark.path`). */
@@ -504,19 +512,22 @@ export type WebviewMessage =
      * the document holds another text. `selection` (since 4.12.0) is the
      * selection's two ends, `active` the caret, for a non-empty text selection
      * whose ends both map exactly (`selectionOf`); absent otherwise.
+     * `baseSeq`, as for `edit`.
      */
-    | { type: 'caret'; baseVersion: number; position: SourcePosition | null; selection?: SourceSelection }
+    | { type: 'caret'; baseVersion: number; baseSeq?: number; position: SourcePosition | null; selection?: SourceSelection }
     /**
      * The answer to `map`: one entry per position asked, in order, `null` for
      * one that is none. `baseVersion` is the document the page shows, `-1`
      * without one; sent after the page's pending edit. The host takes it in
      * its queue, behind that edit, and only for the document it last posted
      * while the document holds the page's text — any other answer is dropped.
+     * `baseSeq`, as for `edit`.
      */
     | {
         type: 'mapped';
         id: number;
         baseVersion: number;
+        baseSeq?: number;
         toSource: (MappedSourcePosition | null)[];
         toPage: (MappedPagePosition | null)[];
     }
@@ -550,8 +561,8 @@ export type WebviewMessage =
      * extension once the edit has been applied.
      */
     | { type: 'blockInserted'; requestId: number; inserted: boolean; reason?: InsertRefusal }
-    /** The quick fixes for a diagnostic's source `range`, in the text of `baseVersion`; answered with `quickFixes`. */
-    | { type: 'quickFixesFor'; requestId: number; baseVersion: number; range: SourceRange }
+    /** The quick fixes for a diagnostic's source `range`, in the text of `baseVersion` (`baseSeq`, as for `edit`); answered with `quickFixes`. */
+    | { type: 'quickFixesFor'; requestId: number; baseVersion: number; baseSeq?: number; range: SourceRange }
     /** Ask the hover providers at `position` (the pointer, rested), in the text of `baseVersion`; answered with `hoverResult`. */
     | { type: 'hover'; requestId: number; baseVersion: number; position: SourcePosition }
     /** Run the command link `id` of the last `hoverResult` — one the hover was trusted to run. */

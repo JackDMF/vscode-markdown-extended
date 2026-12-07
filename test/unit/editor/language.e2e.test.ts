@@ -39,6 +39,8 @@ suite('Editor completion, diagnostics and hover (e2e)', () => {
     let page: puppeteer.Page;
     let md: MarkdownIt;
     let version = 1;
+    /** Each document's `seq`, apart from its version as the host's would be: the page sends it back with what it asks (`baseSeq`). */
+    const SEQ_AHEAD = 40;
 
     const posted = (): Promise<WebviewMessage[]> => (editor as EditorPage).posted();
     const last = async <T extends WebviewMessage['type']>(type: T): Promise<Posted<T> | undefined> =>
@@ -58,7 +60,7 @@ suite('Editor completion, diagnostics and hover (e2e)', () => {
     const send = (m: HostMessage) => (editor as EditorPage).send(m);
     const showText = async (text: string) => {
         version++;
-        await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, text, {})), version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
+        await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, text, {})), version, seq: version + SEQ_AHEAD, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
     };
     /** The centre of `word`'s first occurrence in the editor's text, in viewport coordinates. */
     const centreOf = (word: string) => page.evaluate(w => {
@@ -95,7 +97,7 @@ suite('Editor completion, diagnostics and hover (e2e)', () => {
         }
         page = editor.page;
         md = await buildEditorEngine(EXTENSION_ID, () => undefined);
-        await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, SOURCE, {})), version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
+        await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, SOURCE, {})), version, seq: version + SEQ_AHEAD, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
         await page.waitForSelector('.ProseMirror');
     });
 
@@ -375,6 +377,7 @@ suite('Editor completion, diagnostics and hover (e2e)', () => {
         assert.ok((await page.$eval('.mep-language-card', el => el.textContent ?? '')).includes('Unknown word: stylesheeet'));
         const asked = await waitFor('quickFixesFor', before);
         assert.deepStrictEqual(asked.range, { start: { line: 4, character: 19 }, end: { line: 4, character: 30 } });
+        assert.deepStrictEqual([asked.baseVersion, asked.baseSeq], [version, version + SEQ_AHEAD], 'asked in the document the page holds, by its seq too');
         await send({ type: 'quickFixes', requestId: asked.requestId, items: [{ id: 'q9.0', title: 'Change to "stylesheet"', kind: 'quickfix' }] });
         await page.waitForSelector('.mep-language-card .mep-card-action');
         const beforeRun = await count();
