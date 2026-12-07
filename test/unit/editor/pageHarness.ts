@@ -18,6 +18,12 @@ export interface EditorPage {
     page: puppeteer.Page;
     /** Everything the page posted to the host so far. */
     posted(): Promise<WebviewMessage[]>;
+    /**
+     * The edits the page posted, in order. An undo or redo of one of the page's own steps (3A) posts
+     * `history` with the page's text instead: the text the host's document will hold once VS Code's
+     * history moved with it. It counts here as an edit of that text, so a suite that checks what the
+     * file holds after Ctrl+Z reads it the same way. A `history` without text (VS Code's step) is not one.
+     */
     edits(): Promise<EditMessage[]>;
     /** Post a message to the page as the host would. */
     send(message: HostMessage): Promise<void>;
@@ -147,6 +153,9 @@ export const MOD: puppeteer.KeyInput = process.platform === 'darwin' ? 'Meta' : 
 
 /** How a hint names undo (`hint.ts`): `Cmd+Z` on macOS, `Ctrl+Z` elsewhere. */
 export const UNDO = process.platform === 'darwin' ? 'Cmd+Z' : 'Ctrl+Z';
+
+/** How a hint names redo (`redoKey` in `hint.ts`), the key VS Code redoes with: `Ctrl+Y` on Windows, `Cmd+Shift+Z` on macOS, `Ctrl+Shift+Z` on Linux. */
+export const REDO = process.platform === 'win32' ? 'Ctrl+Y' : process.platform === 'darwin' ? 'Cmd+Shift+Z' : 'Ctrl+Shift+Z';
 
 /**
  * The options for pressing `key` with `MOD` held where the browser's own editing
@@ -347,7 +356,12 @@ async function preparePage(browser: puppeteer.Browser, bundle: string, extension
     return {
         page,
         posted,
-        edits: async () => (await posted()).filter((m): m is EditMessage => m.type === 'edit'),
+        edits: async () => (await posted()).flatMap((m): EditMessage[] => {
+            if (m.type === 'edit') {
+                return [m];
+            }
+            return m.type === 'history' && m.text !== undefined ? [{ type: 'edit', text: m.text, baseVersion: m.baseVersion }] : [];
+        }),
         send: async message => {
             await page.evaluate(m => window.postMessage(m, '*'), message as unknown as Record<string, unknown>);
         },

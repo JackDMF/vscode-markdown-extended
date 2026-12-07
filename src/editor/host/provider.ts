@@ -59,6 +59,7 @@ export class VisualEditorProvider implements vscode.CustomTextEditorProvider {
             // Visual Editor over the file there, the text editor that was active pushed aside.
             reveal: () => panel.reveal(panel.viewColumn, false),
             viewColumn: () => panel.viewColumn,
+            active: () => panel.active,
         });
         const following = followPanel(panel, session, this.tracker);
         panel.onDidDispose(() => {

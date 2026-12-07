@@ -39,6 +39,8 @@ suite('Editor placement (e2e)', () => {
     const showDocument = async (text: string, marker: string) => {
         const md = await buildEditorEngine(EXTENSION_ID, () => undefined);
         version++;
+        // The keyboard out of the page first: the next test's document is no other writer's change to tell of (3A).
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await (editor as EditorPage).send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, text, {})), version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
         await page.waitForFunction(m => document.querySelector('.ProseMirror')?.textContent?.includes(m), {}, marker);
         await page.mouse.move(2, 2);

@@ -13,13 +13,13 @@
  * not read back as it is shown.
  */
 import { Node } from 'prosemirror-model';
-import { closeHistory, redo, undo } from 'prosemirror-history';
+import { closeHistory, isHistoryTransaction, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
 import { EditorState, NodeSelection, Selection, SelectionBookmark, TextSelection, Transaction } from 'prosemirror-state';
 import type { Mappable } from 'prosemirror-transform';
 import { EditorView, NodeViewConstructor } from 'prosemirror-view';
 import type { ParsedDocumentJSON } from '../parse';
 import { PositionMap, SourcePosition, caretOf, createPositionMap, selectionOf } from '../positions';
-import type { AcceptOnEnter, CodeActionItem, ExportFormatName, HostMessage, InsertRefusal, InsertedBlocks, LensRow, LinkChoice, LinkedFile, WebviewMessage } from '../protocol';
+import type { AcceptOnEnter, CodeActionItem, ExportFormatName, HistoryCause, HistoryKind, HostMessage, InsertRefusal, InsertedBlocks, LensRow, LinkChoice, LinkedFile, WebviewMessage } from '../protocol';
 import { minimalReplacement } from '../minimalEdit';
 import { PRESERVE_SOURCE_META } from '../fidelity';
 import { editorSchema } from '../schema';
@@ -31,7 +31,7 @@ import { completionBeforeDocument, completionBeforeSave, completionDocumentShown
 import { keepingLine, touchesNote } from './lane';
 import { diagnosticsPlugin, setDiagnosticsTransaction } from './diagnostics';
 import { focusPlace } from './focusPlace';
-import { announceHint, applyKey, dismissRefusal, showChangeHint, showHint, showRefusal } from './hint';
+import { announceHint, applyKey, dismissRefusal, hintsDrawn, redoKey, showChangeHint, showHint, showRefusal, undoKey } from './hint';
 import { hoverDocumentShown, hoverMessage, hoverPlugin } from './hover';
 import { SOURCE_VERB_META } from './sourceBlock';
 import { FileGesture, ImageSources, ImageView, fileDropPlugin, readBase64, showImagesIn } from './images';
@@ -42,9 +42,10 @@ import { PropertiesView } from './properties';
 import { lensPlugin, lensVerbsAt, setLensesTransaction } from './lenses';
 import { linkClickPlugin } from './links';
 import { objectToolbarPlugin } from './objectToolbar';
-import { editorPlugins } from './plugins';
+import { HistoryCommands, editorPlugins } from './plugins';
 import { sortFootnotesCommand } from './footnotes';
-import { resyncTransaction } from './resync';
+import { ChangedRange, changedRanges, nearestRange, resyncTransaction } from './resync';
+import { Timeline, startsHistoryStep } from './timeline';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
 import { PageLock, ReadOnly, readOnlyLock } from '../readOnly';
@@ -100,6 +101,10 @@ let pageLock: PageLock | null = null;
 let pageLockFrom = '';
 /** The source boxes that parse closed, their text written (`EditorPort.sourceParsed`), settled once it is shown. */
 const closedByParse: SourceParsed[] = [];
+/** Who takes Ctrl+Z and Ctrl+Y — the page's history or VS Code's — and how many edits each of the page's steps reached the host as (3A). */
+const timeline = new Timeline();
+/** The change waiting in the delay holds a change of the page's history: a step started now sends it first, as an edit of its own. */
+let pendingInStep = false;
 
 function post(message: WebviewMessage): void {
     vscodeApi.postMessage(message);
@@ -175,17 +180,23 @@ const documentKey = mount.dataset.documentUri ?? '';
  * `reparse`), the edit carries another extension's blocks, which the host
  * checks before it writes them (`insertBlock`).
  */
-function flush(save = false, reparse = false, insert?: InsertedBlocks): void {
+function flush(save = false, reparse = false, insert?: InsertedBlocks): boolean {
     if (editTimer !== undefined) {
         clearTimeout(editTimer);
         editTimer = undefined;
     }
+    pendingInStep = false;
     if (!view || !current) {
-        return;
+        return false;
     }
     reparse = reparse || reparseWanted;
     const text = serialize(view.state.doc);
-    const posted = text !== hostText || save || reparse;
+    const changes = text !== hostText;
+    const posted = changes || save || reparse;
+    if (changes) {
+        // One more step in VS Code's history: the page's top step's (3A).
+        timeline.sent();
+    }
     if (posted) {
         reparseWanted = false;
         hostText = text;
@@ -202,6 +213,7 @@ function flush(save = false, reparse = false, insert?: InsertedBlocks): void {
     sendDeferredActions();
     // And the caret, which the host reads against it too.
     caretReporter.editSent(posted);
+    return changes;
 }
 
 /**
@@ -322,7 +334,7 @@ const port: EditorPort = {
         // receives exactly the lines the panel changed.
         view.dispatch(closeHistory(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, src })));
     },
-    history: kind => (view ? (kind === 'undo' ? undo : redo)(view.state, view.dispatch) : false),
+    history: kind => (view ? historyCommands[kind](view.state, view.dispatch, view) : false),
     hint: (text, near) => {
         if (view) {
             showHint(view, text, 'neutral', near);
@@ -761,6 +773,8 @@ function takeIntoHistory(target: EditorView, index: number, count: number, aroun
         markup(back, prevAt, prev);
     }
     target.dispatch(closeHistory(back).setMeta(PRESERVE_SOURCE_META, true));
+    // Its edit went before it was a step (`insertBlock`): VS Code holds it as one.
+    timeline.topSent(1);
 }
 
 /**
@@ -1102,12 +1116,95 @@ function showDiagnostics(version: number, items: Extract<HostMessage, { type: 'd
     view.dispatch(setDiagnosticsTransaction(view.state, pageMap(view.state.doc), items));
 }
 
+/**
+ * Ctrl+Z (`undo`) or Ctrl+Y (`redo`) in the page, one timeline with VS Code's
+ * (3A, `timeline.ts`): the latest change, whoever made it.
+ *
+ * The change waiting in the delay goes first — it is part of the page's top
+ * step, and counted with it. Then, with a step of the page's own on top, the
+ * page takes it back as it always has (the caret and the selection where they
+ * were, typing grouped), and the host runs VS Code's undo as often as that
+ * step reached it in edits (`history` with the page's text); a step that
+ * never reached it is sent as an edit, or nothing. A step whose change the
+ * re-sync replaced no longer applies: the page's history drops it, and VS
+ * Code takes it. Otherwise the step is VS Code's — another writer's change,
+ * or one of the page's below one — and the host runs it; its result comes as
+ * a document (`showDocument`, `history`). Always handled, so the key never
+ * reaches VS Code, whose forwarded key goes to the webview, not the document.
+ * A read-only page has nothing to undo.
+ */
+function takeHistory(kind: HistoryKind): boolean {
+    if (!view || !current || pageLock !== null) {
+        return true;
+    }
+    flush();
+    const shown = view;
+    const command = kind === 'undo' ? undo : redo;
+    // A dead step takes the next one, as far as the page's history goes.
+    for (let left = 100; left > 0; left--) {
+        const plan = kind === 'undo' ? timeline.undoPlan(undoDepth(shown.state)) : timeline.redoPlan(redoDepth(shown.state));
+        if (plan.by === 'host') {
+            break;
+        }
+        let tr: Transaction | undefined;
+        command(shown.state, t => {
+            tr = t;
+        });
+        if (tr === undefined) {
+            break;
+        }
+        if (!tr.docChanged) {
+            // Its block was replaced since (the host's parse of the page's own text): dropped, the caret left where it is.
+            shown.dispatch(tr.setSelection(shown.state.selection));
+            timeline.dropped(kind);
+            if (plan.steps > 0) {
+                // VS Code's then, as many of its steps as the page's reached it in — no further than the text the
+                // host held on the other side of it, should the count run high.
+                post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, ...(plan.target === undefined ? {} : { until: plan.target }) });
+                return true;
+            }
+            continue;
+        }
+        // The host's text with the step, for a redo of it that may have to be VS Code's alone.
+        const withStep = hostText;
+        shown.dispatch(tr);
+        if (kind === 'undo') {
+            timeline.undid(withStep);
+        } else {
+            timeline.redid();
+        }
+        if (plan.steps === 0) {
+            // VS Code never had it: sent as an edit, if it changes the host's text — and then it has.
+            if (flush() && kind === 'redo') {
+                timeline.topSent(1);
+            }
+            return true;
+        }
+        const text = serialize(shown.state.doc);
+        hostText = text;
+        post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, text });
+        caretReporter.editSent(true);
+        return true;
+    }
+    post({ type: 'history', kind, steps: 1, baseVersion: current.version });
+    return true;
+}
+
+/**
+ * What undoes and redoes in the page — the keys, the browser's own undo
+ * (`beforeinput`), the properties panel: one place for all of them.
+ */
+const historyCommands: HistoryCommands = {
+    undo: (_state, dispatch) => (dispatch ? takeHistory('undo') : true),
+    redo: (_state, dispatch) => (dispatch ? takeHistory('redo') : true),
+};
+
 const plugins = [
     // First of all: on a read-only page typing, paste, drop and cut are refused before anything else sees them.
     readOnlyPlugin(() => pageLock),
     // First, before the editor's keymaps: while its list is open, Enter, Tab and the arrows are the list's.
     completionPlugin(languagePort),
-    ...editorPlugins(),
+    ...editorPlugins(undefined, historyCommands),
     pendingRangePlugin(),
     linkClickPlugin(href => port.openLink(href)),
     toolbarPlugin({
@@ -1175,7 +1272,15 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
     if (readOnlyRefuses(this, pageLock, tr)) {
         return;
     }
-    const apply = () => this.updateState(this.state.apply(tr));
+    const next = this.state.apply(tr);
+    // A change of the page's own that starts a step of its history (3A): the step before goes first, as an edit
+    // of its own, so each edit is one step's and an undo of the step can be VS Code's too. An undo or redo is none.
+    const own = tr.docChanged && !isHistoryTransaction(tr);
+    const startsStep = startsHistoryStep(this.state, next, tr);
+    if (startsStep && pendingInStep) {
+        flush();
+    }
+    const apply = () => this.updateState(next);
     // Only a change to a note or a sidebar can open or close the margin lane: typing elsewhere is not measured.
     if (tr.docChanged && touchesNote(tr)) {
         keepingLine(this, this.state.selection.head, tr.mapping, apply);
@@ -1190,6 +1295,16 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
         }
         if (selectionBeforeRefused !== undefined) {
             selectionBeforeRefused.bookmark = selectionBeforeRefused.bookmark.map(tr.mapping);
+        }
+        if (startsStep) {
+            // The host's text as the step starts — what VS Code's undo of its edits ends on.
+            timeline.stepStarted(undoDepth(this.state), hostText);
+        } else if (own) {
+            // A change outside the history may still cut its oldest steps: they go here too. Undo and redo are `takeHistory`'s.
+            timeline.kept(undoDepth(this.state));
+        }
+        if (own && tr.getMeta('addToHistory') !== false) {
+            pendingInStep = true;
         }
         scheduleFlush();
     }
@@ -1225,15 +1340,37 @@ function announceLock(target: EditorView, locking: boolean): void {
     }
 }
 
-function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly): void {
+/** Why the host's text changed, as the host says with a document (`protocol.ts`). */
+interface DocumentCause {
+    history?: HistoryCause;
+    requested?: true;
+    editDropped?: true;
+}
+
+/** The page's typing went into no document: the file changed elsewhere in the same moment (3A, Daniel 2026-12-05). */
+const TYPING_LOST = 'Your last typing wasn\'t kept — the file changed outside the editor at the same moment.';
+
+function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly, why: DocumentCause = {}): void {
     // An edit still waiting in the delay is dropped: it was computed against
     // the document this one supersedes, and the host would refuse it for its
     // stale base. The keystrokes it carried vanish with it — the price of never
-    // merging (README, "Limits").
+    // merging (README, "Limits") — and the page says so (3A).
+    const waiting = editTimer !== undefined && view !== undefined && current !== undefined ? serialize(view.state.doc) : undefined;
     if (editTimer !== undefined) {
         clearTimeout(editTimer);
         editTimer = undefined;
     }
+    pendingInStep = false;
+    // The text the host held for the page before this document: one other than this is a change the page did not make.
+    const sent = hostText;
+    // Whatever the page draws while it takes this document in (a field or a box it closed, an insertion it refused) says more than "changed outside".
+    const drawnBefore = hintsDrawn();
+    // The host's answer to an edit whose inserted blocks it refused — the page's text without them: the page's own,
+    // not another writer's. An accepted insertion comes back as the text the page sent. Not where the host dropped
+    // the edit for another writer's change: that document holds the change.
+    const answersInsert = selectionBeforeRefused !== undefined && why.editDropped !== true;
+    // An insertion on its way: what the host dropped with it is another extension's block, not the person's typing.
+    const inserting = insertedBlock !== undefined;
     // A parse is what a pending reparse asked for, and this is one.
     reparseWanted = false;
     actionEpoch++;
@@ -1250,7 +1387,15 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const incoming = serialize(doc);
     // Whether the host's text differs from what the page shows: a reparse or a save's echo of the same text leaves a refusal standing.
     const changesText = view !== undefined && incoming !== serialize(view.state.doc);
+    // Whether it differs from what the page sent: another writer, VS Code's undo or redo, a write the page asked for.
+    const outside = view !== undefined && sent !== undefined && incoming !== sent && !answersInsert;
+    // Typing in no document: waiting in the delay as the change came, or sent and not written (`editDropped`).
+    const typingLost = outside && ((waiting !== undefined && waiting !== sent) || (why.editDropped === true && !inserting));
     hostText = incoming;
+    if (outside || view === undefined) {
+        // The page's steps so far are VS Code's to take from now on (3A).
+        timeline.barrier();
+    }
     if (view) {
         // Changed in place rather than rebuilt, so the undo history survives a
         // change made elsewhere (a save that trims whitespace is one). Applied
@@ -1267,6 +1412,8 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
         completionBeforeDocument(shown);
         const resync = resyncTransaction(shown.state, doc);
         const before = shown.state.doc;
+        // Where the caret was, mapped through the change: a history step's caret goes to the change nearest to it.
+        const caretWas = resync.mapping.map(shown.state.selection.head);
         // Where each open box stood, should the document draw its block anew.
         const boxesAt = new Map(Array.from(openSourceEditors, editor => [editor, editor.position?.()] as const));
         // Only another text is a change from outside: the host's parse of the page's own edit (a save, a
@@ -1279,7 +1426,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
             takingHostDocument = false;
             takingOwnParse = false;
         }
-        sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping));
+        const boxSaid = sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping));
         settleParsedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping),
             editor => parsedRun(before, boxesAt.get(editor), resync.mapping));
         // What the boxes left open stand on, the host holds now: a save from one has landed.
@@ -1306,6 +1453,9 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
             if (say) {
                 showRefusal(shown, NOT_SEPARATE_HINT);
             }
+        }
+        if (outside) {
+            sayOutsideChange(shown, before, caretWas, why, typingLost, boxSaid || hintsDrawn() !== drawnBefore);
         }
         sendDeferredActions();
         caretReporter.documentShown();
@@ -1337,11 +1487,11 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
  * was not applied; a neutral word where nothing was typed. A box that had the
  * focus gives it to its block, selected, so the keyboard is still in the page.
  */
-function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean): void {
+function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean): boolean {
     // A block drawn anew but not changed keeps its box: nothing to say for it.
     const closed = closedByChange.splice(0).filter(change => !reopen(change));
     if (closed.length === 0) {
-        return;
+        return false;
     }
     const typed = closed.filter(c => c.typed !== null);
     if (typed.length > 0) {
@@ -1366,6 +1516,90 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
         ? `Not applied — the ${said.what} changed outside the editor. Your text is on the clipboard.`
         : `Source closed — the ${said.what} changed outside the editor.`,
     said.typed !== null ? 'refusal' : 'neutral', near instanceof Element ? near : undefined);
+    return true;
+}
+
+/**
+ * What the page does and says when the host's text moved from what the page
+ * sent (3A, Daniel 2026-12-05), once that document is shown — `before` the
+ * page's document before it, `caretWas` the caret mapped through it:
+ *
+ * - VS Code's undo or redo made it (`history`) and the keyboard is in the
+ *   page: the caret goes to the change nearest to where it was — the end of
+ *   what changed there — scrolled into view only if it is not in view, as a
+ *   text editor reveals what it undid. Another writer's step taken back or
+ *   brought again says so, with the key that reverses it; the page's own says
+ *   nothing, as its own undo never did.
+ * - Another writer's change, with the keyboard in the page and the change on
+ *   screen: `Changed outside the editor — Ctrl+Z undoes`. Not after a write
+ *   the page asked for (`requested`), and not with the keyboard elsewhere —
+ *   the search view's Replace All, the text editor beside: Daniel made that
+ *   change himself, and is told nothing when he comes back.
+ * - Typing lost to it (`typingLost`) is a refusal instead; whatever the page
+ *   said while it took the document in (`said`: a source box or a field it
+ *   closed, an insertion it refused) has said what matters more already.
+ */
+function sayOutsideChange(shown: EditorView, before: Node, caretWas: number, why: DocumentCause, typingLost: boolean, said: boolean): void {
+    const keyboard = keyboardInPage();
+    const ranges = changedRanges(before, shown.state.doc);
+    if (why.history !== undefined && keyboard) {
+        placeAtChange(shown, ranges, caretWas);
+    }
+    if (said) {
+        return;
+    }
+    if (typingLost) {
+        showRefusal(shown, TYPING_LOST);
+        return;
+    }
+    if (!keyboard) {
+        return;
+    }
+    if (why.history !== undefined) {
+        if (why.history.outside) {
+            showChangeHint(shown, why.history.kind === 'undo' ? `Outside change undone — ${redoKey()} redoes` : `Outside change redone — ${undoKey()} undoes`);
+        }
+        return;
+    }
+    if (why.requested !== true && onScreen(shown, ranges)) {
+        showChangeHint(shown, `Changed outside the editor — ${undoKey()} undoes`);
+    }
+}
+
+/**
+ * Whether the keyboard is in the page: the webview's document has the focus
+ * (not the search view, a text editor beside) and an element of it holds it —
+ * the editor, a source box, a field. Focus on the bare page is no place a
+ * caret or a hint stands at.
+ */
+function keyboardInPage(): boolean {
+    const active = document.activeElement;
+    return document.hasFocus() && active !== null && active !== document.body;
+}
+
+/** The caret at the end of the range of `ranges` nearest to `near`, brought into view only where it is out of view. */
+function placeAtChange(shown: EditorView, ranges: readonly ChangedRange[], near: number): void {
+    const range = nearestRange(ranges, near);
+    if (range === undefined) {
+        return;
+    }
+    const doc = shown.state.doc;
+    const at = doc.resolve(Math.max(0, Math.min(range.to, doc.content.size)));
+    shown.dispatch(shown.state.tr.setSelection(Selection.near(at, -1)).setMeta('addToHistory', false).scrollIntoView());
+}
+
+/** Whether any of `ranges` stands in the window's height. */
+function onScreen(shown: EditorView, ranges: readonly ChangedRange[]): boolean {
+    const height = window.innerHeight;
+    return ranges.some(range => {
+        try {
+            const from = shown.coordsAtPos(range.from);
+            const to = shown.coordsAtPos(range.to);
+            return Math.max(from.bottom, to.bottom) > 0 && Math.min(from.top, to.top) < height;
+        } catch {
+            return true;
+        }
+    });
 }
 
 /** Why a source box closed with typing the save before did not carry (`settleParsedSourceBoxes`). */
@@ -1584,7 +1818,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     const msg = event.data;
     switch (msg.type) {
         case 'document':
-            showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline, msg.readOnly);
+            showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline, msg.readOnly, msg);
             // The host's word on whether an export runs: a page loaded again during one
             // learns it here, and an `exportDone` lost on the way cannot keep the face busy
             // past the next document.
@@ -1638,6 +1872,8 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             imageSources.resolved(msg.requestId, msg.sources);
             break;
         case 'reportCaret':
+            // Another writer's change came and went: VS Code's history holds it, above the page's steps (3A).
+            timeline.barrier();
             caretReporter.reportAgain();
             break;
         case 'map':

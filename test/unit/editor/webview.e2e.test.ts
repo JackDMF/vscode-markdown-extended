@@ -186,18 +186,19 @@ suite('Editor webview (e2e)', () => {
         assert.strictEqual(last?.text, SOURCE);
     });
 
-    test('a new document from the host is taken in place: edits go against its version, and undo still reaches earlier ones', async function () {
+    test('a new document from the host is taken in place: edits go against its version, and undo takes back the latest change, the other writer\'s first (3A)', async function () {
         this.timeout(15000);
         const md = await buildEditorEngine(EXTENSION_ID, () => undefined);
         const next = `${FRONT_AND_HEADING}Rewritten by another writer.\n`;
         await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, next, {})), version: 5, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE });
         await page.waitForFunction(() => document.querySelector('.ProseMirror p')?.textContent === 'Rewritten by another writer.');
         const before = (await edits()).length;
+        const historiesBefore = (await posted()).filter(m => m.type === 'history').length;
         await page.click('.ProseMirror p');
         await page.keyboard.press('End');
         await page.keyboard.type('!');
         await settle();
-        let all = await edits();
+        const all = await edits();
         assert.strictEqual(all.length, before + 1);
         assert.strictEqual(all[all.length - 1].baseVersion, 5);
         const typed = `${FRONT_AND_HEADING}Rewritten by another writer.!\n`;
@@ -211,16 +212,34 @@ suite('Editor webview (e2e)', () => {
         await settle();
         assert.strictEqual((await edits()).length, before + 1, 'taking the host\'s document wrote nothing back');
 
-        await page.focus('.ProseMirror');
-        await page.keyboard.down(MOD);
-        await page.keyboard.press('z');
-        await page.keyboard.up(MOD);
+        // One timeline (3A): Ctrl+Z takes back the latest change to the file —
+        // the other writer's paragraph — and that step is VS Code's: the page
+        // asks the host to run it and writes nothing itself.
+        const histories = async () => (await posted()).filter((m): m is Extract<WebviewMessage, { type: 'history' }> => m.type === 'history').slice(historiesBefore);
+        const undo = async () => {
+            await page.focus('.ProseMirror');
+            await page.keyboard.down(MOD);
+            await page.keyboard.press('z');
+            await page.keyboard.up(MOD);
+            await settle();
+        };
+        await undo();
+        let asked = await histories();
+        assert.deepStrictEqual(asked.map(h => [h.kind, h.steps, h.baseVersion, h.text]), [['undo', 1, 6, undefined]]);
+        assert.strictEqual((await edits()).length, before + 1, 'the page wrote nothing');
+        await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, typed, {})), version: 7, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE, history: { kind: 'undo', outside: true } });
+        await page.waitForFunction(() => document.querySelectorAll('.ProseMirror p').length === 1);
+
+        // The next Ctrl+Z reaches the "!" typed before the host's document: below
+        // a change the page did not make, VS Code's to take as well.
+        await undo();
+        asked = await histories();
+        assert.deepStrictEqual(asked.map(h => [h.kind, h.steps, h.baseVersion, h.text]), [['undo', 1, 6, undefined], ['undo', 1, 7, undefined]]);
+        assert.strictEqual((await edits()).length, before + 1);
+        await send({ type: 'document', json: parsedDocumentToJSON(parseDocument(md, next, {})), version: 8, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE, history: { kind: 'undo', outside: false } });
+        await page.waitForFunction(() => document.querySelector('.ProseMirror p')?.textContent === 'Rewritten by another writer.');
         await settle();
-        all = await edits();
-        assert.strictEqual(all.length, before + 2);
-        assert.strictEqual(all[all.length - 1].baseVersion, 6);
-        assert.strictEqual(all[all.length - 1].text, `${FRONT_AND_HEADING}Rewritten by another writer.\n\nAppended elsewhere.\n`,
-            'the "!" typed before the host\'s document is undone; the other writer\'s paragraph stays');
+        assert.strictEqual((await edits()).length, before + 1, 'taking VS Code\'s undo wrote nothing back');
     });
 
     test('Ctrl+S is kept from VS Code and sent as an edit that asks the host to save', async function () {

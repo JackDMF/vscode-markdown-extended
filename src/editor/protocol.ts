@@ -134,6 +134,19 @@ export interface DiagnosticEntry {
     source?: string;
 }
 
+/** An undo or a redo. */
+export type HistoryKind = 'undo' | 'redo';
+
+/**
+ * A document VS Code's undo or redo made (`HistoryKind`), and whether the
+ * step it took back or brought again was another writer's change — not one
+ * this page made or asked for.
+ */
+export interface HistoryCause {
+    kind: HistoryKind;
+    outside: boolean;
+}
+
 /** Host → webview. */
 export type HostMessage =
     /**
@@ -162,8 +175,19 @@ export type HostMessage =
      * #190): the page shows it and writes nothing — the formatting row says why
      * (with **Open file** for a version from git whose file exists), every edit
      * is refused at the caret, and only what changes nothing is offered.
+     * Why the text changed since the document before, where the host knows
+     * (3A): `history`, VS Code's undo or redo made it — asked by the page, the
+     * Edit menu, a text editor of the file — and whether the step it took back
+     * or brought again was another writer's (`outside`) rather than this
+     * page's; `requested`, a write the page asked for (a completion, a code
+     * action, a lens); neither, another writer's change. `editDropped`: an
+     * edit the page sent was not written, the file having changed meanwhile —
+     * the typing it carried is in no document.
      */
-    | { type: 'document'; json: ParsedDocumentJSON; version: number; defaultWrap: number; includes: boolean; inline: InlineEngineDefinition; exporting?: ExportFormatName; readOnly?: ReadOnly }
+    | {
+        type: 'document'; json: ParsedDocumentJSON; version: number; defaultWrap: number; includes: boolean; inline: InlineEngineDefinition;
+        exporting?: ExportFormatName; readOnly?: ReadOnly; history?: HistoryCause; requested?: true; editDropped?: true;
+    }
     /** The answer to a `render` request: the raw block's source rendered by the host's engine. */
     | { type: 'rendered'; requestId: number; html: string }
     /** The document cannot be shown without losing a byte; the webview offers the text editor instead. */
@@ -369,6 +393,22 @@ export type WebviewMessage =
      * parse (`InsertedBlocks`).
      */
     | { type: 'edit'; text: string; baseVersion: number; save?: true; reparse?: true; insert?: InsertedBlocks }
+    /**
+     * Undo or redo (`kind`) in the page, which keeps one timeline with VS
+     * Code's (3A). With `text`, the page took back or brought again a step of
+     * its own history, whose change reached the host as `steps` edits: the
+     * host runs VS Code's undo or redo until the document holds `text`, at
+     * most `steps` times — so VS Code's history moves with the page's — and
+     * writes `text` as an edit where it does not. Without `text`, the step is
+     * VS Code's to take (another writer's change, or one of the page's the
+     * page can no longer take back): the host runs VS Code's undo or redo
+     * `steps` times — stopping early once it holds `until` — and posts the
+     * result with `history`. Taken only for document `baseVersion` while the
+     * document holds the page's text (a press made before the answer to the
+     * one before it arrived, too), and only while the page's panel is the
+     * active editor.
+     */
+    | { type: 'history'; kind: HistoryKind; steps: number; baseVersion: number; text?: string; until?: string }
     /** Render a raw block's source after the person edited it. */
     | { type: 'render'; requestId: number; src: string }
     /** Open the snippet file an include expansion was read from (`mark.path`). */

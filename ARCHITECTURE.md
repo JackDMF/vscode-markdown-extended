@@ -1329,7 +1329,7 @@ text the other — never a diff:
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| host → page | `document { json, version, defaultWrap, includes, inline }` | Show this parse of document `version`; `includes`: whether any extension offers include choices (below); `inline`: the engine the page checks an edit's textblocks with |
+| host → page | `document { json, version, defaultWrap, includes, inline, history?, requested?, editDropped? }` | Show this parse of document `version`; `includes`: whether any extension offers include choices (below); `inline`: the engine the page checks an edit's textblocks with; `history { kind, outside }`: VS Code's undo or redo made this text, and whether the step it took was another writer's; `requested`: a write the page asked for (a completion, a code action, a lens); `editDropped`: the page's last edit was dropped because the file changed meanwhile (below, *One timeline*) |
 | host → page | `rendered { requestId, html }` | A raw block's new source, rendered by the host engine |
 | host → page | `error { message }` | The document cannot be shown without loss; offer the text editor |
 | host → page | `lenses { version, blocks, rows }` | Other extensions' code lenses, one row of `{ id?, title, tooltip?, surface?, artifact?, relation? }` per top-level block index (below) |
@@ -1350,6 +1350,7 @@ text the other — never a diff:
 | host → page | `hoverResult { requestId, html, range? }` | The hover providers' Markdown, rendered by the host with only trusted command links kept (as `data-mep-command` ids), and its source range |
 | page → host | `ready` | Loaded; send the document |
 | page → host | `edit { text, baseVersion, save?, reparse? }` | The whole text as the page would save it (250 ms after the last change); with `save`, the person pressed Ctrl+S and the host saves after applying it; with `reparse`, the host posts the document back after applying it, although it is the page's own text (the toolbar wrote syntax as source) |
+| page → host | `history { kind, steps, baseVersion, text? }` | Ctrl+Z or the redo key in the page. With `text`, the page took back (brought again) a step of its own, and the host runs VS Code's `undo` (`redo`) up to `steps` times until the document holds `text`; without, the step is VS Code's and the host runs it once (below, *One timeline*) |
 | page → host | `render { requestId, src }` | Render this raw block source |
 | page → host | `openSnippet { path }` | Open an expansion's snippet file (only paths the document's own marks name are opened) |
 | page → host | `openSource { line }` | Open the text editor beside, at this line |
@@ -1574,11 +1575,11 @@ a block the page had edited; a nested paragraph's `lineWidth`, which typing in a
 an admonition leaves as it was), and marks the transaction `addToHistory: false` and
 `PRESERVE_SOURCE_META`. Until 4.13.0 a nested node's stale attribute made its block differ,
 and the run replaced reached from it to whatever else changed — past an inserted block,
-whose undo it then dropped. prosemirror-history maps its steps through it, so an edit made
-before a change elsewhere — a save that trims trailing whitespace is one — stays
-undoable; a whole-document replace would have deleted every position those steps name.
-An edit still waiting in the page's 250 ms delay at that moment was computed against the
-superseded text and is dropped.
+whose undo it then dropped. prosemirror-history maps its steps through it, so its steps keep
+naming valid positions; a whole-document replace would have deleted every position those
+steps name. Which history takes the next Ctrl+Z after such a document is VS Code's to say
+(*One timeline*, below). An edit still waiting in the page's 250 ms delay at that moment was
+computed against the superseded text and is dropped, and the page says so (below).
 
 **An open source box under a change from outside** (#23). A source block's box and the
 properties' YAML box hold their text outside the document until they apply, and a re-sync
@@ -1611,6 +1612,80 @@ document holds as many of them before and after; anything less certain closes it
 does. A page verb that removes the block (Delete block) is the person's own and says nothing.
 A format-on-save that rewrites the block closes an open box as a change from outside would
 (accepted).
+
+### One timeline: undo across the page and other writers
+
+Ctrl+Z in the Visual Editor does what Ctrl+Z in a text editor of the same file would do
+(3A, decided 2026-12-04): it takes back the latest change to the file, whoever made it —
+the page's typing, a Replace All from the search view or a text editor beside, Claude or
+another extension — and the redo key (`Ctrl+Y` on Windows, `Ctrl+Shift+Z`, `Cmd+Shift+Z`)
+brings it back. VS Code's undo stack of the `TextDocument` is that timeline: it holds every
+edit the page sent, each one element, and every other writer's change, in order. The page
+cannot run it itself — `undo` pressed in a webview never reaches VS Code's command — so it
+asks the host (`history`), and the host runs `executeCommand('undo' | 'redo')` while the
+panel is active (with the page focused that is the custom editor's undo, which reaches the
+document; the page sees no `beforeinput` and no loop). Edit › Undo in the menu bar runs that
+command directly, not through the page: VS Code's plain undo — its document comes as any
+undo VS Code ran (`history`), with no hint and no caret placed, since the menu holds the
+keyboard, and the page's own typing comes back one sent edit at a time (Daniel, 2026-12-06:
+left so, worded so in the README and the CHANGELOG).
+
+The page's own history (prosemirror-history) stays the better hand for the steps on top
+that the page made since anything else touched the file: it groups typing as it always
+has and puts the selection back. `webview/timeline.ts` keeps, for each of those steps, how
+many edits it reached the host as; a step's edit never spans two steps (the pending edit is
+flushed when a new history step starts while it holds a change of the page's). Ctrl+Z with
+such a step on top: the page undoes it locally and posts `history` with its new `text` and
+`steps`; the host runs VS Code's `undo` until the document holds that text, at most `steps`
+times, and when the counts disagree writes the page's text as an edit instead (logged).
+With none, the page posts `history` without text: the host runs VS Code's `undo` once and
+posts the document it produced with `history { kind, outside }`. Every change the page did
+not make is a **barrier**: a host document with another text than the page sent, and one
+that came and went (`reportCaret`, told even when the page reported its caret meanwhile).
+The host's answer to an edit whose inserted blocks (`insertBlock`) it refused is the page's
+own, and none; one holding another writer's change (the edit dropped) is one. Below it the
+page's steps are VS Code's, one edit at a time — as in a text editor; the page's history
+keeps them, mapped, but no longer takes them.
+
+A step is one where the history's depth changes (`startsHistoryStep`) — one more, or fewer
+where prosemirror-history cuts its oldest 20 at the 121st. Each keeps the host's text before
+it, and once undone the text with it: a step the page's history dropped (its block replaced
+by the host's parse) is VS Code's, and its `history` carries that text as `until`, where the
+host stops however many steps the page counted. A key held down, or pressed twice before
+the answer arrives, sends its next press against the document the page still shows: the host
+runs it if that document's only successors are answers to presses (`pressBases`), else
+drops it. While VS Code's undo or redo runs for the page, a change of another reason is
+another writer's: the host stops, writes nothing over it, and posts the document as it is.
+
+Whether a step VS Code took was another writer's the host knows from the change's
+fingerprint (`textPrint`: length and FNV-1a of the text before and after): the session
+keeps the pairs of the page's own applied edits (`rememberOwn`, the last 200), and an undo
+or redo whose before/after pair is not one of them is `outside`. A change event with no
+content changes (VS Code clearing the dirty state after an undo back to the saved text) is
+ignored. A read-only page (`PageLock`, #190) refuses undo and redo as before; the host
+checks too.
+
+What the page says, in the caret hint, neutral, as every disappearance does:
+
+- *Changed outside the editor — Ctrl+Z undoes*: another writer's change arrived while the
+  keyboard was in the page (`keyboardInPage`: the webview's document has the focus and an
+  element of it holds it) and changed something on screen, and the
+  page did not ask for it (`requested`). A change made with the keyboard elsewhere — the
+  search view, a text editor beside — is told nothing when the person comes back.
+- *Outside change undone — Ctrl+Y redoes* and *Outside change redone — Ctrl+Z undoes*: VS
+  Code's undo or redo took another writer's step (`history.outside`). An undo of the page's
+  own steps says nothing, as ever.
+- *Your last typing wasn't kept — the file changed outside the editor at the same moment.*
+  (refusal tone): typing still in the 250 ms delay when another writer's document arrived,
+  or an edit the host dropped as stale (`editDropped`).
+
+Whatever the page draws while it takes the document in — a source box it closed (#23), a
+field whose target went, an insertion it refused — takes precedence over these (`hintsDrawn`
+counts what was drawn), then the lost typing. After a
+document VS Code's undo or redo produced, the caret goes to the end of the changed range
+nearest to where it was (`changedRanges` in `resync.ts`: per replaced block, the first and
+last differing positions widened to whole words; a different block count, the whole run),
+and the view scrolls only when that place is off screen. No flash (that comes with 1B).
 
 ### Where fidelity is enforced
 

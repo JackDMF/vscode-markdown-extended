@@ -140,7 +140,10 @@ suite('Editor refusals: one component, one dismiss rule (e2e)', () => {
         await showDocument();
         assert.strictEqual(await shown(), true, 'kept through a document with the same text');
         await showDocument(REFUSALS_DOC.replace('Last paragraph.', 'Last paragraph, changed.'));
-        assert.strictEqual(await shown(), false, 'gone with the document the host sent');
+        // Gone with the document the host sent; with the keyboard in the page and the change on screen,
+        // the hint now says that the file changed outside the editor (3A) — in its neutral tone.
+        const after = await hint();
+        assert.ok(after.shown && after.tone === 'neutral' && after.text.startsWith('Changed outside the editor'), JSON.stringify(after));
     });
 
     test('D13: an accepted edit that leaves the caret in place — a forward Delete — ends the refusal', async function () {

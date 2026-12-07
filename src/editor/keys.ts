@@ -23,6 +23,15 @@ export const APPLY_BINDING = 'Mod-Enter';
 /** What redoes in the page (`plugins.ts`). */
 export const REDO_BINDINGS: readonly string[] = ['Mod-y', 'Mod-Shift-z'];
 
+/**
+ * The one of `REDO_BINDINGS` VS Code itself redoes with on the platform — what
+ * a hint that offers the redo names (3A): Ctrl+Y on Windows, Ctrl+Shift+Z on
+ * Linux, Cmd+Shift+Z on a Mac. The page takes both everywhere.
+ */
+export function redoBinding(windows: boolean): string {
+    return windows ? 'Mod-y' : 'Mod-Shift-z';
+}
+
 /** The keys that only modify another: none of them acts, hides a hover, or types — one set for every reader (the bars, the row, the tooltips, the language card). */
 export const MODIFIER_KEYS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 
@@ -106,6 +115,11 @@ export function keyLabel(binding: string, mac: boolean): string {
         }
     });
     return [...modifiers, key.length === 1 ? key.toUpperCase() : key].join('+');
+}
+
+/** Whether this page runs on Windows, where VS Code redoes with Ctrl+Y (`redoBinding`). */
+export function isWindowsPlatform(): boolean {
+    return typeof navigator !== 'undefined' && /^Win/.test(navigator.platform);
 }
 
 /** Whether this page runs on an Apple platform, where the editing modifier is Cmd (the host, which has no `navigator`, is not). */
