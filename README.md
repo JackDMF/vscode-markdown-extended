@@ -491,17 +491,20 @@ To remove, convert or edit a note as a whole, use its bar (below).
 
 `Ctrl+F` (`Cmd+F`) opens a find line under the formatting row. It searches the text as you
 see it — not the Markdown — so `Gott ist` finds the words across a mark, a space finds a
-no-break space, `"` finds „ “ ” and `'` finds ’. Every hit is framed, the current one solid;
-a hit inside a source block or an admonition's title frames the block or the title. It
-works in a read-only document too.
+no-break space, `"` finds „ “ ” and `'` finds ’. Every hit is framed, the current one solid —
+a word in a source block's rendering or in an admonition's title too. Past 999 hits the count
+says `999+`, and each is still reached. It works in a read-only document too.
 
 | Keys | Does |
 | ---- | ---- |
-| `Ctrl+F` (`Cmd+F`), on Windows and Linux also `Ctrl+H` | Opens the find line, the selected word in its field (as VS Code's `editor.find.seedSearchStringFromSelection` says) |
+| `Ctrl+F` (`Cmd+F`); on Windows and Linux also `Ctrl+H`, on a Mac `Cmd+Option+F` | Opens the find line, the selected word in its field (as VS Code's `editor.find.seedSearchStringFromSelection` says) |
 | `Enter` / `Shift+Enter` in the field | Next / previous match, round the end |
-| `F3` / `Shift+F3` (on a Mac also `Cmd+G` / `Cmd+Shift+G`) | Next / previous match, from the text too |
-| `Alt+C` (on a Mac `Option+C`) | Match Case on or off |
-| `Esc` | Closes it; the caret goes to the end of the current hit, nothing selected |
+| `F3` / `Shift+F3` (on a Mac also `Cmd+G` / `Cmd+Shift+G`) | Next / previous match, from the text too, with the last query |
+| `Alt+C` (on a Mac `Cmd+Option+C`) | Match Case on or off |
+| `Esc` | Closes it; the caret goes to the end of the current hit, nothing selected — after a hit in a source block, right after the block |
+
+VS Code's own shortcuts — `Ctrl+P`, `Ctrl+Shift+P`, `F1`, `Ctrl+W`, `Ctrl+Tab` — work from the
+find field as from VS Code's find widget; `Ctrl+Z` there undoes only the field.
 
 There is no replace yet: replace in a text editor of the file.
 

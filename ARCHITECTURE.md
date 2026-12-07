@@ -3251,43 +3251,69 @@ content.
   with one position per character (a leaf or a note edge is a `\u0000` that no query
   matches, so a hit never spans a note's reference and its text); a source or injected block
   is one *block* run whose text the page reads from its rendered HTML (`atomText` in
-  `main.ts`, script, style and template removed, cached); an admonition's title is a *title*
-  run on the node. The front matter is not searched. `foldText` keeps every length, so a
-  match's offsets are positions: any `\p{Zs}` is a space, „ “ ” are `"`, ‚ ‘ ’ are `'`, and
-  without Match Case a letter is lower-cased when that keeps its length. Hits do not overlap
-  and stop at `MAX_HITS` (999, shown `999+`).
+  `main.ts`, script, style and template removed, cached; a source block with no rendering is
+  its source, as it shows); an admonition's title is a *title* run on the node. The front
+  matter is not searched. `foldText` keeps every length, so a match's offsets are positions:
+  any `\p{Zs}` is a space, „ “ ” are `"`, ‚ ‘ ’ are `'`, and without Match Case a letter is
+  lower-cased when that keeps its length. Hits do not overlap; a block's or a title's hits
+  share the node's position and are told apart by their `ordinal` in the run. Every hit is
+  kept, however many: past `MAX_HITS` (999) the count says `999+`, and stepping, F3 and a
+  step from the caret reach them all (binary searches over the hits in document order).
 - **State** (`webview/find.ts`, `findPlugin`, last among the plugins). The plugin state holds
   the open flag, the query, Match Case, the hits and the current one, and the caret the last
-  step started from; metas open, close, set the query or Match Case, or step. Any change of
-  the document while the line is open searches again and keeps the current hit the same
-  occurrence through the mapping (`sameOrNext`). A step starts from the caret when it moved
-  since the last step, else from the current hit, round the end. The query and Match Case
-  live in the module while the page lives; nothing goes to `vscode.getState()` or the host.
+  step started from; metas open, close, set the query or Match Case, step, `refresh` and
+  `window`. A change of the document while the line is open does not search: the hits are
+  mapped through the transaction (`mappedThrough`; a hit whose text went is dropped, as is a
+  replaced atom), the current one the same occurrence or the next, and the state is `stale`.
+  The view starts a timer on each such change and sends `refresh` once the typing pauses
+  (`REFRESH_MS`, 150 ms), which searches again and keeps the current hit (`sameOrNext`). A
+  step starts from the caret when it moved since the last step, else from the current hit,
+  round the end. The query and Match Case live in the module while the page lives; nothing
+  goes to `vscode.getState()` or the host.
 - **Drawing.** A text hit is inline decorations, one per text node it covers
   (`mep-find-hit`, `mep-find-current`; `mep-find-start` / `mep-find-end` where it goes on
-  across a mark's edge, so the pieces read as one box); a block or a title is a node
-  decoration (`mep-find-block`, `mep-find-title`). Style A: a frame in the editor's
-  foreground — High Contrast's contrast borders —, square, the current solid 2 px, the
-  others dashed 1 px, drawn as a box-shadow or an outline so the text does not move.
+  across a mark's edge, so the pieces read as one box). Up to `DRAW_ALL` (999) hits all are
+  drawn; past it, those overlapping the part of the document on screen and 200 on each side,
+  and the current one (`drawnRange`): the view reads that part with `posAtCoords` after a
+  scroll or a change of size and sends `window` when it leaves what is drawn. A word in a
+  source block's or injected content's rendering, or in an admonition's title, is drawn by
+  the view (`findFrames.ts`): those are atoms, whose DOM ProseMirror maps no positions into,
+  so the word is looked up in that DOM — the hit's `ordinal`-th occurrence of the query in
+  the text of its text nodes (scripts, styles, a textarea skipped), indexed once per node and
+  query — and framed by a box of the same size laid over it in `.mep-find-layer`, a layer of
+  the mount's own: the atom's DOM is not changed, its rendering and its round trip stay as
+  they are. Only the atoms near the screen are measured, a block's many hits found by
+  bisection; where the word is not found (an open source box), the block is framed whole.
+  Style A for all: a frame in the editor's foreground — High Contrast's contrast borders —,
+  square, the current solid 2 px, the others dashed 1 px; in the text a border with a
+  negative margin as wide, so the text does not move.
 - **The line** (`FindBarView`, a `PluginView`) is inserted before the editor's DOM; while
   open, `.mep-find-open` on the mount makes `--mep-head-height` the row and the line, which
-  the padding, the sticky source chips and `rowCeiling` (`clearance.ts`) read. Its buttons
-  never take the focus from a pointer press; its tooltips are the row's (`Tooltips`).
-  `focusPlace.ts` reads the line as a control (`chromeControl`), so the row shows its lock
-  while the focus is in it. The current hit is brought into view below the header only when
-  it is out of view; the mount's one status region (`announceHint`) says the count and the hit's context. The line is a second sibling between the row and the text.
+  the padding, the sticky source chips and `rowCeiling` (`clearance.ts`) read. It is a
+  second sibling between the row and the text. Its buttons never take the focus from a
+  pointer press; its tooltips are the row's (`Tooltips`). `focusPlace.ts` reads the line as
+  a control (`chromeControl`), so the row shows its lock while the focus is in it. The
+  current hit — its word, in an atom too — is brought into view below the header only when
+  it is out of view; the mount's one status region (`announceHint`) says the count and the
+  hit's context.
 - **Keys.** A window capture listener takes Ctrl/Cmd+F, F3 / Shift+F3, on Windows and Linux
   Ctrl+H, on a Mac Cmd+G / Cmd+Shift+G and Cmd+Option+F, before VS Code's webview forwarding
-  sees them (as for Ctrl/Cmd+S). Inside the line every key is kept from VS Code but Ctrl/Cmd+S.
-  Opening seeds the field as `editor.find.seedSearchStringFromSelection` for Markdown says
-  (`findSettings`, posted by `LanguageFeatures` with `completionSettings`): `always` the
-  selection or the word at the caret, `selection` only a selection, `never` nothing. Esc closes
-  the line in the transaction that puts the caret at the current hit's end, nothing selected
-  (after a block or title hit: the first text position after it), and gives the text the
-  focus. F3 with the line closed opens it with the last query and steps, the focus staying.
+  sees them (as for Ctrl/Cmd+S). In the line, only its own keys (Enter, Shift+Enter, Esc,
+  Match Case: Alt+C, on a Mac Cmd+Option+C as in VS Code's find widget, so Option+C still
+  types its character) and the field's undo and redo are kept from VS Code — its undo would
+  undo the document; every other key goes on to VS Code, so its shortcuts (Ctrl+P, F1,
+  Ctrl+W, Ctrl+Tab) work from the field as from its own find widget, and as from a source
+  box's textarea. Opening seeds the field as `editor.find.seedSearchStringFromSelection` for
+  Markdown says (`findSettings`, posted by `LanguageFeatures` with `completionSettings`):
+  `always` the selection or the word at the caret, `selection` only a selection, `never`
+  nothing. Esc closes the line in the transaction that puts the caret at the current hit's
+  end, nothing selected (after a block's hit: the first text position after the block; after
+  a title's, the admonition's text), and gives the text the focus. F3 with the line closed
+  opens it and steps from the caret, the focus staying, with the last query — seeded as
+  Ctrl/Cmd+F seeds only when there is none, as VS Code's F3.
 - **Read-only.** Find changes no document, so it works unchanged under a `PageLock`.
 - **Later.** Replace (in the text editor, then in the page), whole word and regular
-  expressions; a word's frame inside a source block.
+  expressions.
 
 ### Inserting blocks for another extension
 

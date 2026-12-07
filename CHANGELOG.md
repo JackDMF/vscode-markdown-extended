@@ -9,8 +9,9 @@
 - Undoing your own typing in the Visual Editor now also moves VS Code's undo history, so Ctrl+Z in a text editor of the file goes on from there instead of bringing back what you had just undone. Edit › Undo in the menu bar stays VS Code's own undo: no hint, and your typing comes back in smaller pieces.
 - A `---` line typed in the properties' Edit as source box, with text after it, now shows that text as its own blocks after the front matter as soon as the box is applied, left or saved, and that text is no longer written a second time at the next save or put on the clipboard by a change from outside. Text typed after saving, before the file was read back, goes to the clipboard with a hint, as for a source block's box.
 - An Edit source box you emptied, then closed by a change from outside or by its save becoming separate blocks, no longer overwrites your clipboard with nothing: the hint says your change was not applied and leaves the clipboard out.
-- The Visual Editor has its own find: Ctrl+F (Cmd+F) opens a line under the formatting row, and Enter, Shift+Enter, F3 or its ↑ ↓ buttons go from hit to hit, every hit framed and the current one solid. It searches the text as you see it — across marks, a space for a no-break space, `"` for „ “ ” — with Match Case (Alt+C), also in read-only documents.
+- The Visual Editor has its own find: Ctrl+F (Cmd+F) opens a line under the formatting row, and Enter, Shift+Enter, F3 or its ↑ ↓ buttons go from hit to hit, every hit framed and the current one solid — a word in a source block's rendering too. It searches the text as you see it — across marks, a space for a no-break space, `"` for „ “ ” — with Match Case (Alt+C, Cmd+Option+C on a Mac), also in read-only documents.
 - Esc closes find with the caret at the end of the current hit, nothing selected, so you type on there. Opening it puts the selected word in the field, as VS Code's `editor.find.seedSearchStringFromSelection` says.
+- Find reaches every hit, past 999 too (the count then says 999+), and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 
