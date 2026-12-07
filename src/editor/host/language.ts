@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { SeedMode, seedModeOf } from '../find';
 import type { HostMessage, WebviewMessage } from '../protocol';
 import { CompletionController, acceptOnEnterFor } from './completion';
 import { DiagnosticsController } from './diagnostics';
@@ -24,6 +25,11 @@ export interface LanguageHost {
     send(msg: HostMessage): Promise<void>;
 }
 
+/** `editor.find.seedSearchStringFromSelection` for Markdown in the document's folder: its `[markdown]` override, else the general one. */
+export function findSeedFor(uri: vscode.Uri): SeedMode {
+    return seedModeOf(vscode.workspace.getConfiguration('editor', { uri, languageId: 'markdown' }).get('find.seedSearchStringFromSelection'));
+}
+
 /**
  * The host's half of completion, diagnostics and hover in the page
  * (ARCHITECTURE.md, *Completion, diagnostics and hover*). As with lenses and
@@ -46,7 +52,8 @@ export class LanguageFeatures implements vscode.Disposable {
         this.hover = new HoverController(host);
         this.diagnostics = new DiagnosticsController(host);
         this.configuration = vscode.workspace.onDidChangeConfiguration(e => {
-            if (e.affectsConfiguration('editor.acceptSuggestionOnEnter', { uri: this.host.port.document.uri, languageId: 'markdown' })) {
+            const scope = { uri: this.host.port.document.uri, languageId: 'markdown' };
+            if (e.affectsConfiguration('editor.acceptSuggestionOnEnter', scope) || e.affectsConfiguration('editor.find.seedSearchStringFromSelection', scope)) {
                 void this.sendSettings();
             }
         });
@@ -59,17 +66,19 @@ export class LanguageFeatures implements vscode.Disposable {
 
     /**
      * The session posted a document: the page's diagnostics are drawn afresh
-     * on it, and the list's settings follow it — a page loaded again starts
-     * from VS Code's defaults.
+     * on it, and the list's and the find bar's settings follow it — a page
+     * loaded again starts from VS Code's defaults.
      */
     documentPosted(): void {
         this.diagnostics.schedule();
         void this.sendSettings();
     }
 
-    /** VS Code's settings for the caret's list, as they are for this document now. */
-    private sendSettings(): Promise<void> {
-        return this.host.send({ type: 'completionSettings', acceptSuggestionOnEnter: acceptOnEnterFor(this.host.port.document.uri) });
+    /** VS Code's settings for the caret's list and for the find bar's field, as they are for this document now. */
+    private async sendSettings(): Promise<void> {
+        const uri = this.host.port.document.uri;
+        await this.host.send({ type: 'completionSettings', acceptSuggestionOnEnter: acceptOnEnterFor(uri) });
+        await this.host.send({ type: 'findSettings', seed: findSeedFor(uri) });
     }
 
     receive(msg: WebviewMessage): void {

@@ -304,6 +304,24 @@ suite('Editor host: completion, diagnostics and hover', () => {
         assert.deepStrictEqual(back, { type: 'completionSettings', acceptSuggestionOnEnter: 'on' });
     });
 
+    test('the find bar\'s seeding follows VS Code\'s editor.find setting for Markdown, posted after the document and again when it changes', async function () {
+        this.timeout(15000);
+        const after = webview.posted.findIndex(m => m.type === 'document');
+        const first = webview.posted.slice(after).find(m => m.type === 'findSettings');
+        assert.deepStrictEqual(first, { type: 'findSettings', seed: 'always' }, 'VS Code\'s default, after the document');
+        const markdown = () => vscode.workspace.getConfiguration('editor', { languageId: 'markdown' });
+        const before = webview.posted.length;
+        await markdown().update('find.seedSearchStringFromSelection', 'never', vscode.ConfigurationTarget.Global, true);
+        try {
+            const never = await until(() => webview.posted.slice(before).find(m => m.type === 'findSettings'), 5000);
+            assert.deepStrictEqual(never, { type: 'findSettings', seed: 'never' }, 'the [markdown] override');
+        } finally {
+            await markdown().update('find.seedSearchStringFromSelection', undefined, vscode.ConfigurationTarget.Global, true);
+        }
+        const back = await until(() => webview.posted.slice(before).filter(m => m.type === 'findSettings')[1], 5000);
+        assert.deepStrictEqual(back, { type: 'findSettings', seed: 'always' });
+    });
+
     test('a question from a page on another version is answered with nothing, and VS Code is not asked', async function () {
         this.timeout(10000);
         answers.set('vscode.executeCompletionItemProvider', () => idItems());

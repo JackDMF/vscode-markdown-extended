@@ -37,7 +37,9 @@ type PlainPlace =
  *   the bubble, a menu, an object bar; `field` when it is an inline field (a
  *   bar's, or the row's own **Insert → Link…**).
  * - `control`: a control a node view declares as its own — an open source box
- *   (`RawBlockView`), anything in the properties panel (`PropertiesView`).
+ *   (`RawBlockView`), anything in the properties panel (`PropertiesView`) —
+ *   or the find bar, which holds the keyboard away from the text as they do
+ *   (`owner` null).
  *   The selection is still there but hidden behind it, and nothing that acts
  *   on it may be offered; `owner` is the block that declared it, `role` what
  *   kind of control it is (`ControlRole`).
@@ -61,6 +63,13 @@ interface Container {
 export interface PlaceReader<E> {
     control(el: E): DeclaredControl | null;
     inlineField(el: E): boolean;
+    /**
+     * A control of the editor's own outside the text that holds the keyboard
+     * away from it as a node view's does — the find bar: the row says the
+     * focus is outside the text (role `button`) while it has it. `null` for
+     * the rest of the chrome; absent, none is.
+     */
+    chromeControl?(el: E): DeclaredControl | null;
 }
 
 /** The place of the focused element `active`, against the editable root and the mount that holds it and the bars. */
@@ -75,12 +84,20 @@ export function placeOf<E extends Container>(active: E | null, viewDom: Containe
         const control = read.control(active);
         return control === null ? { kind: 'content' } : { kind: 'control', control };
     }
-    return mount?.contains(active) ? { kind: 'chrome', field: read.inlineField(active) } : { kind: 'away' };
+    if (!mount?.contains(active)) {
+        return { kind: 'away' };
+    }
+    const own = read.chromeControl?.(active) ?? null;
+    return own === null ? { kind: 'chrome', field: read.inlineField(active) } : { kind: 'control', control: own };
 }
+
+/** The class of the find bar (`find.ts`): the one control of the chrome (`chromeControl`). */
+export const FIND_BAR_CLASS = 'mep-find';
 
 const DOM_READER: PlaceReader<Element> = {
     control: el => rawBlockControl(el) ?? panelControl(el),
     inlineField: el => el.classList.contains('mep-inline-field'),
+    chromeControl: el => (el.closest(`.${FIND_BAR_CLASS}`) !== null ? { pos: undefined, role: 'button' } : null),
 };
 
 /** Where the focus of the page is, for `view`. */

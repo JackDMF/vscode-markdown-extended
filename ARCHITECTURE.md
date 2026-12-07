@@ -1368,6 +1368,7 @@ text the other — never a diff:
 | host → page | `map { id, toSource?, toPage? }` | Map these page positions to source positions and these source positions to page positions, with the page's own document (below) |
 | host → page | `completions { requestId, version, items, incomplete }` | The completions at the caret, `{ label, detail?, kind?, insertText, range?, sortText?, filterText?, snippetOrEdits? }` each, VS Code's order, capped; empty when stale (below, *Completion, diagnostics and hover*) |
 | host → page | `completionSettings { acceptSuggestionOnEnter }` | VS Code's `editor.acceptSuggestionOnEnter` for Markdown (`on`, `smart`, `off`): after every `document` and when it changes |
+| host → page | `findSettings { seed }` | VS Code's `editor.find.seedSearchStringFromSelection` for Markdown (`never`, `always`, `selection`), which the find bar seeds its field by: after every `document` and when it changes (below, *Finding text*) |
 | host → page | `completionApplied { requestId, version, caret }` | After the document the applied completion produced: where the caret goes in it, `null` when nothing was applied |
 | host → page | `diagnostics { version, items }` | Every diagnostic VS Code holds for the document, `{ range, severity, message, code?, source? }` each, in the text the host holds for the page |
 | host → page | `quickFixes { requestId, items }` | The quick fixes for a diagnostic's range, `CodeActionItem`s run with `runAction` |
@@ -3238,6 +3239,88 @@ and a file over Remote (SSH, WSL, a container) stay editable.
   left to VS Code.
 - **Reuse.** The diff's review mode (1B) is meant to be the same `PageLock` with its own words
   and buttons; `PageLockAction.id` grows with it.
+
+### Finding text
+
+Ctrl/Cmd+F in the page opens the editor's own find line (2B), the second line of the fixed
+header under the formatting row; VS Code's find widget does not reach into a webview's
+content.
+
+- **What matches** (`find.ts`, pure, imported by the host for its types only). The text is
+  read as drawn, not as written: `runsOf` walks the document — a textblock is a *text* run
+  with one position per character (a leaf or a note edge is a `\u0000` that no query
+  matches, so a hit never spans a note's reference and its text); a source or injected block
+  is one *block* run whose text the page reads from its rendered HTML (`atomText` in
+  `main.ts`, script, style and template removed, cached; a source block with no rendering is
+  its source, as it shows); an admonition's title is a *title* run on the node. The front
+  matter is not searched. `foldText` keeps every length, so a match's offsets are positions:
+  any `\p{Zs}` is a space, „ “ ” are `"`, ‚ ‘ ’ are `'`, and without Match Case a letter is
+  lower-cased when that keeps its length. Hits do not overlap; a block's or a title's hits
+  share the node's position and are told apart by their `ordinal` in the run. Every hit is
+  kept and counted, however many (`1200 of 1855`; Daniel 2026-12-07), and stepping, F3 and
+  a step from the caret reach them all (binary searches over the hits in document order).
+- **State** (`webview/find.ts`, `findPlugin`, last among the plugins). The plugin state holds
+  the open flag, the query, Match Case, the hits and the current one, and the caret the last
+  step started from; metas open, close, set the query or Match Case, step, `refresh` and
+  `window`. A change of the document while the line is open does not search: the hits are
+  mapped through the transaction (`mappedThrough`; a hit whose text went is dropped, as is an
+  atom that went — one written anew the same, as the page does with the block after an
+  Enter, keeps its hits: same type, source, rendering and title in the stretch it was mapped
+  to), the current one the same occurrence or the next, and the state is `stale`. The hit
+  current before the first such change is kept, mapped (`anchor`). The view starts a timer
+  on each such change and sends `refresh` once the typing pauses (`REFRESH_MS`, 150 ms),
+  which searches again and finds that hit again (`sameOrNext`), not the one standing in for
+  it meanwhile; a step drops the anchor, the person's choice standing. A
+  step starts from the caret when it moved since the last step, else from the current hit,
+  round the end. The query and Match Case live in the module while the page lives; nothing
+  goes to `vscode.getState()` or the host.
+- **Drawing.** A text hit is inline decorations, one per text node it covers
+  (`mep-find-hit`, `mep-find-current`; `mep-find-start` / `mep-find-end` where it goes on
+  across a mark's edge, so the pieces read as one box). Up to `DRAW_ALL` (999) hits all are
+  drawn; past it, those overlapping the part of the document on screen and 200 on each side,
+  and the current one (`drawnRange`): the view reads that part with `posAtCoords` after a
+  scroll or a change of size and sends `window` when it leaves what is drawn. A word in a
+  source block's or injected content's rendering, or in an admonition's title, is drawn by
+  the view (`findFrames.ts`): those are atoms, whose DOM ProseMirror maps no positions into,
+  so the word is looked up in that DOM — the hit's `ordinal`-th occurrence of the query in
+  the text of its text nodes (scripts, styles, a textarea skipped), indexed once per node and
+  query, again when the atom's children were swapped (a source box opened or cancelled) —
+  and framed by a box of the same size laid over it in `.mep-find-layer`, a layer of
+  the mount's own: the atom's DOM is not changed, its rendering and its round trip stay as
+  they are. Only the atoms near the screen are measured, a block's many hits found by
+  bisection; where the word is not found (an open source box), the block is framed whole.
+  While the line is open a `MutationObserver` on the editor's DOM draws the frames again on
+  such a swap, which no transaction tells.
+  Style A for all: a frame in the editor's foreground — High Contrast's contrast borders —,
+  square, the current solid 2 px, the others dashed 1 px; in the text a border with a
+  negative margin as wide, so the text does not move.
+- **The line** (`FindBarView`, a `PluginView`) is inserted before the editor's DOM; while
+  open, `.mep-find-open` on the mount makes `--mep-head-height` the row and the line, which
+  the padding, the sticky source chips and `rowCeiling` (`clearance.ts`) read. It is a
+  second sibling between the row and the text. Its buttons never take the focus from a
+  pointer press; its tooltips are the row's (`Tooltips`). `focusPlace.ts` reads the line as
+  a control (`chromeControl`), so the row shows its lock while the focus is in it. The
+  current hit — its word, in an atom too — is brought into view below the header only when
+  it is out of view; the mount's one status region (`announceHint`) says the count and the
+  hit's context.
+- **Keys.** A window capture listener takes Ctrl/Cmd+F, F3 / Shift+F3, on Windows and Linux
+  Ctrl+H, on a Mac Cmd+G / Cmd+Shift+G and Cmd+Option+F, before VS Code's webview forwarding
+  sees them (as for Ctrl/Cmd+S). In the line, only its own keys (Enter, Shift+Enter, Esc,
+  Match Case: Alt+C, on a Mac Cmd+Option+C as in VS Code's find widget, so Option+C still
+  types its character) and the field's undo and redo are kept from VS Code — its undo would
+  undo the document; every other key goes on to VS Code, so its shortcuts (Ctrl+P, F1,
+  Ctrl+W, Ctrl+Tab) work from the field as from its own find widget, and as from a source
+  box's textarea. Opening seeds the field as `editor.find.seedSearchStringFromSelection` for
+  Markdown says (`findSettings`, posted by `LanguageFeatures` with `completionSettings`):
+  `always` the selection or the word at the caret, `selection` only a selection, `never`
+  nothing. Esc closes the line in the transaction that puts the caret at the current hit's
+  end, nothing selected (after a block's hit: the first text position after the block; after
+  a title's, the admonition's text), and gives the text the focus. F3 with the line closed
+  opens it and steps from the caret, the focus staying, with the last query — seeded as
+  Ctrl/Cmd+F seeds only when there is none, as VS Code's F3.
+- **Read-only.** Find changes no document, so it works unchanged under a `PageLock`.
+- **Later.** Replace (in the text editor, then in the page), whole word and regular
+  expressions.
 
 ### Inserting blocks for another extension
 
