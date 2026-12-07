@@ -3275,7 +3275,7 @@ content.
   never take the focus from a pointer press; its tooltips are the row's (`Tooltips`).
   `focusPlace.ts` reads the line as a control (`chromeControl`), so the row shows its lock
   while the focus is in it. The current hit is brought into view below the header only when
-  it is out of view; a `role=status` region says the count and the hit's context.
+  it is out of view; the mount's one status region (`announceHint`) says the count and the hit's context. The line is a second sibling between the row and the text.
 - **Keys.** A window capture listener takes Ctrl/Cmd+F, F3 / Shift+F3, on Windows and Linux
   Ctrl+H, on a Mac Cmd+G / Cmd+Shift+G and Cmd+Option+F, before VS Code's webview forwarding
   sees them (as for Ctrl/Cmd+S). Inside the line every key is kept from VS Code but Ctrl/Cmd+S.

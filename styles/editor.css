@@ -685,14 +685,6 @@ img.mep-pending-range {
 /* Match Case stands beside the field; inside it only where the bar is narrowest (below). */
 .mep-find .mep-find-option-inside { display: none; width: 20px; height: 18px; margin-left: 2px; }
 .mep-find .mep-find-option-inside .codicon { font-size: 14px; }
-.mep-find-live {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-}
 /* Narrow: a shorter field and `3/12`; narrowest, Match Case goes inside the field. Previous, next and close never leave. */
 @media (max-width: 599px) {
     .mep-find-field { flex-basis: 16ch; }

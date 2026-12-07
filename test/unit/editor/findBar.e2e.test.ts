@@ -124,7 +124,7 @@ suite('Editor find bar (e2e)', () => {
             open: !el.hidden,
             focus: document.activeElement?.className ?? '',
             count: visibleText(sel.count),
-            live: el.querySelector('.mep-find-live')?.textContent ?? '',
+            live: document.querySelector('.mep-editor > .mep-live')?.textContent ?? '',
             value: (el.querySelector(sel.input) as HTMLInputElement).value,
             selectedAll: (() => {
                 const i = el.querySelector(sel.input) as HTMLInputElement;
@@ -192,6 +192,7 @@ suite('Editor find bar (e2e)', () => {
         const state = await bar();
         assert.strictEqual(state.count, `1 of ${HITS}`);
         assert.ok(state.live.startsWith(`1 of ${HITS}: `), state.live);
+        assert.strictEqual(await page.$$eval('.mep-editor [role="status"]', els => els.length), 1, 'said through the mount\'s one status region');
         assert.deepStrictEqual(await boxes(), ['*Got', '*t', 'Gott', 'gott', 'Gott', 'Gott'], 'the word in the text; Got|tes in two pieces');
         const edge = await page.evaluate(() => {
             const [a, b] = Array.from(document.querySelectorAll('.mep-find-current')) as HTMLElement[];
@@ -327,6 +328,24 @@ suite('Editor find bar (e2e)', () => {
         await press('Enter');
         assert.deepStrictEqual((await boxes()).filter(b => b.startsWith('*')), ['*Absatz'], 'one current');
         assert.strictEqual((await bar()).count, '3 of 3', 'from the caret: the next after it is "Absatz" of "Letzter Absatz"');
+    });
+
+    test('a document from the host while the bar is open (another writer): found again, the current hit the same, the bar and the keyboard where they were', async function () {
+        this.timeout(30000);
+        await open(this);
+        await clickText(page, 'Lektion');
+        await findKeys();
+        await replaceQuery('absatz');
+        await press('Enter');
+        assert.strictEqual((await bar()).count, '2 of 2', '"Letzter Absatz" current');
+        await show(FIND_DOC.replace('# Lektion\n', '# Lektion\n\nEin neuer Absatz oben.\n'));
+        const state = await bar();
+        assert.strictEqual(state.open, true, 'the bar stays');
+        assert.strictEqual(state.focus, 'mep-find-input', 'the keyboard stays in the field');
+        assert.strictEqual(state.count, '3 of 3', 'the new one counted; "Letzter Absatz" still current');
+        assert.deepStrictEqual((await boxes()).filter(b => b.startsWith('*')), ['*Absatz']);
+        const current = await page.$eval('.mep-find-current', el => el.closest('p')?.textContent ?? '');
+        assert.strictEqual(current, 'Letzter Absatz.');
     });
 
     test('a hit in a margin note far down is scrolled into view on Enter', async function () {

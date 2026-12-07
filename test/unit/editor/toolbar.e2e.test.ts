@@ -118,7 +118,8 @@ suite('Editor toolbar (e2e)', () => {
                 heights: [...new Set(controls.map(c => c.offsetHeight))],
                 tops: [...new Set(controls.map(c => Math.round(c.getBoundingClientRect().top)))],
                 faces: Array.from(bar.querySelectorAll('.mep-menu-face:not(.mep-more-face)')).map(f => ({ text: f.textContent, samples: f.querySelectorAll('.mep-sample').length, chevron: f.querySelector(':scope > .mep-menu-caret > .codicon-chevron-down') !== null })),
-                fixed: getComputedStyle(bar).position === 'fixed' && bar.nextElementSibling?.classList.contains('ProseMirror'),
+                // Before the text: past the find line (2B), the header's second line, which stands between them.
+                fixed: getComputedStyle(bar).position === 'fixed' && (bar.nextElementSibling?.classList.contains('mep-find') ? bar.nextElementSibling.nextElementSibling : bar.nextElementSibling)?.classList.contains('ProseMirror'),
             };
         });
         assert.deepStrictEqual(row.groups, [

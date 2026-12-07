@@ -30,6 +30,7 @@ import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { isMacPlatform } from '../keys';
 import { FindHit, FindResult, SeedMode, countLabel, findHits, firstAtOrAfter, hitContext, sameOrNext, stepFromCaret, stepFromHit, wordAround } from '../find';
 import { rowCeiling } from './clearance';
+import { announceHint } from './hint';
 import { FIND_BAR_CLASS } from './focusPlace';
 import { Tooltips } from './tooltip';
 
@@ -291,7 +292,6 @@ class FindBarView implements PluginView {
     private readonly next: HTMLElement;
     private readonly close: HTMLElement;
     /** What a screen reader hears on each step: the count and the words around the hit. */
-    private readonly live: HTMLElement;
     private readonly tips: Tooltips;
     private readonly listeners: [EventTarget, string, EventListener, boolean][] = [];
     private revealed = 0;
@@ -338,13 +338,8 @@ class FindBarView implements PluginView {
         this.tips.attach(this.next, () => ({ parts: ['Next Match (Enter)'] }), 'below', false);
         this.tips.attach(this.close, () => ({ parts: ['Close (Escape)'] }), 'below', false);
 
-        this.live = document.createElement('div');
-        this.live.className = 'mep-find-live';
-        this.live.setAttribute('role', 'status');
-        this.live.setAttribute('aria-live', 'polite');
-        this.live.setAttribute('aria-atomic', 'true');
 
-        this.bar.append(field, this.count.holder, caseBeside, this.prev, this.next, this.close, this.live);
+        this.bar.append(field, this.count.holder, caseBeside, this.prev, this.next, this.close);
         this.mount.insertBefore(this.bar, view.dom);
 
         // The keyboard stays where it is when a control is pressed: in the field, or in the text.
@@ -376,7 +371,6 @@ class FindBarView implements PluginView {
         this.mount.classList.toggle(OPEN_CLASS, s.open);
         if (!s.open) {
             if (wasOpen) {
-                this.live.textContent = '';
                 this.said = '';
             }
             return;
@@ -577,7 +571,7 @@ class FindBarView implements PluginView {
         window.scrollBy(0, r.height >= room ? r.top - top : r.top - (top + (room - r.height) / 2));
     }
 
-    /** Tell a screen reader the count and the words around the current hit, once per move. */
+    /** Tell a screen reader the count and the words around the current hit, once per move: through the mount's one status region (`hint.ts`). */
     private say(s: FindState): void {
         const count = countLabel(s.query, s.current, s.result.hits.length, s.result.more, false);
         const hit = s.result.hits[s.current];
@@ -586,7 +580,7 @@ class FindBarView implements PluginView {
             return;
         }
         this.said = text;
-        this.live.textContent = text;
+        announceHint(this.view, text);
     }
 }
 
