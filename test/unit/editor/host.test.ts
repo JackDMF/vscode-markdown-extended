@@ -2841,6 +2841,40 @@ suite('Editor host: what the page sends while its own text is parsed again', () 
         }
     });
 
+    test('an edit dropped as stale is not the page\'s word: another writer who then makes exactly its text posts no echo, and an edit against the version before is still dropped', async function () {
+        this.timeout(10000);
+        const s = await open(FILE);
+        try {
+            const first = s.posted();
+            const other = new vscode.WorkspaceEdit();
+            other.insert(s.uri, new vscode.Position(0, 0), 'Other writer. ');
+            assert.ok(await vscode.workspace.applyEdit(other));
+            await delay(300);
+            await s.session.settled();
+            const changed = s.posted();
+            assert.strictEqual(changed.echo, undefined);
+            // Typed before the change reached the page: dropped, the page takes the change in.
+            s.webview.send({ type: 'edit', text: TYPED, baseVersion: first.version, baseSeq: first.seq });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), `Other writer. ${FILE}`, 'the stale edit is not written');
+            // Discard Changes, a restore from disk: another writer's text that happens to be the dropped edit's.
+            const restore = new vscode.WorkspaceEdit();
+            restore.replace(s.uri, new vscode.Range(s.document.positionAt(0), s.document.positionAt(s.document.getText().length)), TYPED);
+            assert.ok(await vscode.workspace.applyEdit(restore));
+            await delay(300);
+            await s.session.settled();
+            const restored = s.posted();
+            assert.notStrictEqual(restored.version, changed.version);
+            assert.strictEqual(restored.echo, undefined, 'the page never held that text: a change from outside, not an echo');
+            // The page, holding the change, sends it against the version it holds: the host would write it over the restore.
+            s.webview.send({ type: 'edit', text: `Other writer. ${FILE}`, baseVersion: changed.version, baseSeq: changed.seq, reparse: true });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), TYPED, 'the restore stands');
+        } finally {
+            s.close();
+        }
+    });
+
     test('blocks the host refuses (not-separate) with nothing written: the parse of the text without them is no echo, and typing the page sent behind them — the blocks still in it — is not written, though the version is the same', async function () {
         this.timeout(10000);
         const file = 'Intro paragraph.\n\n```js\nlet a = 1;\n';

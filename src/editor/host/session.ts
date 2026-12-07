@@ -353,7 +353,9 @@ export class VisualEditorSession implements vscode.Disposable {
     /**
      * The text the page holds by its own last word: the text of the last edit
      * it sent, or of its own step taken back or brought again (`history` with
-     * text), else of the document last posted. A document of this very text is
+     * text), else of the document last posted. Only a message the host took
+     * counts: one dropped as stale was sent from a text the page leaves for
+     * the document on its way. A document of this very text is
      * the page's own text parsed again (`echo`): a reparse it asked for, an
      * engine changed, its lock read again.
      */
@@ -1347,14 +1349,17 @@ export class VisualEditorSession implements vscode.Disposable {
      */
     private async applyEdit(text: string, baseVersion: number, reparse = false, insert?: InsertedBlocks, baseSeq?: number): Promise<void> {
         this.lastEditLanded = false;
-        // What the page holds now, whatever becomes of the edit.
-        this.pageSaid = text;
         if (this.broken || !this.holdsBase(baseVersion, baseSeq)) {
             // Broken: never write. Stale base: a newer document is on its way,
             // and the webview rebuilds from it. A base only echoes of the
-            // page's own text superseded is not stale (`heldBases`).
+            // page's own text superseded is not stale (`heldBases`). Nor is
+            // the text the page's word (`pageSaid`): the page takes that newer
+            // document in, and another writer's text equal to the dropped one
+            // is no echo of it.
             return;
         }
+        // What the page holds now, written or not (read-only, a refused insertion).
+        this.pageSaid = text;
         if (this.readOnly !== undefined) {
             // VS Code cannot write it (#190): nothing is, and a page that holds another text is shown the document's.
             if (text !== this.webviewText || reparse) {
