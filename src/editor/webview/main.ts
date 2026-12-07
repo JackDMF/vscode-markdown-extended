@@ -68,6 +68,8 @@ interface Current {
     eol: '\n' | '\r\n';
     tail: string;
     version: number;
+    /** The document's `seq`, sent back with what the page writes (`baseSeq`). */
+    seq?: number;
     defaultWrap: number;
 }
 
@@ -204,6 +206,7 @@ function flush(save = false, reparse = false, insert?: InsertedBlocks): boolean 
             type: 'edit',
             text,
             baseVersion: current.version,
+            ...baseSeq(),
             ...(save ? { save: true as const } : {}),
             ...(reparse ? { reparse: true as const } : {}),
             ...(insert ? { insert } : {}),
@@ -236,6 +239,11 @@ function answerMap(id: number, toSource: readonly number[] = [], toPage: readonl
         toSource: toSource.map(pos => map.sourcePositionOf(pos)),
         toPage: toPage.map(position => map.pagePositionOf(position)),
     });
+}
+
+/** The `seq` of the document the page holds, for what it writes against it (`edit`, `history`). */
+function baseSeq(): { baseSeq?: number } {
+    return current?.seq === undefined ? {} : { baseSeq: current.seq };
 }
 
 function scheduleFlush(): void {
@@ -1170,7 +1178,7 @@ function takeHistory(kind: HistoryKind): boolean {
             if (plan.steps > 0) {
                 // VS Code's then, as many of its steps as the page's reached it in — no further than the text the
                 // host held on the other side of it, should the count run high.
-                post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, ...(plan.target === undefined ? {} : { until: plan.target }) });
+                post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, ...baseSeq(), ...(plan.target === undefined ? {} : { until: plan.target }) });
                 return true;
             }
             continue;
@@ -1192,11 +1200,11 @@ function takeHistory(kind: HistoryKind): boolean {
         }
         const text = serialize(shown.state.doc);
         hostText = text;
-        post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, text });
+        post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, ...baseSeq(), text });
         caretReporter.editSent(true);
         return true;
     }
-    post({ type: 'history', kind, steps: 1, baseVersion: current.version });
+    post({ type: 'history', kind, steps: 1, baseVersion: current.version, ...baseSeq() });
     return true;
 }
 
@@ -1360,7 +1368,7 @@ interface DocumentCause {
 /** The page's typing went into no document: the file changed elsewhere in the same moment (3A, Daniel 2026-12-05). */
 const TYPING_LOST = 'Your last typing wasn\'t kept — the file changed outside the editor at the same moment.';
 
-function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly, why: DocumentCause = {}): void {
+function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly, why: DocumentCause = {}, seq?: number): void {
     const waiting = editTimer !== undefined && view !== undefined && current !== undefined ? serialize(view.state.doc) : undefined;
     // The text the host held for the page before this document: one other than this is a change the page did not make.
     const sent = hostText;
@@ -1382,7 +1390,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const locking = pageLock === null && readOnly !== undefined;
     takeLock(readOnly);
     const doc = Node.fromJSON(editorSchema, json.doc);
-    current = { eol: json.eol, tail: json.tail, version, defaultWrap };
+    current = { eol: json.eol, tail: json.tail, version, defaultWrap, ...(seq === undefined ? {} : { seq }) };
     const incoming = serialize(doc);
     // An edit still waiting in the delay is dropped: it was computed against
     // the document this one supersedes, and the host would refuse it for its
@@ -1837,7 +1845,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     const msg = event.data;
     switch (msg.type) {
         case 'document':
-            showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline, msg.readOnly, msg);
+            showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline, msg.readOnly, msg, msg.seq);
             // The host's word on whether an export runs: a page loaded again during one
             // learns it here, and an `exportDone` lost on the way cannot keep the face busy
             // past the next document.

@@ -2740,3 +2740,151 @@ suite('Editor host: links and images', () => {
         assert.ok(!localResourceRoots(extension.extensionUri).map(r => r.toString()).includes(vscode.Uri.file(dir).toString()), 'only for its document');
     });
 });
+
+suite('Editor host: what the page sends while its own text is parsed again', () => {
+    const QUOTE = '> Quoted.';
+    type DocumentMessage = Extract<HostMessage, { type: 'document' }>;
+
+    /** A session over a fresh copy of `text`, its first document posted; `engineChanged` fires as a changed setting does. */
+    async function open(text: string) {
+        const uri = tempMarkdown(text);
+        const document = await vscode.workspace.openTextDocument(uri);
+        const engineChanged = new vscode.EventEmitter<void>();
+        const webview = new FakeWebview();
+        const session = new VisualEditorSession(document, webview, {
+            engine: () => buildEditorEngine(EXTENSION_ID, () => undefined),
+            onDidChangeEngine: engineChanged.event,
+            log: () => undefined,
+        });
+        webview.send({ type: 'ready' });
+        await session.settled();
+        const posted = () => webview.documents().pop() as DocumentMessage;
+        return {
+            uri, document, webview, session, engineChanged, posted,
+            close: () => {
+                session.dispose();
+                engineChanged.dispose();
+                fs.rmSync(uri.fsPath, { force: true });
+            },
+        };
+    }
+
+    const FILE = 'First.\n\n<div>raw</div>\n\nLast.\n';
+    const COMMITTED = 'First.\n\n<div>raw</div>\n\nNew para\n\nLast.\n';
+    const TYPED = 'First.\n\n<div>raw</div>\n\nNew para\n\nLast. XYZ\n';
+
+    test('typing sent right behind a source commit that asked for the parse, against the version the page holds, is written over that parse, which comes as an echo', async function () {
+        this.timeout(10000);
+        const s = await open(FILE);
+        try {
+            const first = s.posted();
+            assert.strictEqual(first.echo, undefined, 'a page\'s first document is no echo');
+            s.webview.send({ type: 'edit', text: COMMITTED, baseVersion: first.version, baseSeq: first.seq, reparse: true });
+            // Typed while the parse was on its way: the page still holds the first document.
+            s.webview.send({ type: 'edit', text: TYPED, baseVersion: first.version, baseSeq: first.seq });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), TYPED, 'the typing is in the file');
+            const docs = s.webview.documents();
+            assert.strictEqual(docs.length, 2, 'the parse the commit asked for, and nothing for the typing');
+            assert.strictEqual(docs[1].echo, true, 'the parse of the page\'s own text says so');
+            assert.ok((docs[1].json.doc.content as { attrs?: { src?: string } }[]).every(n => !n.attrs?.src?.includes('XYZ')), 'it is the parse of the commit');
+            // The page asks for the parse of what it holds, against the echo's version: the same text, parsed.
+            s.webview.send({ type: 'edit', text: TYPED, baseVersion: docs[1].version, baseSeq: docs[1].seq, reparse: true });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), TYPED, 'nothing written twice');
+            assert.deepStrictEqual([s.webview.documents().length, s.posted().echo], [3, true]);
+        } finally {
+            s.close();
+        }
+    });
+
+    test('the engine changed: the page\'s text posted again is an echo, and an edit the page sent against the version before it is written', async function () {
+        this.timeout(10000);
+        const s = await open(FILE);
+        try {
+            const first = s.posted();
+            s.engineChanged.fire();
+            s.webview.send({ type: 'edit', text: FILE.replace('Last.', 'Last. XYZ'), baseVersion: first.version, baseSeq: first.seq });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), FILE.replace('Last.', 'Last. XYZ'));
+            const docs = s.webview.documents();
+            assert.deepStrictEqual(docs.map(d => d.echo), [undefined, true]);
+        } finally {
+            s.close();
+        }
+    });
+
+    test('another writer\'s change is no echo: an edit the page sent against the version before it is still dropped, and a reparse after it holds only the change', async function () {
+        this.timeout(10000);
+        const s = await open(FILE);
+        try {
+            const first = s.posted();
+            s.webview.send({ type: 'edit', text: COMMITTED, baseVersion: first.version, baseSeq: first.seq, reparse: true });
+            await s.session.settled();
+            const echo = s.posted();
+            assert.strictEqual(echo.echo, true);
+            const other = new vscode.WorkspaceEdit();
+            other.insert(s.uri, new vscode.Position(0, 0), 'Other writer. ');
+            assert.ok(await vscode.workspace.applyEdit(other));
+            await delay(300);
+            await s.session.settled();
+            const changed = s.posted();
+            assert.notStrictEqual(changed.version, echo.version);
+            assert.strictEqual(changed.echo, undefined, 'another writer\'s text is no echo');
+            for (const base of [first, echo]) {
+                s.webview.send({ type: 'edit', text: TYPED, baseVersion: base.version, baseSeq: base.seq });
+                await s.session.settled();
+                assert.strictEqual(s.document.getText(), `Other writer. ${COMMITTED}`, `an edit against version ${base.version} is not written over the change`);
+            }
+        } finally {
+            s.close();
+        }
+    });
+
+    test('blocks the host refuses (not-separate) with nothing written: the parse of the text without them is no echo, and typing the page sent behind them — the blocks still in it — is not written, though the version is the same', async function () {
+        this.timeout(10000);
+        const file = 'Intro paragraph.\n\n```js\nlet a = 1;\n';
+        const s = await open(file);
+        try {
+            const md = await buildEditorEngine(EXTENSION_ID, () => undefined);
+            const result = insertBlockIn(s.uri, QUOTE);
+            const asked = await until(() => s.webview.posted.find((m): m is InsertBlockMessage => m.type === 'insertBlock'), 2000);
+            assert.ok(asked);
+            const { version: base, seq } = s.posted();
+            const { text, insert } = insertAsThePage(md, file, QUOTE, 1, asked.requestId);
+            s.webview.send({ type: 'edit', text, baseVersion: base, baseSeq: seq, reparse: true, insert });
+            s.webview.send({ type: 'blockInserted', requestId: asked.requestId, inserted: true });
+            // Typed after the block, still with it: written over the text without it, the block would come back.
+            s.webview.send({ type: 'edit', text: text.replace('Intro', 'XYZIntro'), baseVersion: base, baseSeq: seq });
+            assert.deepStrictEqual(await result, { inserted: false, reason: 'not-separate' });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), file, 'neither the block nor the typing behind it');
+            assert.strictEqual(s.posted().echo, undefined, 'the text without the blocks is not the page\'s');
+        } finally {
+            s.close();
+        }
+    });
+
+    test('blocks that stand alone: their parse is an echo, and typing the page sent behind them is written', async function () {
+        this.timeout(10000);
+        const file = 'Intro paragraph.\n\nLast paragraph.\n';
+        const s = await open(file);
+        try {
+            const md = await buildEditorEngine(EXTENSION_ID, () => undefined);
+            const result = insertBlockIn(s.uri, QUOTE);
+            const asked = await until(() => s.webview.posted.find((m): m is InsertBlockMessage => m.type === 'insertBlock'), 2000);
+            assert.ok(asked);
+            const { version: base, seq } = s.posted();
+            const { text, insert } = insertAsThePage(md, file, QUOTE, 0, asked.requestId);
+            s.webview.send({ type: 'edit', text, baseVersion: base, baseSeq: seq, reparse: true, insert });
+            s.webview.send({ type: 'blockInserted', requestId: asked.requestId, inserted: true });
+            s.webview.send({ type: 'edit', text: text.replace('Intro paragraph.', 'Intro paragraph. XYZ'), baseVersion: base, baseSeq: seq });
+            assert.deepStrictEqual(await result, { inserted: true });
+            await s.session.settled();
+            assert.strictEqual(s.document.getText(), `Intro paragraph. XYZ\n\n${QUOTE}\n\nLast paragraph.\n`);
+            assert.strictEqual(s.posted().echo, true);
+        } finally {
+            s.close();
+        }
+    });
+});

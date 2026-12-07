@@ -108,6 +108,9 @@ export const REQUESTED_WRITE_MS = 5000;
 /** How many of the page's own changes the session remembers, to tell an undo of one from another writer's (`ownChanges`). */
 const OWN_CHANGES_KEPT = 200;
 
+/** How many versions superseded by echoes only the session keeps taking the page's messages against (`heldBases`). */
+const HELD_BASES_KEPT = 32;
+
 /**
  * A short fingerprint of a text: its length and a 32-bit FNV-1a hash of its
  * UTF-16 code units. Two texts with one fingerprint are taken as one — for a
@@ -348,6 +351,34 @@ export class VisualEditorSession implements vscode.Disposable {
      */
     private readonly pressBases = new Set<number>();
     /**
+     * The text the page holds by its own last word: the text of the last edit
+     * it sent, or of its own step taken back or brought again (`history` with
+     * text), else of the document last posted. A document of this very text is
+     * the page's own text parsed again (`echo`): a reparse it asked for, an
+     * engine changed, its lock read again.
+     */
+    private pageSaid: string | undefined;
+    /**
+     * The versions the page's messages may be based on (`edit`, `history`,
+     * `caret`, `mapped`, `quickFixesFor`): the one last posted and those it
+     * superseded with an echo only (`pageSaid`), the last `HELD_BASES_KEPT`.
+     * An echo changes no text the page holds, so what the page computed
+     * against the version before it — typing it sent while the parse was on
+     * its way — is computed against the text the document still holds, and is
+     * written, not dropped as stale. Any other document starts the set anew.
+     */
+    private heldBases = new Set<number>();
+    /**
+     * The same for the documents themselves, by `seq` (`postSeq`): a document
+     * that shows the page another text without a new version — an insertion
+     * refused with nothing written, a refused edit — leaves the version held,
+     * and only the `seq` an edit or a press of the page's own was based on
+     * tells whether it was made before that document or after it.
+     */
+    private heldSeqs = new Set<number>();
+    /** How many documents the session has posted: each one's `seq`. */
+    private postSeq = 0;
+    /**
      * The page's own changes — its edits, the writes it asked for — as
      * fingerprints of the text before and after (`textPrint`), the last
      * `OWN_CHANGES_KEPT`: an undo or redo that took back or brought again one
@@ -555,7 +586,7 @@ export class VisualEditorSession implements vscode.Disposable {
         if (settle === undefined) {
             return;
         }
-        const current = !this.broken && answer.baseVersion === this.postedVersion && this.document.getText() === this.webviewText;
+        const current = !this.broken && this.heldBases.has(answer.baseVersion) && this.document.getText() === this.webviewText;
         const complete = Array.isArray(answer.toSource) && Array.isArray(answer.toPage);
         settle(current && complete ? answer : undefined);
     }
@@ -729,10 +760,14 @@ export class VisualEditorSession implements vscode.Disposable {
             case 'ready':
                 // Read again for a page loaded anew: the file a version from git belongs to may be gone, or back.
                 this.readReadOnly(false);
-                this.enqueue(() => this.post());
+                this.enqueue(() => {
+                    // A page loaded anew holds nothing yet: its first document is no echo.
+                    this.pageSaid = undefined;
+                    return this.post();
+                });
                 break;
             case 'edit':
-                this.enqueue(() => this.applyEdit(msg.text, msg.baseVersion, msg.reparse === true, msg.insert));
+                this.enqueue(() => this.applyEdit(msg.text, msg.baseVersion, msg.reparse === true, msg.insert, msg.baseSeq));
                 if (msg.save) {
                     // After the edit, but outside the queue: the save runs the
                     // will-save listener, which waits on the queue, and a save
@@ -744,7 +779,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 break;
             case 'history':
                 // Behind the edit the page flushed before it asked.
-                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text, msg.until));
+                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text, msg.until, msg.baseSeq));
                 break;
             case 'render':
                 void this.render(msg.requestId, msg.src);
@@ -820,7 +855,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 // another document is answered with nothing.
                 this.enqueue(async () => {
                     const r = msg.range;
-                    const range = msg.baseVersion === this.postedVersion && !this.broken && validRange(r)
+                    const range = this.heldBases.has(msg.baseVersion) && !this.broken && validRange(r)
                         ? new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character)
                         : null;
                     void this.codeActions.quickFixes(msg.requestId, range);
@@ -1038,7 +1073,7 @@ export class VisualEditorSession implements vscode.Disposable {
      * dropped, and the page reports again after the document it is sent.
      */
     private takeCaret(baseVersion: number, position: SourcePosition | null, selection?: SourceSelection): void {
-        if (this.broken || baseVersion !== this.postedVersion || this.document.getText() !== this.webviewText) {
+        if (this.broken || !this.heldBases.has(baseVersion) || this.document.getText() !== this.webviewText) {
             return;
         }
         if (!validPosition(position)) {
@@ -1225,10 +1260,16 @@ export class VisualEditorSession implements vscode.Disposable {
         // A caret reported for the text before is stale; the page reports it again for this one.
         this.setCaret(undefined);
         const why = this.causeOf(shown, text, cause);
+        // The page's own text again, nothing else changed: what it sent after that text still applies.
+        const echo = this.pageSaid !== undefined && text === this.pageSaid && why.history === undefined && why.requested === undefined && !dropped;
+        const seq = ++this.postSeq;
+        this.holdBase(version, seq, echo);
+        this.pageSaid = text;
         await this.webview.postMessage({
             type: 'document',
             json,
             version,
+            seq,
             defaultWrap: Config.instance.editorWrapColumn(this.document.uri),
             includes,
             inline,
@@ -1237,6 +1278,7 @@ export class VisualEditorSession implements vscode.Disposable {
             ...(readOnly === undefined ? {} : { readOnly }),
             ...why,
             ...(dropped ? { editDropped: true as const } : {}),
+            ...(echo ? { echo: true as const } : {}),
         });
         this.postedReadOnly = JSON.stringify(readOnly ?? null);
         // A link followed here before the page had the document lands now.
@@ -1252,6 +1294,33 @@ export class VisualEditorSession implements vscode.Disposable {
         } catch (error) {
             this.host.log(`[WARN] Visual Editor: could not post ${msg.type}: ${message(error)}`);
         }
+    }
+
+    /** Document `seq` of `version` is posted: with `echo`, those held so far still are too (`heldBases`, `heldSeqs`); else it alone is. */
+    private holdBase(version: number, seq: number, echo: boolean): void {
+        if (!echo) {
+            this.heldBases = new Set([version]);
+            this.heldSeqs = new Set([seq]);
+            return;
+        }
+        for (const [held, value] of [[this.heldBases, version], [this.heldSeqs, seq]] as const) {
+            held.add(value);
+            for (const old of held) {
+                if (held.size <= HELD_BASES_KEPT) {
+                    break;
+                }
+                held.delete(old);
+            }
+        }
+    }
+
+    /**
+     * Whether what the page wrote against document `baseVersion` (`baseSeq`) is
+     * written against the text the document holds: that document, or one only
+     * echoes superseded. A message without `baseSeq` is judged by its version.
+     */
+    private holdsBase(baseVersion: number, baseSeq?: number): boolean {
+        return this.heldBases.has(baseVersion) && (typeof baseSeq !== 'number' || this.heldSeqs.has(baseSeq));
     }
 
     private fail(reason: string): void {
@@ -1276,11 +1345,14 @@ export class VisualEditorSession implements vscode.Disposable {
      * parse, which takes them out, and the extension hears `not-separate`. An
      * edit dropped for another writer's change is `changed`, blocks or not.
      */
-    private async applyEdit(text: string, baseVersion: number, reparse = false, insert?: InsertedBlocks): Promise<void> {
+    private async applyEdit(text: string, baseVersion: number, reparse = false, insert?: InsertedBlocks, baseSeq?: number): Promise<void> {
         this.lastEditLanded = false;
-        if (this.broken || baseVersion !== this.postedVersion) {
+        // What the page holds now, whatever becomes of the edit.
+        this.pageSaid = text;
+        if (this.broken || !this.holdsBase(baseVersion, baseSeq)) {
             // Broken: never write. Stale base: a newer document is on its way,
-            // and the webview rebuilds from it.
+            // and the webview rebuilds from it. A base only echoes of the
+            // page's own text superseded is not stale (`heldBases`).
             return;
         }
         if (this.readOnly !== undefined) {
@@ -1296,7 +1368,7 @@ export class VisualEditorSession implements vscode.Disposable {
         if (insert !== undefined) {
             const verdict = await this.judge(text, insert);
             // Asked again after the wait: a newer document may have been posted meanwhile, which drops the edit.
-            if (this.broken || baseVersion !== this.postedVersion) {
+            if (this.broken || !this.holdsBase(baseVersion, baseSeq)) {
                 return;
             }
             if (verdict.text === undefined) {
@@ -1513,11 +1585,15 @@ export class VisualEditorSession implements vscode.Disposable {
      * VS Code's commands act on the active one. A read-only document has no
      * history to run.
      */
-    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string, until?: string): Promise<void> {
+    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string, until?: string, baseSeq?: number): Promise<void> {
         // A press made before the answer to the one before it arrived (`pressBases`) is VS Code's step, never the page's own.
-        const onShown = baseVersion === this.postedVersion || (typeof text !== 'string' && this.pressBases.has(baseVersion));
+        const onShown = this.holdsBase(baseVersion, baseSeq) || (typeof text !== 'string' && this.pressBases.has(baseVersion));
         if (this.broken || !onShown || (kind !== 'undo' && kind !== 'redo')) {
             return;
+        }
+        if (typeof text === 'string') {
+            // The page shows that text now.
+            this.pageSaid = text;
         }
         if (this.readOnly !== undefined) {
             // Nothing is undone in a read-only document. A page that took a step of its own back already is shown

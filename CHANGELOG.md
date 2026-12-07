@@ -8,6 +8,7 @@
 - Typing still on its way (the last quarter second) when the file changes outside the editor is no longer lost without a word: a hint says it wasn't kept.
 - Undoing your own typing in the Visual Editor now also moves VS Code's undo history, so Ctrl+Z in a text editor of the file goes on from there instead of bringing back what you had just undone. Edit › Undo in the menu bar stays VS Code's own undo: no hint, and your typing comes back in smaller pieces.
 - A `---` line typed in the properties' Edit as source box, with text after it, now shows that text as its own blocks after the front matter as soon as the box is applied, left or saved, and that text is no longer written a second time at the next save or put on the clipboard by a change from outside. Text typed after saving, before the file was read back, goes to the clipboard with a hint, as for a source block's box.
+- A block another extension inserted that the Visual Editor refused (it would not stand on its own there) can no longer reach the file with typing sent right after it.
 - An Edit source box you emptied, then closed by a change from outside or by its save becoming separate blocks, no longer overwrites your clipboard with nothing: the hint says your change was not applied and leaves the clipboard out.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
