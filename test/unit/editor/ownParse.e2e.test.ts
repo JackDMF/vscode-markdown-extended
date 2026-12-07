@@ -184,6 +184,39 @@ suite('Editor typing while the host parses the page\'s own text (e2e)', () => {
         assert.deepStrictEqual([undo?.kind, undo?.steps, undo?.text], ['undo', 1, commit.text], `VS Code's history moves by the one edit the typing went as (${last.length})`);
     });
 
+    test('typing sent behind a source box\'s commit, then deleted back to the commit\'s text before the echo comes: the page sends that text again, so the file is what the page shows; nothing said', async function () {
+        this.timeout(30000);
+        if (!await open(RAW)) {
+            this.skip();
+        }
+        await openRawBox();
+        await page.keyboard.type('\n\nNew para');
+        await typeAtEnd('First.', ' XYZ');
+        await delay(400);
+        const commit = await asked();
+        assert.strictEqual(commit.text, 'First.\n\n<div>raw</div>\n\nNew para\n\nLast.\n');
+        const typed = (await edits()).pop();
+        assert.strictEqual(typed?.text, 'First. XYZ\n\n<div>raw</div>\n\nNew para\n\nLast.\n', 'the typing went to the host, against the version before the echo: the host writes it (`heldBases`)');
+        for (let i = 0; i < 4; i++) {
+            await page.keyboard.press('Backspace');
+        }
+        const sentBefore = (await edits()).length;
+        assert.strictEqual((await edits()).pop()?.text, typed.text, 'the deletion still waits in the delay as the echo comes: the case did not happen');
+        await showDocument(commit.text, true);
+        assert.strictEqual((await hint()).shown, false, 'nothing lost: the page holds what it typed');
+        await settle();
+        const after = (await edits()).slice(sentBefore);
+        const last = after.pop();
+        assert.strictEqual(last?.text, commit.text, 'the deletion goes to the host too: the file is the page\'s text again');
+        assert.strictEqual(last.reparse, true, 'with the request for the parse of it');
+        assert.deepStrictEqual([last.baseVersion, last.baseSeq], [version, version], 'against the document the echo brought');
+        await showDocument(last.text, true);
+        assert.ok(!(await text()).includes('XYZ'));
+        assert.strictEqual((await hint()).shown, false);
+        await neverTwice('XYZ');
+        await neverTwice('New para');
+    });
+
     test('the YAML box left with a fence line in it, typing in the text at once: the typing stays and reaches the host; one Ctrl+Z takes back the typing only', async function () {
         this.timeout(30000);
         if (!await open(FRONT)) {

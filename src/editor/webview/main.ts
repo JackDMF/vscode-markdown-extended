@@ -1414,7 +1414,9 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap, ...(seq === undefined ? {} : { seq }) };
     const incoming = serialize(doc);
-    if (why.echo === true && view !== undefined && readOnly === undefined && serialize(view.state.doc) !== incoming) {
+    // Gone on: the page holds another text, or it sent one since (typed, sent, then deleted back to this one), which
+    // the host wrote over the echo's base — taken in, the page would show this text and the file keep the other.
+    if (why.echo === true && view !== undefined && readOnly === undefined && (serialize(view.state.doc) !== incoming || hostText !== incoming)) {
         keepGoneOn();
         return;
     }
@@ -1534,7 +1536,9 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
  * for — a source box's commit, a YAML box writing a fence line, an inserted
  * block, a save from an open box — or the engine changed), come while the
  * page has gone on: typing still in the delay, or an edit sent after that
- * text, which the host writes over it rather than dropping it (`heldBases`).
+ * text, which the host writes over it rather than dropping it (`heldBases`) —
+ * even where typing since has brought the page back to that very text: the
+ * file holds what the page sent, and only the page's next edit puts it back.
  * Taken in, it would put back the text without that typing, and the edit in
  * the delay would be dropped with it — the typing gone without a word. So the
  * page keeps its own document, the typing and its history as they are, takes
