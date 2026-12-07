@@ -1244,7 +1244,31 @@ in the raw block's textarea chrome (`mep-raw-editor`), `Ctrl+Enter` or leaving a
 cancels, as a source block's box; from a row it opens with the caret at that key and the page
 scrolled so the key's line is in view. The fences are not in the box: they are what makes the
 block front matter, and a box that could delete one would turn the YAML into a rule and a
-setext heading on the next parse. An emptied box leaves `---` twice.
+setext heading on the next parse. An emptied box leaves `---` twice. A `---` line typed *in*
+the box does end the front matter there, though, and only the host's parse can show what follows
+as the blocks it is. So a commit from the box — `Ctrl+Enter`, leaving it, a save — whose YAML
+holds such a line asks for that parse (`holdsFenceLine`, the parser's rule per line: up to three
+spaces, at least as many dashes as the opening fence, then white space only, or `...`;
+`commitFrontMatter` with `reparse`, which sets `reparseWanted` as a source block's commit does: at
+once, or in the save's own edit). Any other commit, and a row's edit, asks for none: a parse drops
+the edit still waiting in the delay, so typing right after leaving the box would be lost for a
+parse that changes nothing (Daniel, 2026-12-07). Through 4.17.0 no commit asked for it: the panel kept the whole text as its YAML until some other
+parse came, which then gave it the shortened YAML while the box stayed open with the whole text,
+and the next save wrote the rest a second time — or a change from outside elsewhere closed the box
+as unapplied and put that text, already in the file, on the clipboard. The panel now closes a box
+the parse splits as a source block's box closes for its own parse (#50, below): under
+`takingOwnParse`, any body other than the one the box last wrote (`areaSource`) is such a split —
+the YAML between the fences is kept as written, so nothing else changes it — and the panel
+reports `sourceParsed`, the keyboard going to where the text now ends (the block there selected
+when it is a source block) and what was typed after the save to the clipboard (#54).
+
+*What a closed box held* (`lostInBox`, both kinds of box) is two answers: whether it held a
+change in no document (`changed`), and the text to keep (`typed`). Blank lines at the box's
+edges are no change (Enter at the end after a save). A box emptied, or holding blank lines only,
+changed the source but holds nothing to keep: the clipboard keeps what it held, and the refusal
+leaves it out — *Not applied — the front matter changed outside the editor.* (the block's alike)
+for a change from outside, *Saved — it became separate blocks. What you changed after saving
+isn't in the file.* for its save's parse.
 
 *The caret, positions and the bar.* The node is still an atom for `positions.ts`: the
 position before it is its slice's start, one inside it maps before it. A field is not a place

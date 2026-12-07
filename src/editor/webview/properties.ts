@@ -29,7 +29,7 @@ import { Node } from 'prosemirror-model';
 import { NodeView } from 'prosemirror-view';
 import {
     FrontMatterParts, KeyRef, Property, PropertiesRead, addItem, addProperty, eolOf, isDate, joinFrontMatter, readProperties,
-    removeItem, removeProperty, setBoolean, setText, splitFrontMatter,
+    holdsFenceLine, removeItem, removeProperty, setBoolean, setText, splitFrontMatter,
 } from '../frontMatter';
 import { CompletionListView } from './completionList';
 import { DeclaredControl, panelRole } from './focusPlace';
@@ -198,10 +198,17 @@ export class PropertiesView implements NodeView, SourceEditor {
         if (changed) {
             this.parts = splitFrontMatter(node.attrs.src as string);
             this.read = readProperties(this.parts.body);
+            const underBox = this.area !== null && !this.writing && this.parts.body !== this.areaSource;
             // A document from the host that changed the YAML under the open box closes it unapplied
             // (#23), as a source block's: applied, or left, it would write the YAML it opened with over that change.
-            if (this.area !== null && !this.writing && this.port.takingHostDocument() && this.parts.body !== this.areaSource) {
+            if (underBox && this.port.takingHostDocument()) {
                 this.closeForChangeOutside(true);
+            } else if (underBox && this.port.takingOwnParse()) {
+                // The host's parse of a save from the box read part of its YAML as blocks after the front
+                // matter — a `---` line typed in it ends the front matter there — as #50 for a source block's
+                // box. The YAML between the fences is kept as written, so another body can only be that. Left
+                // open, the box would write its whole text into the shortened front matter at the next save.
+                this.closeForOwnParse();
             } else {
                 this.render();
             }
@@ -853,11 +860,11 @@ export class PropertiesView implements NodeView, SourceEditor {
             return;
         }
         const focused = area.ownerDocument.activeElement === area;
-        const typed = lostInBox(area.value, this.areaConfirmed, standing ? this.parts.body : null);
+        const lost = lostInBox(area.value, this.areaConfirmed, standing ? this.parts.body : null);
         this.closeSource(false, false);
         this.port.sourceChangedOutside({
             what: 'front matter',
-            typed,
+            ...lost,
             focused,
             pos: () => (standing ? this.getPos() : undefined),
             editor: this,
@@ -865,12 +872,30 @@ export class PropertiesView implements NodeView, SourceEditor {
         });
     }
 
+    /**
+     * Close the box, its text written, for the host's parse of that text
+     * (`EditorPort.sourceParsed`): the page gives the keyboard to where that
+     * text now ends, and keeps on the clipboard what was typed after the save
+     * went (`typed`), which is in no document.
+     */
+    private closeForOwnParse(): void {
+        const area = this.area;
+        if (!area) {
+            return;
+        }
+        const focused = area.ownerDocument.activeElement === area;
+        const lost = lostInBox(area.value, this.areaSource, null);
+        this.closeSource(false, false);
+        this.port.sourceParsed({ ...lost, focused, editor: this });
+    }
+
     private writeSource(value: string): void {
         const eol = eolOf(this.node.attrs.src as string);
         const text = value.replace(/\r\n?/g, '\n');
         const body = text.trim() === '' ? '' : text.replace(/\n/g, eol) + eol;
         if (body !== this.parts.body) {
-            this.write(body);
+            // A line that ends the front matter makes what follows blocks of their own: the host's parse shows them (#54).
+            this.write(body, holdsFenceLine(body, this.parts.open));
         }
     }
 
@@ -880,8 +905,9 @@ export class PropertiesView implements NodeView, SourceEditor {
      * The new YAML as the node's `src`: one transaction, one undo step. False
      * when nothing was written — no place, or a read-only page (#190), which
      * says why at the header — so that no caller says a change was made.
+     * `reparse`: ask for the host's parse (the source box wrote a fence line).
      */
-    private write(body: string): boolean {
+    private write(body: string, reparse = false): boolean {
         const pos = this.getPos();
         if (pos === undefined || this.port.refuseReadOnly?.(this.header)) {
             return false;
@@ -890,7 +916,7 @@ export class PropertiesView implements NodeView, SourceEditor {
         if (src !== this.node.attrs.src) {
             this.writing = true;
             try {
-                this.port.commitFrontMatter(pos, src);
+                this.port.commitFrontMatter(pos, src, reparse);
             } finally {
                 this.writing = false;
             }

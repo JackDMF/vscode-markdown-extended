@@ -26,8 +26,15 @@ export interface EditorPort {
      * cannot load as it stands.
      */
     showImages(container: HTMLElement): void;
-    /** Replace the front matter's `src` (the properties panel wrote its YAML in place, `properties.ts`). */
-    commitFrontMatter(pos: number, src: string): void;
+    /**
+     * Replace the front matter's `src` (the properties panel wrote its YAML in
+     * place, `properties.ts`). `reparse`: the source box wrote a line that
+     * ends the front matter (`holdsFenceLine`), so what follows it is blocks of
+     * their own — the edit asks for the host's parse, as a source block's
+     * commit does. Without such a line nothing asks for it, so typing sent
+     * right after is never dropped for a parse that changes nothing.
+     */
+    commitFrontMatter(pos: number, src: string, reparse?: boolean): void;
     /** The editor's own undo or redo, for a key pressed in the properties panel; false when there was nothing to undo. */
     history(kind: 'undo' | 'redo'): boolean;
     /** Say `text` in the caret hint, under `near`. */
@@ -71,9 +78,7 @@ export interface EditorPort {
 }
 
 /** A source box the host's parse of its own text closed (`EditorPort.sourceParsed`). */
-export interface SourceParsed {
-    /** What the box held beyond the text it wrote (typed after a save, before its parse came back); `null` when nothing. */
-    typed: string | null;
+export interface SourceParsed extends LostInBox {
     /** Whether the box had the focus: the page then puts the caret where the box's text now ends. */
     focused: boolean;
     /** The box that closed, as the page tracked it (`trackSourceEditor`). */
@@ -96,14 +101,9 @@ export function oneBlockAsWritten(written: string, parsed: string): boolean {
 }
 
 /** A source box a change from outside the editor closed (`EditorPort.sourceChangedOutside`). */
-export interface SourceChangedOutside {
+export interface SourceChangedOutside extends LostInBox {
     /** What changed, as the hint names it: `block`, `front matter`. */
     what: string;
-    /**
-     * What the box held that the document does not (`lostInBox`), which the
-     * page puts on the clipboard; `null` when nothing of the person's is lost.
-     */
-    typed: string | null;
     /** Whether the box had the focus: the page then gives it to what the box stood on. */
     focused: boolean;
     /** Where the block now stands, read once the document is shown; `undefined` when it is gone. */
@@ -133,19 +133,39 @@ export interface BoxText {
     selectionEnd: number;
 }
 
+/** What a closed source box held that is in no document (`lostInBox`). */
+export interface LostInBox {
+    /**
+     * Whether the box held a change of the person's that is in no document:
+     * text typed, or text deleted — a box emptied, or left with blank lines
+     * only. The page then says it was not applied.
+     */
+    changed: boolean;
+    /**
+     * The box's text, which the page puts on the clipboard: `null` when
+     * nothing changed, or when the change leaves nothing to keep (the box
+     * emptied) — the clipboard then keeps what it held.
+     */
+    typed: string | null;
+}
+
 /**
  * What a source box closed by a change from outside the editor held that is
- * in no document: its text, unless that is the source the host last held for
- * the block (`confirmed`: the box opened on it, or a document from the host
- * has held it since) or what the block holds now (`now`; `null` when it is
- * gone) — `null` then, nothing of the person's is lost. Not measured against
- * what the box wrote itself: a save from the box that the host dropped (the
- * file changed meanwhile) wrote it into the page alone. Line endings aside,
- * as the box shows them.
+ * in no document (`value`, its text): a change, unless that text is the
+ * source the host last held for the block (`confirmed`: the box opened on it,
+ * or a document from the host has held it since) or what the block holds now
+ * (`now`; `null` when it is gone). Not measured against what the box wrote
+ * itself: a save from the box that the host dropped (the file changed
+ * meanwhile) wrote it into the page alone. Line endings aside, as the box
+ * shows them, and blank lines at its start and end, which a source block's
+ * box never writes and the YAML box's add nothing to keep — Enter at the end
+ * after a save is no change. A box emptied, or left with blank lines only,
+ * changed the source but holds no text to keep (`typed` null).
  */
-export function lostInBox(value: string, confirmed: string, now: string | null): string | null {
-    const shown = (src: string) => src.replace(/\r\n?/g, '\n').replace(/\n$/, '');
-    return value === shown(confirmed) || (now !== null && value === shown(now)) ? null : value;
+export function lostInBox(value: string, confirmed: string, now: string | null): LostInBox {
+    const core = (src: string) => withoutEdgeBlankLines(src.replace(/\r\n?/g, '\n'));
+    const changed = core(value) !== core(confirmed) && (now === null || core(value) !== core(now));
+    return { changed, typed: changed && value.trim() !== '' ? value : null };
 }
 
 /** A raw block's open source editor, as the page sees it. */
@@ -167,7 +187,10 @@ export interface SourceEditor {
      * committed from outside, may leave a construct open that takes the
      * inserted block in, and the box would stay open over a block the host's
      * parse split. The properties' rows and YAML commit as before: front
-     * matter ends at its closing line, and nothing is inserted before it.
+     * matter ends at its closing line, and nothing is inserted before it. A
+     * `---` line typed in the YAML box ends it earlier, though: that commit
+     * asks for the host's parse too (`commitFrontMatter`, `reparse`), and
+     * the parse closes the box on the shortened YAML (#54).
      */
     holdsUnapplied?(): boolean;
 }
@@ -493,14 +516,14 @@ export class RawBlockView extends AtomView implements SourceEditor {
         }
         const focused = area.ownerDocument.activeElement === area;
         // Blank lines at the box's edges are never the block's (`withoutEdgeBlankLines`): not typing lost.
-        const typed = lostInBox(withoutEdgeBlankLines(area.value), this.confirmedSource, standing ? this.node.attrs.src as string : null);
+        const lost = lostInBox(withoutEdgeBlankLines(area.value), this.confirmedSource, standing ? this.node.attrs.src as string : null);
         const held: BoxText = {
             source: this.boxSource, confirmed: this.confirmedSource, value: area.value, selectionStart: area.selectionStart, selectionEnd: area.selectionEnd,
         };
         this.stopEditing(false);
         this.port.sourceChangedOutside({
             what: 'block',
-            typed,
+            ...lost,
             focused,
             pos: () => (standing ? this.getPos() : undefined),
             editor: this,
@@ -530,7 +553,7 @@ export class RawBlockView extends AtomView implements SourceEditor {
         };
         this.stopEditing(false);
         this.port.sourceParsed({
-            typed: lostInBox(withoutEdgeBlankLines(held.value), this.boxSource, null),
+            ...lostInBox(withoutEdgeBlankLines(held.value), this.boxSource, null),
             focused,
             editor: this,
             ...(standing ? {} : { reopen: held }),

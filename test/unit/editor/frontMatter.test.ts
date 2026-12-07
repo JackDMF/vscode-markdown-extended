@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import { EditorState } from 'prosemirror-state';
 import { fidelityPlugin, parseDocument, serializeDocument } from '../../../src/editor';
 import {
-    addItem, addProperty, eolOf, joinFrontMatter, readProperties, removeItem, removeProperty, setBoolean, setText, splitFrontMatter,
+    addItem, addProperty, eolOf, holdsFenceLine, joinFrontMatter, readProperties, removeItem, removeProperty, setBoolean, setText, splitFrontMatter,
 } from '../../../src/editor/frontMatter';
 import { editorSchema } from '../../../src/editor/schema';
 import { insertPropertiesTransaction } from '../../../src/editor/webview/toolbar/commands';
@@ -285,6 +285,33 @@ suite('Front matter as properties: the cases a review found', () => {
         assert.strictEqual(setText(body, { key: '1', offset: 7 }, 'Q'), '1: one\n\'1\': Q\n');
         assert.strictEqual(removeProperty(body, { key: '1', offset: 0 }), '\'1\': quoted\n');
         assert.strictEqual(setText(body, { key: '1', offset: 3 }, 'Q'), null, 'no key stands there');
+    });
+});
+
+suite('Front matter as properties: a line typed in the source box that ends it (#54)', () => {
+    const md = hostEngine();
+    const lines = [
+        '---', '----', '-----', '--- ', '---\t', ' ---', '   ---', '    ---', '\t---', '--', '- - -', '---x', 'x ---', 'a: ---',
+        '...', '  ...', '    ...', '... ', '....', '..', '', '# ---',
+    ];
+    for (const open of ['---', '----']) {
+        test(`with \`${open}\` opening: holdsFenceLine says what the host's parse does, line for line`, () => {
+            for (const line of lines) {
+                const body = `a: 1\n${line}\nb: 2\n`;
+                const src = `${open}\n${body}${open}\n`;
+                const parsed = parseDocument(md, `${src}\nText.\n`).doc.child(0);
+                assert.strictEqual(parsed.type.name, 'front_matter', JSON.stringify(line));
+                const ends = parsed.attrs.src !== src;
+                assert.strictEqual(holdsFenceLine(body, `${open}\n`), ends, `${JSON.stringify(line)}: the parse ${ends ? 'ends' : 'does not end'} the front matter there`);
+            }
+        });
+    }
+
+    test('CRLF and a fence on the first or last line of the YAML', () => {
+        assert.strictEqual(holdsFenceLine('a: 1\r\n---\r\nb\r\n', '---\r\n'), true);
+        assert.strictEqual(holdsFenceLine('---\n', '---\n'), true);
+        assert.strictEqual(holdsFenceLine('a: 1\nb: 2\n', '---\n'), false);
+        assert.strictEqual(holdsFenceLine('', '---\n'), false);
     });
 });
 
