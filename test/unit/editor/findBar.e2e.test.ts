@@ -403,6 +403,21 @@ suite('Editor find bar (e2e)', () => {
         assert.strictEqual((await bar()).focus, 'mep-find-input');
     });
 
+    test('F3 after Esc goes on with the last query, not the word Esc left the caret at (VS Code\'s default seeding)', async function () {
+        this.timeout(30000);
+        await open(this, FIND_DOC, { platform: 'Linux x86_64' });
+        await clickText(page, 'Lektion');
+        await findKeys('Control');
+        await replaceQuery('gott ist');
+        assert.strictEqual((await bar()).count, '1 of 1');
+        await press('Escape');
+        assert.ok((await caret()).before.endsWith('ist'), 'the caret at the end of "ist", a word');
+        await press('F3');
+        const state = await bar();
+        assert.strictEqual(state.value, 'gott ist', 'the last query');
+        assert.strictEqual(state.count, '1 of 1');
+    });
+
     test('a Mac: Cmd+F opens, Cmd+G and Cmd+Shift+G step, Cmd+Option+F opens the bar; Ctrl+H stays the Mac\'s', async function () {
         this.timeout(30000);
         await open(this, FIND_DOC, { platform: 'MacIntel' });
@@ -424,6 +439,17 @@ suite('Editor find bar (e2e)', () => {
         await delay(80);
         await chord('f', 'Meta', ['Alt']);
         assert.strictEqual((await bar()).focus, 'mep-find-input', 'Cmd+Option+F, the replace key, opens the find bar');
+        await chord('KeyC', 'Meta', ['Alt']);
+        assert.strictEqual((await bar()).matchCase, 'true', 'Cmd+Option+C is Match Case, as in VS Code\'s find widget');
+        // Option+C as a Mac keyboard sends it: the character it types (ç), left to the field.
+        const optionC = await page.$eval('.mep-find-input', el => {
+            const e = new KeyboardEvent('keydown', { key: 'ç', code: 'KeyC', altKey: true, bubbles: true, cancelable: true });
+            el.dispatchEvent(e);
+            return e.defaultPrevented;
+        });
+        await delay(80);
+        assert.strictEqual(optionC, false, 'Option+C alone types its character: not taken');
+        assert.strictEqual((await bar()).matchCase, 'true', 'and is not Match Case');
         await page.keyboard.press('Escape');
         await delay(80);
         const prevented = await page.evaluate(() => {
@@ -457,6 +483,58 @@ suite('Editor find bar (e2e)', () => {
         await delay(150);
         assert.deepStrictEqual(await probe(), { reached: true, prevented: false });
         assert.strictEqual(await page.$('.mep-find'), null, 'no page, no bar');
+    });
+
+    test('keys in the field: VS Code\'s shortcuts go on to it (Ctrl+P, Ctrl+Shift+P, F1, Ctrl+W, Ctrl+Tab); the bar\'s own keys and undo stay, and Ctrl+Z undoes only the field', async function () {
+        this.timeout(30000);
+        await open(this, FIND_DOC, { platform: 'Linux x86_64' });
+        await clickText(page, 'Lektion');
+        await findKeys('Control');
+        await replaceQuery('gott');
+        /** Whether a key pressed in the field reaches VS Code's forwarding (a listener on the window, bubbling), and whether the page took its default. */
+        const reaches = (init: KeyboardEventInit) => page.evaluate(k => {
+            let reached = false;
+            const listener = () => {
+                reached = true;
+            };
+            window.addEventListener('keydown', listener);
+            const e = new KeyboardEvent('keydown', { ...k, bubbles: true, cancelable: true });
+            (document.querySelector('.mep-find-input') as HTMLElement).dispatchEvent(e);
+            window.removeEventListener('keydown', listener);
+            return { reached, prevented: e.defaultPrevented };
+        }, init as Record<string, unknown>);
+        const passing: [string, KeyboardEventInit][] = [
+            ['Ctrl+P', { key: 'p', code: 'KeyP', ctrlKey: true }],
+            ['Ctrl+Shift+P', { key: 'P', code: 'KeyP', ctrlKey: true, shiftKey: true }],
+            ['F1', { key: 'F1', code: 'F1' }],
+            ['Ctrl+W', { key: 'w', code: 'KeyW', ctrlKey: true }],
+            ['Ctrl+Tab', { key: 'Tab', code: 'Tab', ctrlKey: true }],
+            ['Ctrl+Shift+Tab', { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true }],
+        ];
+        for (const [name, init] of passing) {
+            assert.deepStrictEqual(await reaches(init), { reached: true, prevented: false }, `${name} goes on to VS Code`);
+        }
+        const kept: [string, KeyboardEventInit][] = [
+            ['Ctrl+Z', { key: 'z', code: 'KeyZ', ctrlKey: true }],
+            ['Ctrl+Shift+Z', { key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true }],
+            ['Ctrl+Y', { key: 'y', code: 'KeyY', ctrlKey: true }],
+            ['Enter', { key: 'Enter', code: 'Enter' }],
+            ['Alt+C', { key: 'c', code: 'KeyC', altKey: true }],
+            // The page's save, as from anywhere in the page.
+            ['Ctrl+S', { key: 's', code: 'KeyS', ctrlKey: true }],
+        ];
+        for (const [name, init] of kept) {
+            assert.strictEqual((await reaches(init)).reached, false, `${name} stays the bar's`);
+        }
+        await page.$eval('.mep-find-input', el => (el as HTMLInputElement).setSelectionRange(4, 4));
+        await type('x');
+        assert.strictEqual((await bar()).value, 'gottx');
+        const before = (await (editor as EditorPage).edits()).length;
+        await chord('z', 'Control');
+        assert.strictEqual((await bar()).value, 'gott', 'Ctrl+Z took the x out of the field');
+        await settle();
+        assert.strictEqual((await (editor as EditorPage).edits()).length, before, 'the document is not touched');
+        assert.ok((await page.$eval('.ProseMirror', el => el.textContent ?? '')).includes('Gleich nach der Erschaffung'));
     });
 
     test('seeding as VS Code\'s setting says: a selection; "never" shows the last query', async function () {

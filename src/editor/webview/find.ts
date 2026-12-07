@@ -27,7 +27,7 @@
 import { Node } from 'prosemirror-model';
 import { EditorState, Plugin, PluginKey, PluginView, Selection, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
-import { isMacPlatform } from '../keys';
+import { REDO_BINDINGS, UNDO_BINDING, bindingMatches, isMacPlatform } from '../keys';
 import { FindHit, FindResult, SeedMode, countLabel, findHits, firstAtOrAfter, hitContext, sameOrNext, stepFromCaret, stepFromHit, wordAround } from '../find';
 import { rowCeiling } from './clearance';
 import { announceHint } from './hint';
@@ -301,7 +301,7 @@ class FindBarView implements PluginView {
         this.mount = view.dom.parentElement as HTMLElement;
         this.tips = Tooltips.for(this.mount);
         const mac = isMacPlatform();
-        const alt = mac ? 'Option' : 'Alt';
+        const matchCaseKey = mac ? 'Cmd+Option+C' : 'Alt+C';
 
         this.bar = document.createElement('div');
         this.bar.className = FIND_BAR_CLASS;
@@ -328,8 +328,8 @@ class FindBarView implements PluginView {
         this.next = tool('mep-find-btn mep-find-next', 'arrow-down', 'Next Match', 'button');
         this.close = tool('mep-find-btn mep-find-close', 'close', 'Close', 'button');
         for (const el of this.cases) {
-            el.setAttribute('aria-keyshortcuts', 'Alt+C');
-            this.tips.attach(el, () => ({ parts: [`Match Case (${alt}+C)`] }), 'below', false);
+            el.setAttribute('aria-keyshortcuts', mac ? 'Meta+Alt+C' : 'Alt+C');
+            this.tips.attach(el, () => ({ parts: [`Match Case (${matchCaseKey})`] }), 'below', false);
         }
         this.prev.setAttribute('aria-keyshortcuts', 'Shift+Enter');
         this.next.setAttribute('aria-keyshortcuts', 'Enter');
@@ -497,31 +497,41 @@ class FindBarView implements PluginView {
             this.dispatch({ kind: 'step', direction });
             return;
         }
-        const seed = seedOf(this.view.state, this.host.seedMode());
-        const query = seed?.text ?? s.query;
+        // The last query goes on; the selection or the word at the caret only where there is none (as VS Code's F3).
+        const query = s.query !== '' ? s.query : seedOf(this.view.state, this.host.seedMode())?.text ?? '';
         this.input.value = query;
         this.dispatch({ kind: 'open', query, origin: this.view.state.selection.from, step: direction });
     }
 
-    /** The keys of the bar: Enter and Shift+Enter step, Alt+C (Option+C) is Match Case, Esc closes; none reaches VS Code. */
+    /**
+     * The keys of the bar: Enter and Shift+Enter step, Alt+C (Cmd+Option+C on
+     * a Mac, as VS Code's find widget) is Match Case, Esc closes — none of them
+     * reaches VS Code — and undo and redo stay the field's: VS Code's would undo
+     * the document. Every other key goes on to VS Code as from its own find
+     * widget, so its shortcuts work from the field (Ctrl+P, Ctrl+Shift+P, F1,
+     * Ctrl+W, Ctrl+Tab), as from a source box's textarea (`nodeViews.ts`).
+     */
     private barKey(e: KeyboardEvent): void {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-            // The page's save, taken on the window before this listener runs.
-            return;
-        }
-        e.stopPropagation();
         if (e.isComposing) {
+            e.stopPropagation();
             return;
         }
+        const mac = isMacPlatform();
         if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
             e.preventDefault();
+            e.stopPropagation();
             this.closeBar(true);
         } else if (e.target === this.input && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
             e.preventDefault();
+            e.stopPropagation();
             this.dispatch({ kind: 'step', direction: e.shiftKey ? -1 : 1 });
-        } else if (e.code === 'KeyC' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        } else if (isMatchCaseKey(e, mac)) {
             e.preventDefault();
+            e.stopPropagation();
             this.toggleCase();
+        } else if (e.target === this.input && [UNDO_BINDING, ...REDO_BINDINGS].some(binding => bindingMatches(binding, e, mac))) {
+            // The field's own undo.
+            e.stopPropagation();
         }
     }
 
@@ -591,4 +601,9 @@ function caretAfter(doc: Node, hit: FindHit): Selection | null {
     }
     const after = Selection.findFrom(doc.resolve(hit.to), 1, true);
     return after ?? (hit.kind === 'block' ? Selection.findFrom(doc.resolve(hit.from), -1, true) : null);
+}
+
+/** Match Case: Alt+C, on a Mac Cmd+Option+C — VS Code's find widget's keys; Option+C alone types a character there (ç). */
+export function isMatchCaseKey(e: { code: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }, mac: boolean): boolean {
+    return e.code === 'KeyC' && e.altKey && !e.shiftKey && !e.ctrlKey && e.metaKey === mac;
 }
