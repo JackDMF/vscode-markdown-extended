@@ -82,6 +82,8 @@ let renderSeq = 0;
 const pendingRenders = new Map<number, string>();
 /** A raw block's source was committed: the next edit asks the host to parse the document again. */
 let reparseWanted = false;
+/** The text of the last edit that asked for the host's parse (`reparse`), until a document is taken in: its parse is on its way. */
+let askedParseOf: string | undefined;
 /** A save is committing the open source boxes; its own edit goes right after. */
 let committingForSave = false;
 /** The raw blocks whose source is open in a textarea, and not yet in the document. */
@@ -201,6 +203,9 @@ function flush(save = false, reparse = false, insert?: InsertedBlocks): boolean 
     }
     if (posted) {
         reparseWanted = false;
+        if (reparse) {
+            askedParseOf = text;
+        }
         hostText = text;
         post({
             type: 'edit',
@@ -343,8 +348,8 @@ const port: EditorPort = {
         view.dispatch(closeHistory(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, src })));
         // The YAML box wrote a line that ends the front matter (#54): only the host's parse shows what follows
         // as the blocks it is, and closes a box a save left open over the shortened YAML before anything else
-        // comes. Asked as a source block's commit asks it: at once, or in the save's edit. Only then — a
-        // parse drops the edit still in the delay, typing made right after leaving the box.
+        // comes. Asked as a source block's commit asks it: at once, or in the save's edit. Only then: each
+        // parse is a round trip, and typing made right after leaving the box waits for it (`keepGoneOn`).
         if (reparse) {
             reparseWanted = true;
             if (!committingForSave) {
@@ -596,6 +601,8 @@ let insertedBlock: {
     around: Around;
     selectionBefore: SelectionBookmark;
     focus: boolean;
+    /** The text the insertion's edit carried. */
+    sent: string;
 } | undefined;
 
 /**
@@ -617,7 +624,14 @@ interface Around {
  * put back once its parse without them is shown: the caret stays where it
  * was, and for `not-separate` the page says why there.
  */
-let selectionBeforeRefused: { bookmark: SelectionBookmark; say: boolean } | undefined;
+let selectionBeforeRefused: RefusedInsertion | undefined;
+
+/** An insertion the host refused, until its parse without the blocks is shown: see `selectionBeforeRefused`; `sent`, the text the insertion's edit carried. */
+interface RefusedInsertion {
+    bookmark: SelectionBookmark;
+    say: boolean;
+    sent: string;
+}
 
 /** Why the page took no block another extension inserted, where the host's parse would have read it into what is around it. */
 const NOT_SEPARATE_HINT = 'Block not inserted — it would not stand on its own here (for example, an open code fence would take it in).';
@@ -701,6 +715,7 @@ function insertBlock(msg: Extract<HostMessage, { type: 'insertBlock' }>): void {
         },
         selectionBefore: selectionBefore.map(inserted.tr.mapping),
         focus: msg.focus,
+        sent: withBlocks,
     };
     flush(false, true, {
         requestId: msg.requestId,
@@ -719,7 +734,7 @@ function insertBlock(msg: Extract<HostMessage, { type: 'insertBlock' }>): void {
  */
 function insertRefused(requestId: number, reason: 'not-separate' | 'error-state'): void {
     if (insertedBlock?.requestId === requestId) {
-        selectionBeforeRefused = { bookmark: insertedBlock.selectionBefore, say: reason === 'not-separate' };
+        selectionBeforeRefused = { bookmark: insertedBlock.selectionBefore, say: reason === 'not-separate', sent: insertedBlock.sent };
         insertedBlock = undefined;
     }
 }
@@ -1363,6 +1378,7 @@ interface DocumentCause {
     history?: HistoryCause;
     requested?: true;
     editDropped?: true;
+    echo?: true;
 }
 
 /** The page's typing went into no document: the file changed elsewhere in the same moment (3A, Daniel 2026-12-05). */
@@ -1378,6 +1394,9 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     // not another writer's. An accepted insertion comes back as the text the page sent. Not where the host dropped
     // the edit for another writer's change: that document holds the change.
     const answersInsert = selectionBeforeRefused !== undefined && why.editDropped !== true;
+    // Typed since the insertion the host refused went (waiting in the delay, or sent and dropped behind it): its
+    // answer is the text without the blocks, as the host held it before that typing.
+    const typedSinceRefused = answersInsert && view !== undefined && serialize(view.state.doc) !== (selectionBeforeRefused as RefusedInsertion).sent;
     // An insertion on its way: what the host dropped with it is another extension's block, not the person's typing.
     const inserting = insertedBlock !== undefined;
     actionEpoch++;
@@ -1392,10 +1411,15 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap, ...(seq === undefined ? {} : { seq }) };
     const incoming = serialize(doc);
+    if (why.echo === true && view !== undefined && readOnly === undefined && serialize(view.state.doc) !== incoming) {
+        keepGoneOn();
+        return;
+    }
     // An edit still waiting in the delay is dropped: it was computed against
     // the document this one supersedes, and the host would refuse it for its
     // stale base. The keystrokes it carried vanish with it — the price of never
-    // merging (README, "Limits") — and the page says so (3A).
+    // merging (README, "Limits") — and the page says so (3A). Not after the
+    // host's parse of the page's own text (`keepGoneOn`).
     if (editTimer !== undefined) {
         clearTimeout(editTimer);
         editTimer = undefined;
@@ -1403,14 +1427,16 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     pendingInStep = false;
     // A parse is what a pending reparse asked for, and this is one.
     reparseWanted = false;
+    askedParseOf = undefined;
     // Whether the host's text differs from what the page shows: a reparse or a save's echo of the same text leaves a refusal standing.
     const changesText = view !== undefined && incoming !== serialize(view.state.doc);
     // Whether it differs from what the page sent: another writer, VS Code's undo or redo, a write the page asked for.
     const outside = view !== undefined && sent !== undefined && incoming !== sent && !answersInsert;
-    // Typing in no document: waiting in the delay as the change came, or sent and not written (`editDropped`).
-    const typingLost = outside && ((waiting !== undefined && waiting !== sent) || (why.editDropped === true && !inserting));
+    // Typing in no document: waiting in the delay as the change came, or sent and not written (`editDropped`), or
+    // typed while an insertion the host refused was on its way.
+    const typingLost = typedSinceRefused || (outside && ((waiting !== undefined && waiting !== sent) || (why.editDropped === true && !inserting)));
     hostText = incoming;
-    if (outside || view === undefined) {
+    if (outside || typedSinceRefused || view === undefined) {
         // The page's steps so far are VS Code's to take from now on (3A).
         timeline.barrier();
     }
@@ -1468,7 +1494,10 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
             const { bookmark, say } = selectionBeforeRefused;
             selectionBeforeRefused = undefined;
             shown.dispatch(shown.state.tr.setSelection(bookmark.map(resync.mapping).resolve(shown.state.doc)).setMeta('addToHistory', false));
-            if (say) {
+            // Typing lost with the refusal says more than the refusal: the extension hears why its block was not written.
+            if (typedSinceRefused) {
+                showRefusal(shown, TYPING_LOST);
+            } else if (say) {
                 showRefusal(shown, NOT_SEPARATE_HINT);
             }
         }
@@ -1495,6 +1524,40 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     // A property's field taking or giving back the focus changes what the caret is (none while in one).
     view.dom.addEventListener('focusin', () => caretReporter.selectionMoved());
     view.dom.addEventListener('focusout', () => caretReporter.selectionMoved());
+}
+
+/**
+ * The host's parse of a text the page itself sent (`echo`: a reparse it asked
+ * for — a source box's commit, a YAML box writing a fence line, an inserted
+ * block, a save from an open box — or the engine changed), come while the
+ * page has gone on: typing still in the delay, or an edit sent after that
+ * text, which the host writes over it rather than dropping it (`heldBases`).
+ * Taken in, it would put back the text without that typing, and the edit in
+ * the delay would be dropped with it — the typing gone without a word. So the
+ * page keeps its own document, the typing and its history as they are, takes
+ * the version (its next edit is based on it), and asks for the parse of what
+ * it holds now: the edit in the delay asks when it goes; with none, the last
+ * edit sent asked already, or an edit of the same text asks now. That parse
+ * is taken in as any other, once the page has not gone on past it.
+ *
+ * An insertion for another extension on its way is not taken into the
+ * page's history then (`takeIntoHistory`): its step would land above the
+ * typing done after it. Its edit and the typing's are VS Code's to undo, in
+ * the order they came (the barrier), and the caret stays where the person
+ * types.
+ */
+function keepGoneOn(): void {
+    if (editTimer !== undefined) {
+        reparseWanted = true;
+    } else if (askedParseOf !== hostText) {
+        flush(false, true);
+    }
+    if (insertedBlock !== undefined) {
+        insertedBlock = undefined;
+        timeline.barrier();
+    }
+    // The host forgot the caret as it posted.
+    caretReporter.documentShown();
 }
 
 /**

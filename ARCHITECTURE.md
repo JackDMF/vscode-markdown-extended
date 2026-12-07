@@ -1353,7 +1353,7 @@ text the other — never a diff:
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| host → page | `document { json, version, defaultWrap, includes, inline, history?, requested?, editDropped? }` | Show this parse of document `version`; `includes`: whether any extension offers include choices (below); `inline`: the engine the page checks an edit's textblocks with; `history { kind, outside }`: VS Code's undo or redo made this text, and whether the step it took was another writer's; `requested`: a write the page asked for (a completion, a code action, a lens); `editDropped`: the page's last edit was dropped because the file changed meanwhile (below, *One timeline*) |
+| host → page | `document { json, version, seq, defaultWrap, includes, inline, history?, requested?, editDropped?, echo? }` | Show this parse of document `version` (`seq`: the session's count of documents posted, sent back as `baseSeq`); `includes`: whether any extension offers include choices (below); `inline`: the engine the page checks an edit's textblocks with; `history { kind, outside }`: VS Code's undo or redo made this text, and whether the step it took was another writer's; `requested`: a write the page asked for (a completion, a code action, a lens); `editDropped`: the page's last edit was dropped because the file changed meanwhile (below, *One timeline*); `echo`: the text is the page's own, parsed again — a reparse it asked for, an engine changed — and what the page sent after it is written, not dropped (below, *Typing while the page's own text is parsed*) |
 | host → page | `rendered { requestId, html }` | A raw block's new source, rendered by the host engine |
 | host → page | `error { message }` | The document cannot be shown without loss; offer the text editor |
 | host → page | `lenses { version, blocks, rows }` | Other extensions' code lenses, one row of `{ id?, title, tooltip?, surface?, artifact?, relation? }` per top-level block index (below) |
@@ -1373,8 +1373,8 @@ text the other — never a diff:
 | host → page | `quickFixes { requestId, items }` | The quick fixes for a diagnostic's range, `CodeActionItem`s run with `runAction` |
 | host → page | `hoverResult { requestId, html, range? }` | The hover providers' Markdown, rendered by the host with only trusted command links kept (as `data-mep-command` ids), and its source range |
 | page → host | `ready` | Loaded; send the document |
-| page → host | `edit { text, baseVersion, save?, reparse? }` | The whole text as the page would save it (250 ms after the last change); with `save`, the person pressed Ctrl+S and the host saves after applying it; with `reparse`, the host posts the document back after applying it, although it is the page's own text (the toolbar wrote syntax as source) |
-| page → host | `history { kind, steps, baseVersion, text? }` | Ctrl+Z or the redo key in the page. With `text`, the page took back (brought again) a step of its own, and the host runs VS Code's `undo` (`redo`) up to `steps` times until the document holds `text`; without, the step is VS Code's and the host runs it once (below, *One timeline*) |
+| page → host | `edit { text, baseVersion, baseSeq, save?, reparse? }` | The whole text as the page would save it (250 ms after the last change); with `save`, the person pressed Ctrl+S and the host saves after applying it; with `reparse`, the host posts the document back after applying it, although it is the page's own text (the toolbar wrote syntax as source) |
+| page → host | `history { kind, steps, baseVersion, baseSeq, text? }` | Ctrl+Z or the redo key in the page. With `text`, the page took back (brought again) a step of its own, and the host runs VS Code's `undo` (`redo`) up to `steps` times until the document holds `text`; without, the step is VS Code's and the host runs it once (below, *One timeline*) |
 | page → host | `render { requestId, src }` | Render this raw block source |
 | page → host | `openSnippet { path }` | Open an expansion's snippet file (only paths the document's own marks name are opened) |
 | page → host | `openSource { line }` | Open the text editor beside, at this line |
@@ -1570,12 +1570,49 @@ another extension installs after MEP runs between VS Code's and MEP's, and reads
 as the heading's id.
 
 The session remembers the text it believes the page holds. An `edit` is written only
-when its `baseVersion` is the last posted version and the document still holds that
-text — then as **one minimal replacement** (`minimalEdit.ts`: common prefix and
-suffix, never splitting `\r\n` or a surrogate pair); otherwise the page is re-synced
-and the edit dropped. A document change that leaves the text equal to the page's is
-the page's own edit and is not posted back; any other change is re-parsed and posted.
-In the error state nothing is written.
+when its `baseVersion` is the last posted version — or one only echoes superseded, below —
+and the document still holds that text — then as **one minimal replacement**
+(`minimalEdit.ts`: common prefix and suffix, never splitting `\r\n` or a surrogate pair);
+otherwise the page is re-synced and the edit dropped. A document change that leaves the
+text equal to the page's is the page's own edit and is not posted back; any other change is
+re-parsed and posted. In the error state nothing is written.
+
+**Typing while the page's own text is parsed.** A source box's commit, a YAML box that
+writes a fence line, a save from an open box and a block inserted for another extension
+send their edit with `reparse`, and a changed engine posts the same text again: the host's
+answer is the page's own text, a round trip later (the edit, `applyEdit`, the parse, the
+post). Typing made meanwhile was dropped with no word through the YAML box fix: the answer
+came with the text the page had sent, the page took it as its own parse and cleared the
+edit still in the delay, and an edit already sent behind the reparse carried the version
+before the answer, which the host dropped as stale. Now the host keeps the text the page
+holds by its own last word (`pageSaid`: its last edit, its own step taken back or brought
+again, else the document last posted) and posts a document of exactly that text, with no
+other cause, as an `echo`. An echo changes no text the page holds, so the versions it
+supersedes stay ones the page's messages may be based on (`heldBases`, the last 32; any
+other document starts them anew): an edit, a `history` press, a caret, a `mapped` answer or
+a quick-fix request against them is taken as against the last posted version. What the page
+writes (`edit`, `history`) carries the document's `seq` as well (`baseSeq`, `heldSeqs`): a
+document that shows the page another text without a new version — an insertion refused
+with nothing written — leaves the version held, and only the `seq` tells an edit made before
+it (the refused blocks still in it, written over the refusal through 4.17.0) from one made
+after. The page
+(`keepGoneOn`) takes an echo whose text is not what it holds — typing in the delay, or an
+edit sent after that text — as no new document: it keeps its document, the typing and its
+history, takes the version, and asks for the parse of what it holds now (the edit in the
+delay asks when it goes; with none, the last edit sent asked already, or an edit of the same
+text asks now). That parse is taken in as before, once the page has not gone on past it,
+so a box the parse closes (#50) and a block the parse makes another kind are settled then.
+No step is added to either history: the typing went as the edits it always would. An
+insertion for another extension on its way is then not taken into the page's history
+(`takeIntoHistory`) and its caret not placed: its step would land above the typing done after
+it. Its edit and the typing's are VS Code's to undo, in the order they came (a barrier).
+
+Where a safe merge is impossible the page says so: typing made while an insertion the host
+refused was on its way (`not-separate`, `error-state`) — the host's answer is the text
+without the blocks and without the typing, and an edit sent behind the inserting one is
+dropped, since the page computed it with the blocks in — is not kept, and the page shows
+the 3A refusal *Your last typing wasn't kept …* (instead of the block's refusal) and puts a
+barrier. A document of another text, or one that becomes read-only, is taken as before.
 
 **Saving.** Ctrl+S anywhere in the page — the editor, a raw block's source textarea, the
 page background — is kept from VS Code: a capture-phase listener on the page's window
@@ -1603,7 +1640,8 @@ whose undo it then dropped. prosemirror-history maps its steps through it, so it
 naming valid positions; a whole-document replace would have deleted every position those
 steps name. Which history takes the next Ctrl+Z after such a document is VS Code's to say
 (*One timeline*, below). An edit still waiting in the page's 250 ms delay at that moment was
-computed against the superseded text and is dropped, and the page says so (below).
+computed against the superseded text and is dropped, and the page says so (below) — except
+under an echo of the page's own text, which the page does not take in (above).
 
 **An open source box under a change from outside** (#23). A source block's box and the
 properties' YAML box hold their text outside the document until they apply, and a re-sync
@@ -1701,7 +1739,8 @@ What the page says, in the caret hint, neutral, as every disappearance does:
   own steps says nothing, as ever.
 - *Your last typing wasn't kept — the file changed outside the editor at the same moment.*
   (refusal tone): typing still in the 250 ms delay when another writer's document arrived,
-  or an edit the host dropped as stale (`editDropped`).
+  an edit the host dropped as stale (`editDropped`), or typing made while an insertion the
+  host refused was on its way (*Host and page*, above).
 
 Whatever the page draws while it takes the document in — a source box it closed (#23), a
 field whose target went, an insertion it refused — takes precedence over these (`hintsDrawn`
