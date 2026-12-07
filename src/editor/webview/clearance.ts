@@ -34,14 +34,20 @@ export const PROBING_CLASS = 'mep-probing';
  */
 const OCCUPIED = '.ProseMirror > table td, .ProseMirror > table th, img:not(.ProseMirror-separator), .mep-atom, .mep-inline-atom, .mep-lens-row';
 
+/** The lines of the header fixed at the editor's top: the formatting row. */
+const HEAD_LINES = ':scope > .mep-toolbar';
+
 /**
- * The bottom of the formatting row (fixed at the editor's top) in `mount`:
- * nothing is placed under it. The row's lock note stands in the row, so the
- * row is all the chrome there is (wave 2 #2).
+ * The bottom of the header fixed at the editor's top in `mount` — the
+ * formatting row and what stands under it: nothing is placed under it. The
+ * row's lock note stands in the row, so it adds no line (wave 2 #2).
  */
 export function rowCeiling(mount: HTMLElement): number {
-    const row = mount.querySelector(':scope > .mep-toolbar');
-    return Math.max(0, row ? row.getBoundingClientRect().bottom : 0);
+    let bottom = 0;
+    mount.querySelectorAll(HEAD_LINES).forEach(line => {
+        bottom = Math.max(bottom, line.getBoundingClientRect().bottom);
+    });
+    return bottom;
 }
 
 /**

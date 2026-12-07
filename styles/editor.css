@@ -189,7 +189,7 @@ img.mep-pending-range {
 }
 .ProseMirror .mep-raw-block.mep-raw-boxed .mep-raw-chip {
     position: sticky;
-    top: calc(var(--mep-row-height, 27px) + 4px);
+    top: calc(var(--mep-head-height, 27px) + 4px);
 }
 .ProseMirror .mep-raw-block.mep-raw-boxed .mep-raw-source { padding-right: 72px; }
 /*
@@ -210,7 +210,7 @@ img.mep-pending-range {
 }
 .ProseMirror .mep-raw-block.mep-raw-tall .mep-raw-chip {
     position: sticky;
-    top: calc(var(--mep-row-height, 27px) + 4px);
+    top: calc(var(--mep-head-height, 27px) + 4px);
 }
 /*
  * Above the block, at its top-left: where a note or sidebar floats at the right (`clear: right`: a
@@ -396,8 +396,10 @@ img.mep-pending-range {
 
 .mep-editor {
     position: relative;
-    /* The row's height, border included: the room the page keeps under it. */
+    /* The row's height, border included. */
     --mep-row-height: 27px;
+    /* The fixed header's height — the row and any line under it: the room the page keeps under it, what sticks stands below it. */
+    --mep-head-height: var(--mep-row-height);
     /* The space between the row's edge and the document's first block. */
     --mep-row-gap: 8px;
     /* The row's bottom edge, as the workbench draws the edge under its tabs. */
@@ -416,7 +418,7 @@ img.mep-pending-range {
  * document that begins with a table, a fence or a container does not sit
  * against the row's edge: the row stands over the page, not in it.
  */
-.mep-editor { padding-top: calc(var(--mep-row-height) + var(--mep-row-gap)); }
+.mep-editor { padding-top: calc(var(--mep-head-height) + var(--mep-row-gap)); }
 
 /*
  * The row: full width, fixed at the top of the editor as the workbench's rows
