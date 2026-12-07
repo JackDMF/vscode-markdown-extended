@@ -71,6 +71,18 @@ function pointAt(index: TextIndex, at: number, end: boolean): [Text, number] | n
     return [index.nodes[lo], at - index.starts[lo]];
 }
 
+/**
+ * Whether an index still reads `container` as it is: the same element, its
+ * children not swapped (an opened source box's textarea, a rendering drawn
+ * anew on cancel — both inside the same element, the node unchanged), its
+ * text nodes still in the page.
+ */
+function current(entry: { container: HTMLElement; first: ChildNode | null; index: TextIndex }, container: HTMLElement): boolean {
+    const nodes = entry.index.nodes;
+    return entry.container === container && container.isConnected && container.firstChild === entry.first
+        && (nodes.length === 0 || (nodes[0].isConnected && nodes[nodes.length - 1].isConnected));
+}
+
 export interface FrameQuery {
     query: string;
     matchCase: boolean;
@@ -96,7 +108,7 @@ function holderOf(view: EditorView, hit: FindHit): { whole: HTMLElement; words: 
  */
 export class AtomFrames {
     private readonly layer: HTMLElement;
-    private readonly indexes = new WeakMap<Node, { container: HTMLElement; key: string; index: TextIndex; found: number[] }>();
+    private readonly indexes = new WeakMap<Node, { container: HTMLElement; first: ChildNode | null; key: string; index: TextIndex; found: number[] }>();
 
     constructor(private readonly view: EditorView, mount: HTMLElement) {
         this.layer = document.createElement('div');
@@ -127,9 +139,9 @@ export class AtomFrames {
         const container = holder.words;
         const key = `${q.matchCase ? 1 : 0}${q.query}`;
         let entry = this.indexes.get(node);
-        if (entry === undefined || entry.container !== container || entry.key !== key || !container.isConnected) {
+        if (entry === undefined || entry.key !== key || !current(entry, container)) {
             const index = textIndexOf(container);
-            entry = { container, key, index, found: occurrences(index.text, q.query, q.matchCase) };
+            entry = { container, first: container.firstChild, key, index, found: occurrences(index.text, q.query, q.matchCase) };
             this.indexes.set(node, entry);
         }
         const at = entry.found[hit.ordinal];

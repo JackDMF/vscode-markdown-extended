@@ -3263,10 +3263,14 @@ content.
   the open flag, the query, Match Case, the hits and the current one, and the caret the last
   step started from; metas open, close, set the query or Match Case, step, `refresh` and
   `window`. A change of the document while the line is open does not search: the hits are
-  mapped through the transaction (`mappedThrough`; a hit whose text went is dropped, as is a
-  replaced atom), the current one the same occurrence or the next, and the state is `stale`.
-  The view starts a timer on each such change and sends `refresh` once the typing pauses
-  (`REFRESH_MS`, 150 ms), which searches again and keeps the current hit (`sameOrNext`). A
+  mapped through the transaction (`mappedThrough`; a hit whose text went is dropped, as is an
+  atom that went — one written anew the same, as the page does with the block after an
+  Enter, keeps its hits: same type, source, rendering and title in the stretch it was mapped
+  to), the current one the same occurrence or the next, and the state is `stale`. The hit
+  current before the first such change is kept, mapped (`anchor`). The view starts a timer
+  on each such change and sends `refresh` once the typing pauses (`REFRESH_MS`, 150 ms),
+  which searches again and finds that hit again (`sameOrNext`), not the one standing in for
+  it meanwhile; a step drops the anchor, the person's choice standing. A
   step starts from the caret when it moved since the last step, else from the current hit,
   round the end. The query and Match Case live in the module while the page lives; nothing
   goes to `vscode.getState()` or the host.
@@ -3280,10 +3284,13 @@ content.
   the view (`findFrames.ts`): those are atoms, whose DOM ProseMirror maps no positions into,
   so the word is looked up in that DOM — the hit's `ordinal`-th occurrence of the query in
   the text of its text nodes (scripts, styles, a textarea skipped), indexed once per node and
-  query — and framed by a box of the same size laid over it in `.mep-find-layer`, a layer of
+  query, again when the atom's children were swapped (a source box opened or cancelled) —
+  and framed by a box of the same size laid over it in `.mep-find-layer`, a layer of
   the mount's own: the atom's DOM is not changed, its rendering and its round trip stay as
   they are. Only the atoms near the screen are measured, a block's many hits found by
   bisection; where the word is not found (an open source box), the block is framed whole.
+  While the line is open a `MutationObserver` on the editor's DOM draws the frames again on
+  such a swap, which no transaction tells.
   Style A for all: a frame in the editor's foreground — High Contrast's contrast borders —,
   square, the current solid 2 px, the others dashed 1 px; in the text a border with a
   negative margin as wide, so the text does not move.

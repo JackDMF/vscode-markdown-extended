@@ -268,6 +268,52 @@ suite('Editor find: the bar\'s state (2B)', () => {
         assert.deepStrictEqual(classes(), ['mep-find-hit mep-find-current']);
     });
 
+    test('a source block written anew the same (an Enter before it) keeps its hits and the current one; refresh keeps it too', () => {
+        const doc = docOf('Davor.\n\n<div>raw</div>\n\nGott.\n');
+        let state = EditorState.create({ doc, plugins: [findPlugin(host(n => (n.type.name === 'raw_block' ? 'Gott Gott' : '')))] });
+        state = open(state, 'gott', 0);
+        state = step(state, 1);
+        assert.deepStrictEqual([find(state).current, find(state).result.hits[1].kind, find(state).result.hits[1].ordinal], [1, 'block', 1]);
+        // The page's Enter at "Davor." writes the next block anew: replaced by the same node.
+        let blockAt = -1;
+        state.doc.forEach((node, offset) => {
+            if (node.type.name === 'raw_block') {
+                blockAt = offset;
+            }
+        });
+        const block = state.doc.nodeAt(blockAt);
+        assert.ok(block);
+        const tr = state.tr.split(blockAt - 1);
+        const at = tr.mapping.map(blockAt);
+        tr.replaceWith(at, at + block.nodeSize, block.type.create(block.attrs));
+        state = state.apply(tr);
+        assert.strictEqual(find(state).result.hits.length, 3, 'the block\'s two hits stay');
+        assert.deepStrictEqual([find(state).current, find(state).result.hits[1].ordinal], [1, 1], 'the current one the same word');
+        state = refresh(state);
+        assert.deepStrictEqual([find(state).current, find(state).result.hits.length], [1, 3], 'and after the search');
+    });
+
+    test('the search after a pause finds the hit that was current before the change, not the one standing in for it', () => {
+        let state = open(stateOf('Gott eins, Gott zwei, Gott drei.\n', 1), 'gott');
+        state = step(state, 1);
+        const { from, to } = find(state).result.hits[1];
+        state = state.apply(state.tr.delete(from, to));
+        assert.strictEqual(find(state).current, 1, 'meanwhile "Gott drei" stands in');
+        state = state.apply(state.tr.insertText('Gott', from));
+        state = refresh(state);
+        assert.strictEqual(currentText(state), `Gott@${from}`, 'the word typed again where the current one stood');
+    });
+
+    test('a step during the pause is the person\'s choice: the search after it keeps that hit, not the one current before the change', () => {
+        let state = open(stateOf('Gott eins, Gott zwei, Gott drei.\n', 1), 'gott');
+        state = state.apply(state.tr.insertText('x', state.doc.content.size - 1));
+        state = step(state, 1);
+        state = step(state, 1);
+        assert.strictEqual(find(state).current, 2);
+        state = refresh(state);
+        assert.strictEqual(find(state).current, 2, '"Gott drei" stays current');
+    });
+
     test(`past ${DRAW_ALL} hits only those near the screen are drawn, and the current one; up to it, all`, () => {
         let state = open(stateOf(`${'Gott '.repeat(3000)}\n`, 1), 'gott');
         const drawn = () => find(state).decorations.find().length;

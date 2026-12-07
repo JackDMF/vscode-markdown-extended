@@ -59,6 +59,8 @@ export interface FindState {
      * the change, and found again once the typing pauses (`REFRESH_MS`).
      */
     stale: boolean;
+    /** While `stale`: the hit current before the first change, mapped since — the one the search after the pause looks for. */
+    anchor: FindHit | null;
     /** Past `DRAW_ALL` hits, the part of the document on screen (positions): the text hits drawn are those near it. */
     window: { from: number; to: number } | null;
     /** The text hits drawn (`decorationsFor`); an atom's and a title's are drawn by the view (`findFrames.ts`). */
@@ -157,36 +159,81 @@ function decorationsFor(doc: Node, result: FindResult, current: number, window: 
 function searched(s: FindState, state: EditorState, host: FindHost, pick: (result: FindResult) => number): FindState {
     const result = s.open ? findHits(state.doc, s.query, s.matchCase, host.atomText) : NO_RESULT;
     const current = pick(result);
-    return { ...s, result, current, stale: false, decorations: s.open ? decorationsFor(state.doc, result, current, s.window) : DecorationSet.empty };
+    return { ...s, result, current, stale: false, anchor: null, decorations: s.open ? decorationsFor(state.doc, result, current, s.window) : DecorationSet.empty };
+}
+
+/**
+ * Where an atom of the old document stands in `tr`'s: its mapped place, or —
+ * where the change replaced it (a block written anew around an Enter before
+ * it) — the node of the same kind with the same source and rendering inside
+ * the stretch it was mapped to; `null` where it is gone.
+ */
+function atomAfter(tr: Transaction, pos: number): { from: number; to: number } | null {
+    const was = tr.before.nodeAt(pos);
+    const mapped = tr.mapping.mapResult(pos, 1);
+    if (!mapped.deleted) {
+        return was === null ? null : { from: mapped.pos, to: mapped.pos + was.nodeSize };
+    }
+    if (was === null) {
+        return null;
+    }
+    const lo = tr.mapping.map(pos, -1);
+    const hi = Math.min(tr.doc.content.size, tr.mapping.map(pos + was.nodeSize, 1));
+    let found: { from: number; to: number } | null = null;
+    tr.doc.nodesBetween(lo, hi, (node, at) => {
+        if (found === null && node.type === was.type && node.attrs.src === was.attrs.src && node.attrs.html === was.attrs.html && node.attrs.title === was.attrs.title) {
+            found = { from: at, to: at + node.nodeSize };
+        }
+        return found === null;
+    });
+    return found;
 }
 
 /**
  * `s` after a change of the document under the open bar, without searching:
  * each hit mapped through it — one whose text went is dropped, as is an atom
- * that was replaced — the current one the same occurrence while it is there,
- * else the next after where it stood; marked to be found again.
+ * that is gone (one written anew, the same, stays) — the current one the same
+ * occurrence while it is there, else the next after where it stood; marked to
+ * be found again. The hit that was current before the first such change is
+ * kept (`anchor`), so the search after the pause finds that one again, not
+ * the one standing in for it meanwhile.
  */
 function mappedThrough(s: FindState, tr: Transaction): FindState {
     const hits: FindHit[] = [];
     let current = -1;
+    const atoms = new Map<number, { from: number; to: number } | null>();
     s.result.hits.forEach((hit, i) => {
-        const from = tr.mapping.mapResult(hit.from, 1);
-        const to = tr.mapping.mapResult(hit.to, -1);
-        if (hit.kind === 'text' ? to.pos <= from.pos : from.deleted || to.pos <= from.pos) {
+        let place: { from: number; to: number } | null;
+        if (hit.kind === 'text') {
+            const from = tr.mapping.map(hit.from, 1);
+            const to = tr.mapping.map(hit.to, -1);
+            place = to > from ? { from, to } : null;
+        } else {
+            if (!atoms.has(hit.from)) {
+                atoms.set(hit.from, atomAfter(tr, hit.from));
+            }
+            const atom = atoms.get(hit.from) ?? null;
+            // A title's hits stand on the admonition's start, to its content's start.
+            place = atom === null ? null : { from: atom.from, to: hit.kind === 'title' ? atom.from + 1 : atom.to };
+        }
+        if (place === null) {
             return;
         }
         if (i === s.current) {
             current = hits.length;
         }
-        hits.push({ ...hit, from: from.pos, to: to.pos });
+        hits.push({ ...hit, ...place });
     });
     const was = s.result.hits[s.current];
     if (current < 0 && was !== undefined) {
         current = firstAtOrAfter(hits, tr.mapping.map(was.from));
     }
+    const before = s.anchor ?? was ?? null;
+    // Its edges kept outward: a word deleted and typed again where it stood is that word again.
+    const anchor = before === null ? null : { ...before, from: tr.mapping.map(before.from, -1), to: tr.mapping.map(before.to, 1) };
     const result = { ...s.result, hits };
     const same = current >= 0 && was !== undefined && hits[current].ordinal === was.ordinal && hits[current].run === was.run;
-    return { ...s, result, current, stale: true, decorations: same ? s.decorations.map(tr.mapping, tr.doc) : decorationsFor(tr.doc, result, current, s.window) };
+    return { ...s, result, current, anchor, stale: true, decorations: same ? s.decorations.map(tr.mapping, tr.doc) : decorationsFor(tr.doc, result, current, s.window) };
 }
 
 function applyMeta(s: FindState, meta: FindMeta, state: EditorState, host: FindHost): FindState {
@@ -198,7 +245,7 @@ function applyMeta(s: FindState, meta: FindMeta, state: EditorState, host: FindH
             return searched(next, state, host, r => (meta.step === undefined ? firstAtOrAfter(r.hits, meta.origin) : stepFromCaret(r.hits, head, meta.step)));
         }
         case 'close':
-            return { ...s, open: false, result: NO_RESULT, current: -1, stale: false, window: null, decorations: DecorationSet.empty };
+            return { ...s, open: false, result: NO_RESULT, current: -1, stale: false, anchor: null, window: null, decorations: DecorationSet.empty };
         case 'query':
         case 'case': {
             // A caret the person moved since is where a new query starts looking.
@@ -217,15 +264,16 @@ function applyMeta(s: FindState, meta: FindMeta, state: EditorState, host: FindH
             }
             const hits = s.result.hits;
             const current = head !== s.selAt || s.current < 0 ? stepFromCaret(hits, head, meta.direction) : stepFromHit(hits.length, s.current, meta.direction);
-            return { ...s, current, selAt: head, reveal: s.reveal + 1, decorations: decorationsFor(state.doc, s.result, current, s.window) };
+            // A step is the person's choice: the search after a pause keeps it, not the hit current before.
+            return { ...s, current, selAt: head, anchor: null, reveal: s.reveal + 1, decorations: decorationsFor(state.doc, s.result, current, s.window) };
         }
         case 'refresh': {
             if (!s.open || !s.stale) {
                 return s;
             }
-            // Found again after the typing paused: the current hit (mapped meanwhile) the same occurrence while it is there.
-            const was: FindHit | undefined = s.result.hits[s.current];
-            return searched(s, state, host, r => (was === undefined ? firstAtOrAfter(r.hits, s.origin) : sameOrNext(r.hits, was, { from: was.from, to: was.to, deleted: false })));
+            // Found again after the typing paused: the hit current before the change, mapped meanwhile, the same occurrence while it is there.
+            const was: FindHit | null = s.anchor ?? s.result.hits[s.current] ?? null;
+            return searched(s, state, host, r => (was === null ? firstAtOrAfter(r.hits, s.origin) : sameOrNext(r.hits, was, { from: was.from, to: was.to, deleted: false })));
         }
         case 'window': {
             if (!s.open) {
@@ -252,6 +300,7 @@ export function findPlugin(host: FindHost): Plugin<FindState> {
                 selAt: state.selection.head,
                 reveal: 0,
                 stale: false,
+                anchor: null,
                 window: null,
                 decorations: DecorationSet.empty,
             }),
@@ -376,6 +425,9 @@ class FindBarView implements PluginView {
     /** The frames of the hits in atoms and titles, in a layer of the mount's own (`findFrames.ts`). */
     private readonly frames: AtomFrames;
     private readonly sizes: ResizeObserver | null;
+    /** While open: a rendering drawn anew or a source box opened inside an atom, which no transaction tells, is drawn again. */
+    private readonly changes: MutationObserver | null;
+    private watching = false;
     private revealed = 0;
     private said = '';
     /** The state last drawn: the frames are drawn again when it changes. */
@@ -435,6 +487,7 @@ class FindBarView implements PluginView {
         this.listen(window, 'resize', () => this.relayout());
         this.sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.relayout());
         this.sizes?.observe(view.dom);
+        this.changes = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => this.relayout());
 
         // The keyboard stays where it is when a control is pressed: in the field, or in the text.
         this.listen(this.bar, 'mousedown', e => {
@@ -463,6 +516,7 @@ class FindBarView implements PluginView {
         const wasOpen = !this.bar.hidden;
         this.bar.hidden = !s.open;
         this.mount.classList.toggle(OPEN_CLASS, s.open);
+        this.watch(s.open);
         if (!s.open) {
             if (wasOpen) {
                 this.said = '';
@@ -505,6 +559,19 @@ class FindBarView implements PluginView {
             this.drawn = s;
             this.frames.draw(s.result.hits, s.current, s);
             this.relayout();
+        }
+    }
+
+    /** Watch the editor's DOM for changes inside atoms while the bar is open, and only then. */
+    private watch(open: boolean): void {
+        if (open === this.watching || this.changes === null) {
+            return;
+        }
+        this.watching = open;
+        if (open) {
+            this.changes.observe(this.view.dom, { childList: true, subtree: true });
+        } else {
+            this.changes.disconnect();
         }
     }
 
@@ -563,6 +630,7 @@ class FindBarView implements PluginView {
         clearTimeout(this.refreshTimer);
         cancelAnimationFrame(this.layoutFrame);
         this.sizes?.disconnect();
+        this.changes?.disconnect();
         this.frames.destroy();
         this.mount.classList.remove(OPEN_CLASS);
         this.bar.remove();

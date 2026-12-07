@@ -268,6 +268,60 @@ suite('Editor find bar (e2e)', () => {
         assert.ok(at.frame && at.holder && at.frame.width < at.holder.width / 3, JSON.stringify(at));
     });
 
+    test('a source block\'s box opened and cancelled with the bar open: the whole block framed while it is open, the word again after Esc', async function () {
+        this.timeout(30000);
+        await open(this);
+        await clickText(page, 'Lektion');
+        await findKeys();
+        await replaceQuery('quellblock');
+        let at = await atomFrame('.mep-raw-block');
+        assert.ok(at.frame && at.holder && at.whole === 0 && at.frame.width < at.holder.width / 3, `the word framed: ${JSON.stringify(at)}`);
+        const block = await (await page.$('.ProseMirror > .mep-raw-block'))?.boundingBox();
+        assert.ok(block);
+        await page.mouse.click(block.x + block.width / 2, block.y + block.height / 2, { clickCount: 2, delay: 40 });
+        await page.waitForSelector('.mep-raw-editor');
+        await delay(200);
+        at = await atomFrame('.mep-raw-block');
+        assert.ok(at.frame && at.holder, JSON.stringify(at));
+        assert.strictEqual(at.whole, 1, 'the box shows the source: the whole block framed');
+        assert.ok(at.frame.width > at.holder.width * 0.8 && at.frame.bottom >= at.holder.bottom - 4, `around the open box, not at the word's old place: ${JSON.stringify(at)}`);
+        await page.keyboard.press('Escape');
+        await delay(200);
+        assert.strictEqual(await page.$('.mep-raw-editor'), null, 'the box closed');
+        assert.strictEqual((await bar()).count, '1 of 1');
+        at = await atomFrame('.mep-raw-block');
+        assert.ok(at.frame && at.holder, `the word framed again: ${JSON.stringify(at)}`);
+        assert.strictEqual(at.whole, 0, 'the word, not the block');
+        assert.ok(at.frame.width < at.holder.width / 3 && at.frame.top >= at.holder.top - 4 && at.frame.bottom <= at.holder.bottom + 4, JSON.stringify(at));
+    });
+
+    test('Enter right before a source block: its hits stay counted and framed, the current one stays — also when it is a word in the block', async function () {
+        this.timeout(30000);
+        await open(this);
+        await clickText(page, 'Lektion');
+        await findKeys();
+        await replaceQuery('gott');
+        assert.strictEqual((await bar()).count, `1 of ${HITS}`);
+        const enterAfterDarin = async () => {
+            await clickText(page, 'darin');
+            await page.keyboard.press('End');
+            await page.keyboard.press('Enter');
+            // Right away, inside the pause before the search runs again.
+            return { count: (await bar()).count, framed: await page.$$eval('.mep-find-layer > .mep-find-box', els => els.length) };
+        };
+        assert.deepStrictEqual(await enterAfterDarin(), { count: `1 of ${HITS}`, framed: 3 }, 'the block\'s two words and the title\'s');
+        await page.focus(SELECTOR.input);
+        await press('Enter');
+        assert.strictEqual((await bar()).count, `5 of ${HITS}`, 'from the caret moved there: the block\'s first word');
+        await press('Enter');
+        assert.strictEqual((await bar()).count, `6 of ${HITS}`, 'the second word in the block');
+        assert.strictEqual((await enterAfterDarin()).count, `6 of ${HITS}`);
+        await delay(300);
+        assert.strictEqual((await bar()).count, `6 of ${HITS}`, 'and once found again');
+        const at = await atomFrame('.mep-raw-block');
+        assert.ok(at.frame && at.holder && at.whole === 0 && at.frame.top >= at.holder.top - 4 && at.frame.bottom <= at.holder.bottom + 4, `the current one is the block's word: ${JSON.stringify(at)}`);
+    });
+
     test('a tall source block: each step frames the next word in it and brings that word into view, never the block\'s top; Esc puts the caret right after the block', async function () {
         this.timeout(40000);
         const lines = Array.from({ length: 90 }, (_, i) => `<p>Zeile ${i + 1}${i % 30 === 10 ? ' mit Jehova' : ''}</p>`);
