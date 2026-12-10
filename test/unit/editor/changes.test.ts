@@ -87,12 +87,12 @@ suite('Editor changes: blocks and words (1B)', () => {
         };
         invisible('A.\n\nB.\n', 'A.\n\n\nB.\n');
         invisible('Ein langer Satz über zwei Zeilen.\n', 'Ein langer Satz\nüber zwei Zeilen.\n');
-        invisible('# Lektion\n\nA.\n\nB.\n', toCrlf('# Lektion\n\nA.\n\nB.\n'));
+        invisible('# Kapitel\n\nA.\n\nB.\n', toCrlf('# Kapitel\n\nA.\n\nB.\n'));
         invisible('A b  c.\n', 'A b c.\n');
         invisible('- a\n- b\n', '- a\n\n- b\n');
         invisible('```\ncode  \n```\n', '```\ncode\n```\n');
         // A soft hyphen is no visible change either (the archive's titles carry them).
-        invisible('Pionierdienstschule\n', 'Pionierdienst­schule\n');
+        invisible('Gartenhaustür\n', 'Garten\u00ADhaustür\n');
     });
 
     test('the same text on both sides: identical, no changes', () => {
@@ -393,9 +393,11 @@ suite('Editor changes: the rewrite line (1B)', () => {
         assert.deepStrictEqual(measured(before, after), []);
     });
 
-    test('only a no-break space for a space: no change', () => {
+    test('only a no-break space for a space: no change, also beside a word that changed', () => {
         const { changes } = compare('ein Haus am See\n', 'ein Haus\u00A0am See\n');
         assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);
+        // The paragraph is compared word by word here: the no-break space is no word, no change of its own.
+        assert.deepStrictEqual(lines('ein Haus am See.\n', 'ein Haus\u00A0am Meer.\n'), ['replaced "Meer" was "See"']);
     });
 });
 
