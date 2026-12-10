@@ -432,6 +432,15 @@ suite('Editor changes: large documents (1B)', () => {
         }
     });
 
+    test('a long list edited all through, too long to align when pairing: compared item by item, not removed and added whole', () => {
+        const items = Array.from({ length: 300 }, (_, i) => `Punkt ${i} hat die Wörter eins zwei drei vier fünf sechs`);
+        const before = items.map(t => `- ${t}`).join('\n') + '\n';
+        const after = items.map(t => `- ${t.replace('zwei drei vier', 'neu anders hier')}`).join('\n') + '\n';
+        const { changes } = compare(before, after);
+        assert.strictEqual(changes.list.length, 300);
+        assert.ok(changes.list.every(c => c.kind === 'replaced' && c.block === undefined && c.removed?.block === false));
+    });
+
     test('200 000 words added to a paragraph, removed from one, or added in a quote: one change each, no stack overflow', () => {
         const words = Array.from({ length: 200_000 }, (_, i) => `w${i % 1000}`).join(' ');
         assert.deepStrictEqual(compare('Anfang.\n', `Anfang. ${words}\n`).changes.list.map(c => c.kind), ['added']);

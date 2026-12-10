@@ -49,7 +49,7 @@ export const REWRITE_KEPT = 0.5;
 export const REWRITE_RUNS = 3;
 /** Two siblings of one kind are compared inside only when at least this share of the longer one's words stayed (or half of the shorter one's — `likeness`); else one is removed, the other added. */
 export const PAIR_KEPT = 0.15;
-/** Past `(N+M)·D` of this for one sequence, its block is taken as rewritten as a whole (`diffSequences`' cap). */
+/** Past `(N+M)·D` of this for one sequence, its block is taken as rewritten as a whole (`diffSequences`' cap); in pairing, what two siblings share in any order stands in (`likeness`). */
 export const DIFF_CAP = 2_000_000;
 /** A run of removed and added siblings larger than this (removed × added) is paired by position, not by the best match. */
 const PAIR_SEARCH = 30 * 30;
@@ -755,13 +755,15 @@ function bound(a: readonly Counted[], b: readonly Counted[]): Likeness {
 }
 
 /**
- * How alike two siblings are, for pairing (`measure`; nothing past the cap):
+ * How alike two siblings are, for pairing (`measure`):
  * `kept`, and whether they pair at all — when at least `PAIR_KEPT` of the
  * longer one stayed, or at least half of the shorter one did. The second
  * keeps a question that gained a note or an answer many times its length a
  * pair, compared word by word (Daniel, 2026-12-10: "however long the
  * addition"), which `PAIR_KEPT` alone would split into removed and added.
- * Past the budget, the bound (`bound`) stands in.
+ * Past the budget or the cap — a long list edited all through — the bound
+ * (`bound`) stands in: such a list is compared item by item, not removed and
+ * added whole.
  */
 function likeness(a: readonly Counted[], b: readonly Counted[], budget: Budget): Likeness {
     // What the two share in any order bounds what stays in order: most candidates are ruled out without Myers.
@@ -781,9 +783,9 @@ function likeness(a: readonly Counted[], b: readonly Counted[], budget: Budget):
         const cap = Math.min(DIFF_CAP, budget.left);
         const edits = diffSequences(a, b, sameKey, cap);
         if (edits === null) {
+            // Too long to align here, past the cap or the budget: what the two share in any order stands in.
             budget.left -= cap;
-            // Past the cap: too different to pair. Past the budget only: the bound stands in.
-            return cap === DIFF_CAP ? { kept: 0, pairs: false } : most;
+            return most;
         }
         let d = 0;
         same = 0;
