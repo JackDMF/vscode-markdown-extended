@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as path from 'path';
 import { Node } from 'prosemirror-model';
-import { ATTRIBUTE_CLASSES, Change, Changes, MARK_CLASSES, changeTitle, diffDocs, markName } from '../../../src/editor/changes';
+import { ATTRIBUTE_CLASSES, Change, Changes, MARK_CLASSES, PAIR_KEPT, PairMeasure, REWRITE_KEPT, REWRITE_RUNS, changeTitle, diffDocs, markName } from '../../../src/editor/changes';
 import { parseDocument } from '../../../src/editor/parse';
 import { editorSchema } from '../../../src/editor/schema';
 import { hostEngine, readText, repoRoot, toCrlf } from './helpers';
@@ -308,6 +308,60 @@ suite('Editor changes: formatting and attributes (1B)', () => {
         Object.keys(MARK_CLASSES).filter(n => editorSchema.spec.marks.get(n) === undefined).forEach(n => stale.push(`mark ${n}`));
         assert.deepStrictEqual(unnamed, [], 'classify each in changes.ts (ATTRIBUTE_CLASSES, MARK_CLASSES): visible, meta or ignored');
         assert.deepStrictEqual(stale, [], 'no longer in the schema');
+    });
+});
+
+/** Each pair of textblocks compared word by word, as `diffDocs` measured it. */
+function measured(before: string, after: string): PairMeasure[] {
+    const out: PairMeasure[] = [];
+    diffDocs(docOf(before), docOf(after), before, after, m => out.push(m));
+    return out;
+}
+
+/**
+ * The line between word by word and rewritten (plan §3.2, Daniel
+ * 2026-12-10): less than half kept, three places or more, and words both
+ * went and came. Twenty one-letter words, so `kept` is exact.
+ */
+suite('Editor changes: the rewrite line (1B)', () => {
+    const letters = 'a b c d e f g h i j k l m n o p q r s t\n';
+
+    test('0.45 kept in three places, words gone and come: the old paragraph and the new one', () => {
+        const after = 'a B C D E f g H I J K l m n O P Q r s t\n';
+        const [m] = measured(letters, after);
+        assert.deepStrictEqual([m.kept, m.runs, m.rewritten], [0.45, 3, true]);
+        assert.deepStrictEqual(lines(letters, after), ['replaced block "a B C D E f g H I J K l m n O P Q r s t" was "a b c d e f g h i j k l m n o p q r s t"']);
+    });
+
+    test('0.55 kept in three places: word by word', () => {
+        const after = 'a B C D e f g H I J k l m n O P Q r s t\n';
+        const [m] = measured(letters, after);
+        assert.deepStrictEqual([m.kept, m.runs, m.rewritten], [0.55, 3, false]);
+        assert.deepStrictEqual(lines(letters, after), ['replaced "B C D" was "b c d"', 'replaced "H I J" was "h i j"', 'replaced "O P Q" was "o p q"']);
+    });
+
+    test('0.45 kept in three places, words only gone or only come: word by word all the same', () => {
+        const fewer = 'a f g l m n r s t\n';
+        const gone = measured(letters, fewer)[0];
+        assert.deepStrictEqual([gone.kept, gone.runs, gone.added, gone.rewritten], [0.45, 3, 0, false]);
+        assert.deepStrictEqual(lines(letters, fewer), ['removed was "b c d e"', 'removed was "h i j k"', 'removed was "o p q"']);
+        const came = measured(fewer, letters)[0];
+        assert.deepStrictEqual([came.kept, came.runs, came.removed, came.rewritten], [0.45, 3, 0, false]);
+        assert.deepStrictEqual(lines(fewer, letters), ['added "b c d e"', 'added "h i j k"', 'added "o p q"']);
+    });
+
+    test('a paragraph that kept less than PAIR_KEPT of the longer side but most of the shorter one is still paired', () => {
+        const before = 'Frage und Antwort.\n';
+        const after = 'Frage, Gegenfrage und Antwort? (++Kap. 1|eine sehr lange Antwort mit vielen Wörtern, die weit mehr als das Doppelte der Frage ausmacht und noch weiter geht++)\n';
+        const [m] = measured(before, after);
+        assert.ok(m.kept < PAIR_KEPT && m.kept < REWRITE_KEPT && m.runs >= REWRITE_RUNS, `kept ${m.kept}, runs ${m.runs}`);
+        assert.strictEqual(m.rewritten, false);
+        assert.ok(lines(before, after).every(l => !l.includes(' block')), 'no block removed or added');
+    });
+
+    test('only a no-break space for a space: no change', () => {
+        const { changes } = compare('ein Haus am See\n', 'ein Haus\u00A0am See\n');
+        assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);
     });
 });
 

@@ -56,6 +56,8 @@ suite('Editor changes: the threshold against a repository\'s history (1B, MEP_CH
         const near: (PairMeasure & { at: string })[] = [];
         let pairs = 0;
         let rewritten = 0;
+        // Under the line but only gained or only lost words: word by word all the same (B1).
+        let oneSided = 0;
         let changed = 0;
         let unreadable = 0;
         for (const [commit, file] of modifications()) {
@@ -83,6 +85,7 @@ suite('Editor changes: the threshold against a repository\'s history (1B, MEP_CH
                 }
                 pairs++;
                 rewritten += m.rewritten ? 1 : 0;
+                oneSided += !m.rewritten && m.kept < REWRITE_KEPT && m.runs >= REWRITE_RUNS ? 1 : 0;
                 const row = (Math.min(9, Math.floor(m.kept * 10)) / 10).toFixed(1);
                 const column = m.runs >= 4 ? '4+' : String(m.runs);
                 const cells = grid.get(row) ?? new Map<string, number>();
@@ -107,7 +110,7 @@ suite('Editor changes: the threshold against a repository\'s history (1B, MEP_CH
         const report = [
             `# Changes: the rewrite threshold on ${path.basename(repo as string)}`,
             '',
-            `${changed} modified files (${unreadable} not readable by the editor); ${pairs} paragraphs compared word by word with a change; ${rewritten} (${(100 * rewritten / Math.max(1, pairs)).toFixed(1)} %) shown as rewritten (kept < ${REWRITE_KEPT}, runs ≥ ${REWRITE_RUNS}).`,
+            `${changed} modified files (${unreadable} not readable by the editor); ${pairs} paragraphs compared word by word with a change; ${rewritten} (${(100 * rewritten / Math.max(1, pairs)).toFixed(1)} %) shown as rewritten (kept < ${REWRITE_KEPT}, runs ≥ ${REWRITE_RUNS}, something removed); ${oneSided} more under the line that only gained or only lost words, compared word by word.`,
             '',
             ...table,
             '',

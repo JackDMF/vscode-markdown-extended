@@ -15,9 +15,11 @@
  *   character by character, `*` against `_` included (Q4): Daniel's highlight
  *   colours are marks.
  * - **Rewritten.** A paragraph of which less than half stayed **and** that
- *   changed in three or more places reads better as the old one and the new
- *   one than as a salad of words (`REWRITE_KEPT`, `REWRITE_RUNS`; Daniel
- *   2026-12-10, measured on a lesson history).
+ *   changed in three or more places **and** lost words for others reads
+ *   better as the old one and the new one than as a salad of words
+ *   (`REWRITE_KEPT`, `REWRITE_RUNS`; Daniel 2026-12-10, measured on a lesson
+ *   history). What only gained words, or only lost them, stays word by word
+ *   however many places: nothing of it is a salad.
  * - **Source blocks, code blocks, front matter, rules** are compared whole; a
  *   changed one is framed (`source`). Tables of equal shape are compared cell
  *   by cell, others as a whole.
@@ -43,7 +45,7 @@ import { Edit, diffSequences } from './sequenceDiff';
 
 /** A paired paragraph is shown as removed and added when less than this share of its words stayed … */
 export const REWRITE_KEPT = 0.5;
-/** … and it changed in at least this many places. */
+/** … and it changed in at least this many places, and both lost and gained words (`rewritten`). */
 export const REWRITE_RUNS = 3;
 /** Two siblings of one kind are compared inside only when at least this share of the longer one's words stayed (or half of the shorter one's — `likeness`); else one is removed, the other added. */
 export const PAIR_KEPT = 0.15;
@@ -608,24 +610,52 @@ function stepsOf(edits: readonly Edit[]): Step[] {
  * How much of a paragraph stayed and in how many places it changed, for the
  * rewrite threshold (`roadmap-3-diff-plan.md` §3.2): `kept` — the characters
  * of the tokens that stayed, of the longer side's; `runs` — the maximal runs
- * of changed tokens (a removal right before an addition is one).
+ * of changed tokens (a removal right before an addition is one); `removed`
+ * and `added` — the tokens that went and came.
  */
-function measure(a: readonly Counted[], b: readonly Counted[], steps: readonly Step[]): { kept: number; runs: number } {
+function measure(a: readonly Counted[], b: readonly Counted[], steps: readonly Step[]): Measure {
     let same = 0;
     let runs = 0;
+    let removed = 0;
+    let added = 0;
     let inChange = false;
     for (const s of steps) {
         if (s.kind === 'same') {
             same += a[s.i].length;
             inChange = false;
-        } else if (!inChange) {
+            continue;
+        }
+        if (s.kind === 'removed') {
+            removed++;
+        } else {
+            added++;
+        }
+        if (!inChange) {
             runs++;
             inChange = true;
         }
     }
     const size = (ts: readonly Counted[]) => ts.reduce((n, t) => n + t.length, 0);
     const longer = Math.max(size(a), size(b));
-    return { kept: longer === 0 ? 1 : same / longer, runs };
+    return { kept: longer === 0 ? 1 : same / longer, runs, removed, added };
+}
+
+interface Measure {
+    kept: number;
+    runs: number;
+    removed: number;
+    added: number;
+}
+
+/**
+ * Whether a paired paragraph is shown as the old one and the new one: less
+ * than half of it stayed, it changed in three places or more, and words of
+ * it went and others came (Daniel, 2026-12-10). A paragraph that only gained
+ * words — a question that got its answers, notes, references — or only lost
+ * them is compared word by word, however many places.
+ */
+function rewritten(m: Measure): boolean {
+    return m.kept < REWRITE_KEPT && m.runs >= REWRITE_RUNS && m.removed > 0 && m.added > 0;
 }
 
 /** The characters of the tokens two lists share, each key counted as often as both hold it. */
@@ -867,7 +897,10 @@ export interface PairMeasure {
     current: Node;
     kept: number;
     runs: number;
-    /** Shown as removed and added (`REWRITE_KEPT`, `REWRITE_RUNS`, or past the cap). */
+    /** The tokens that went, and that came. */
+    removed: number;
+    added: number;
+    /** Shown as the old paragraph and the new one (`rewritten`). */
     rewritten: boolean;
 }
 
@@ -1004,10 +1037,10 @@ class Differ {
         } else {
             // Measured on the words as they align, before a note that came or went takes the words inside it along (`wholeNotes`).
             const aligned = stepsOf(edits);
-            const { kept, runs } = measure(ta, tb, aligned);
-            const rewritten = kept < REWRITE_KEPT && runs >= REWRITE_RUNS;
-            this.measured?.({ base: x.node, current: y.node, kept, runs, rewritten });
-            steps = rewritten ? null : wholeNotes(aligned, ta, tb);
+            const measured = measure(ta, tb, aligned);
+            const whole = rewritten(measured);
+            this.measured?.({ base: x.node, current: y.node, ...measured, rewritten: whole });
+            steps = whole ? null : wholeNotes(aligned, ta, tb);
         }
         if (steps === null) {
             this.list.push(cell
