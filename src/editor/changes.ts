@@ -612,6 +612,10 @@ function stepsOf(edits: readonly Edit[]): Step[] {
     return steps;
 }
 
+const sizeOf = (ts: readonly Counted[]) => ts.reduce((n, t) => n + t.length, 0);
+const longerOf = (a: readonly Counted[], b: readonly Counted[]) => Math.max(sizeOf(a), sizeOf(b));
+const shorterOf = (a: readonly Counted[], b: readonly Counted[]) => Math.min(sizeOf(a), sizeOf(b));
+
 /**
  * How much of a paragraph stayed and in how many places it changed, for the
  * rewrite threshold (`roadmap-3-diff-plan.md` §3.2): `kept` — the characters
@@ -641,12 +645,13 @@ function measure(a: readonly Counted[], b: readonly Counted[], steps: readonly S
             inChange = true;
         }
     }
-    const size = (ts: readonly Counted[]) => ts.reduce((n, t) => n + t.length, 0);
-    const longer = Math.max(size(a), size(b));
-    return { kept: longer === 0 ? 1 : same / longer, runs, removed, added };
+    const longer = longerOf(a, b);
+    return { same, kept: longer === 0 ? 1 : same / longer, runs, removed, added };
 }
 
 interface Measure {
+    /** The characters of the tokens that stayed. */
+    same: number;
     kept: number;
     runs: number;
     removed: number;
@@ -711,13 +716,23 @@ function likeness(a: readonly Counted[], b: readonly Counted[]): { kept: number;
         same = edits.filter(e => e.kind === 'same').reduce((n, e) => n + a.slice(e.a, e.a + e.length).reduce((m, t) => m + t.length, 0), 0);
     }
     const kept = longer === 0 ? 1 : same / longer;
-    return { kept, pairs: kept >= PAIR_KEPT || (shorter === 0 ? 1 : same / shorter) >= REWRITE_KEPT };
+    return { kept, pairs: pairs(same, longer, shorter) };
+}
+
+/** Whether two siblings that share `same` characters in order pair (`likeness`): `PAIR_KEPT` of the longer, or half of the shorter. */
+function pairs(same: number, longer: number, shorter: number): boolean {
+    return (longer === 0 ? 1 : same / longer) >= PAIR_KEPT || (shorter === 0 ? 1 : same / shorter) >= REWRITE_KEPT;
 }
 
 /** Past this many cells (tokens × tokens) pairing uses Myers, not the table (`commonCharacters`). */
 const LCS_TABLE = 250_000;
 
-/** The characters of the longest common subsequence of two token lists, weighted by length (the textbook table, one row kept). */
+/**
+ * The characters of the longest common subsequence of two token lists,
+ * weighted by length (the textbook table, one row kept). It bounds what
+ * Myers keeps (the most tokens, not the most characters) from above, so a
+ * pair it lets through is checked again on Myers' alignment (`textblock`).
+ */
 function commonCharacters(a: readonly Counted[], b: readonly Counted[]): number {
     const row = new Int32Array(b.length + 1);
     for (let i = 1; i <= a.length; i++) {
@@ -1047,6 +1062,12 @@ class Differ {
             // Measured on the words as they align, before a note that came or went takes the words inside it along (`wholeNotes`).
             const aligned = stepsOf(edits);
             const measured = measure(ta, tb, aligned);
+            if (!cell && !pairs(measured.same, longerOf(ta, tb), shorterOf(ta, tb))) {
+                // Paired on the table's count (`commonCharacters`), which can keep more than Myers does: not alike enough after all.
+                this.removedBlock(x, y.pos);
+                this.addedBlock(y);
+                return;
+            }
             const whole = rewritten(measured);
             this.measured?.({ base: x.node, current: y.node, ...measured, rewritten: whole });
             steps = whole ? null : wholeNotes(aligned, ta, tb);

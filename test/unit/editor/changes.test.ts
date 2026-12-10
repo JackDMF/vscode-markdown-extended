@@ -376,6 +376,17 @@ suite('Editor changes: the rewrite line (1B)', () => {
         assert.ok(lines(before, after).every(l => !l.includes(' block')), 'no block removed or added');
     });
 
+    test('pairing does not depend on the shortcut: one long word kept, the short ones aligned instead, is removed and added', () => {
+        // The weighted table (pairing) keeps the long word, 34 of 96 characters; Myers (the comparison) keeps the three short ones, 3.
+        const before = 'Donaudampfschifffahrtsgesellschaft a b c eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf\n';
+        const after = 'a b c Donaudampfschifffahrtsgesellschaft Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag Januar\n';
+        assert.deepStrictEqual(lines(before, after), [
+            `removed block was "${before.trim()}"`,
+            `added block "${after.trim()}"`,
+        ]);
+        assert.deepStrictEqual(measured(before, after), []);
+    });
+
     test('only a no-break space for a space: no change', () => {
         const { changes } = compare('ein Haus am See\n', 'ein Haus\u00A0am See\n');
         assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);
