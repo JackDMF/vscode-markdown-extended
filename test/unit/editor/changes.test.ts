@@ -1,0 +1,194 @@
+import * as assert from 'assert';
+import { Node } from 'prosemirror-model';
+import { Change, Changes, diffDocs } from '../../../src/editor/changes';
+import { parseDocument } from '../../../src/editor/parse';
+import { hostEngine, toCrlf } from './helpers';
+
+const md = hostEngine();
+const docOf = (text: string): Node => parseDocument(md, text, {}).doc;
+
+/** A leaf's name where the text of a range is read: `[image]`, `[footnote_ref]`. */
+const leafName = (node: Node) => `[${node.type.name}]`;
+
+/** What a range of `doc` shows, blocks apart by `¶`. */
+function shown(doc: Node, from: number, to: number): string {
+    return doc.textBetween(from, to, '¶', leafName);
+}
+
+/**
+ * Each change as one line, in order: its kind (and what it is about), the
+ * current text it covers, and the removed text — `added "die"`,
+ * `replaced "war" was "ist"`, `removed block was "B weg."`.
+ */
+function described(base: Node, current: Node, changes: Changes): string[] {
+    return changes.list.map(c => {
+        const kind = c.what === undefined ? c.kind : `${c.kind}/${c.what}`;
+        const block = c.block === true || c.removed?.block === true ? ' block' : '';
+        const now = c.from < c.to ? ` "${shown(current, c.from, c.to)}"` : '';
+        const was = c.removed ? ` was "${shown(base, c.removed.from, c.removed.to)}"` : '';
+        const sides = c.was !== undefined ? ` (${c.was} → ${c.now})` : '';
+        return `${kind}${block}${now}${was}${sides}`;
+    });
+}
+
+/** The changes from `before` to `after`, both parsed by the editor's engine, and the two documents. */
+function compare(before: string, after: string): { base: Node; current: Node; changes: Changes; lines: string[] } {
+    const base = docOf(before);
+    const current = docOf(after);
+    const changes = diffDocs(base, current, before, after);
+    return { base, current, changes, lines: described(base, current, changes) };
+}
+
+const lines = (before: string, after: string) => compare(before, after).lines;
+
+/**
+ * The changes of a document against an earlier version (roadmap 3, 1B,
+ * `changes.ts`): blocks, then words; what is only spacing is no change.
+ */
+suite('Editor changes: blocks and words (1B)', () => {
+    test('a word added, removed, replaced: one change each, the removed words from the earlier version', () => {
+        assert.deepStrictEqual(lines('Der Tee ist heiß.\n', 'Der Tee ist sehr heiß.\n'), ['added "sehr"']);
+        assert.deepStrictEqual(lines('Der Tee ist sehr heiß.\n', 'Der Tee ist heiß.\n'), ['removed was "sehr"']);
+        assert.deepStrictEqual(lines('Der Tee ist heiß.\n', 'Der Tee war heiß.\n'), ['replaced "war" was "ist"']);
+        // Two places, two changes; the underline is trimmed to the words, never under a space.
+        assert.deepStrictEqual(lines('Er sah den Hund.\n', 'Er sah den großen Hund nicht.\n'), ['added "großen"', 'added "nicht"']);
+    });
+
+    test('a removed word is drawn before the next word that stayed; at the end of a block, after its last', () => {
+        const { current, changes } = compare('Der Tee ist sehr heiß.\n', 'Der Tee ist heiß.\n');
+        const removal = changes.list[0];
+        assert.strictEqual(removal.from, removal.to);
+        assert.strictEqual(current.textBetween(removal.from, current.content.size), 'heiß.');
+        const end = compare('Der Tee ist heiß heute\n', 'Der Tee ist heiß\n');
+        assert.strictEqual(end.current.textBetween(0, end.changes.list[0].from), 'Der Tee ist heiß');
+        assert.strictEqual(end.changes.list[0].barAt, 0, 'the bar is the paragraph\'s');
+    });
+
+    test('a deleted paragraph is a removed block, drawn where it stood; a new one an added block', () => {
+        const gone = compare('A.\n\nB weg.\n\nC.\n', 'A.\n\nC.\n');
+        assert.deepStrictEqual(gone.lines, ['removed block was "B weg."']);
+        const removal = gone.changes.list[0];
+        assert.strictEqual(gone.current.resolve(removal.from).depth, 0, 'between two top-level blocks');
+        assert.strictEqual(gone.current.childAfter(removal.from).node?.textContent, 'C.');
+        assert.strictEqual(removal.barAt, removal.from);
+        const came = compare('A.\n\nC.\n', 'A.\n\nNeu hier.\n\nC.\n');
+        assert.deepStrictEqual(came.lines, ['added block "Neu hier."']);
+        assert.strictEqual(came.changes.list[0].barAt, came.changes.list[0].from);
+    });
+
+    test('spacing is never a change: a blank line, a rewrapped line, CRLF against LF, a double space, trailing spaces in code — "No visible changes"', () => {
+        const invisible = (before: string, after: string) => {
+            const { changes } = compare(before, after);
+            assert.deepStrictEqual(changes.list, [], `${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+            assert.strictEqual(changes.invisibleOnly, true);
+            assert.strictEqual(changes.identical, false);
+        };
+        invisible('A.\n\nB.\n', 'A.\n\n\nB.\n');
+        invisible('Ein langer Satz über zwei Zeilen.\n', 'Ein langer Satz\nüber zwei Zeilen.\n');
+        invisible('# Lektion\n\nA.\n\nB.\n', toCrlf('# Lektion\n\nA.\n\nB.\n'));
+        invisible('A b  c.\n', 'A b c.\n');
+        invisible('- a\n- b\n', '- a\n\n- b\n');
+        invisible('```\ncode  \n```\n', '```\ncode\n```\n');
+        // A soft hyphen is no visible change either (the archive's titles carry them).
+        invisible('Pionierdienstschule\n', 'Pionierdienst­schule\n');
+    });
+
+    test('the same text on both sides: identical, no changes', () => {
+        const { changes } = compare('# A\n\nText.\n', '# A\n\nText.\n');
+        assert.deepStrictEqual(changes, { list: [], invisibleOnly: false, identical: true });
+        // Without the texts, the documents decide.
+        assert.strictEqual(diffDocs(docOf('A.\n'), docOf('A.\n')).identical, true);
+    });
+
+    test('a heading\'s level, a paragraph turned heading: the block type changed, the words the same', () => {
+        assert.deepStrictEqual(lines('# Titel\n', '## Titel\n'), ['formatting/block-type "Titel" (Heading 1 → Heading 2)']);
+        assert.deepStrictEqual(lines('Titel\n', '# Titel\n'), ['formatting/block-type "Titel" (Paragraph → Heading 1)']);
+        assert.deepStrictEqual(lines('## Titel\n', 'Neuer Titel\n'), ['formatting/block-type "Neuer Titel" (Heading 2 → Paragraph)', 'added "Neuer"']);
+    });
+
+    test('a list item removed is a removed block between the items that stayed', () => {
+        const { current, changes, lines: found } = compare('- a\n- b\n- c\n', '- a\n- c\n');
+        assert.deepStrictEqual(found, ['removed block was "b"']);
+        const at = current.resolve(changes.list[0].from);
+        assert.strictEqual(at.parent.type.name, 'bullet_list');
+        assert.strictEqual(current.nodeAt(changes.list[0].from)?.textContent, 'c');
+    });
+
+    test('a word changed in a list item or a quote: the innermost paragraph\'s bar', () => {
+        const { current, changes, lines: found } = compare('> ## Titel\n> Zitat eins.\n', '> ## Titel\n> Zitat zwei.\n');
+        assert.deepStrictEqual(found, ['replaced "zwei" was "eins"']);
+        assert.strictEqual(current.nodeAt(changes.list[0].barAt)?.type.name, 'paragraph');
+    });
+
+    test('an admonition\'s kind, a list\'s kind: the block\'s attributes changed', () => {
+        assert.deepStrictEqual(lines('!!! note "T"\n    Text\n', '!!! tip "T"\n    Text\n'), ['attributes/attributes "Text" (!!! note "T" → !!! tip "T")']);
+        assert.deepStrictEqual(lines('1. a\n2. b\n', '- a\n- b\n'), ['attributes/attributes "a¶b" (1. → -)']);
+        // The bullet character is how the file writes the list, not what it shows.
+        assert.deepStrictEqual(compare('- a\n- b\n', '* a\n* b\n').changes.invisibleOnly, true);
+    });
+
+    test('a word in a table cell is a word; a row added changes the table\'s shape, framed as a whole', () => {
+        const table = '| a | b |\n|---|---|\n| c | d |\n';
+        const cell = compare(table, '| a | b |\n|---|---|\n| c | e |\n');
+        assert.deepStrictEqual(cell.lines, ['replaced "e" was "d"']);
+        assert.strictEqual(cell.current.nodeAt(cell.changes.list[0].barAt)?.type.name, 'table_cell');
+        const row = compare(table, `${table}| e | f |\n`);
+        assert.deepStrictEqual(row.lines, ['source "a¶b¶c¶d¶e¶f"']);
+        assert.strictEqual(row.current.nodeAt(row.changes.list[0].from)?.type.name, 'table');
+    });
+
+    test('a code block is compared whole: a changed line frames it', () => {
+        const { current, changes, lines: found } = compare('```js\nconst a = 1;\nconst b = 2;\n```\n', '```js\nconst a = 1;\nconst b = 3;\n```\n');
+        assert.deepStrictEqual(found, ['source "const a = 1;\nconst b = 3;"']);
+        assert.strictEqual(current.nodeAt(changes.list[0].from)?.type.name, 'code_block');
+    });
+
+    test('a source block: whitespace only is no change, a changed word frames it', () => {
+        const html = '<div class="box">\nEin Text  hier\n</div>\n';
+        assert.strictEqual(compare(html, '<div class="box">\nEin Text hier\n</div>\n').changes.invisibleOnly, true);
+        assert.strictEqual(compare(html, '<div class="box">\nEin Text\nhier\n</div>\n').changes.invisibleOnly, true);
+        const changed = compare(html, '<div class="box">\nEin Wort hier\n</div>\n');
+        assert.deepStrictEqual(changed.changes.list.map(c => c.kind), ['source']);
+        assert.strictEqual(changed.current.nodeAt(changed.changes.list[0].from)?.type.name, 'raw_block');
+    });
+
+    test('front matter changed: framed', () => {
+        assert.deepStrictEqual(compare('---\ntitel: A\nthemen: [x, y]\n---\n\nText.\n', '---\ntitel: B\nthemen: [x, y]\n---\n\nText.\n').changes.list.map(c => c.kind), ['source']);
+    });
+
+    test('a sidenote added around a word: the note is one change, the word inside it with it', () => {
+        assert.deepStrictEqual(lines('Anna trinkt Tee.\n', 'Anna trinkt ++Tee|schwarzen Tee++.\n'), ['replaced "Teeschwarzen Tee" was "Tee"']);
+        // A note added after a word: the word stays, the note comes.
+        assert.deepStrictEqual(lines('Anna trinkt Tee.\n', 'Anna trinkt Tee ++Rezept 3|mit Zitrone++.\n'), ['added "Rezept 3mit Zitrone"']);
+    });
+
+    test('a footnote reference added: the reference, and its text as a block of its own', () => {
+        assert.deepStrictEqual(lines('Anna trinkt Tee.\n', 'Anna trinkt Tee.[^1]\n\n[^1]: Ein Hinweis.\n'), ['added "[footnote_ref]"', 'added block "Ein Hinweis."']);
+    });
+
+    test('a question that gained a long note stays one paragraph, compared word by word, however long the note', () => {
+        const { lines: found, changes } = compare(
+            'Wie kocht man Tee?\n',
+            'Wie kocht man Tee? (++Rezept 13:34, 35|Wasser aufkochen, die Blätter drei Minuten ziehen lassen und dann den Beutel herausnehmen++)\n',
+        );
+        assert.strictEqual(found.length, 1);
+        assert.strictEqual(changes.list[0].kind, 'added');
+        assert.ok(changes.list[0].block === undefined);
+    });
+
+    test('a paragraph rewritten — less than half stayed, three places or more — is the old one and the new one', () => {
+        const { lines: found, changes } = compare(
+            'Anna kennt ihre Arbeit und ihren Fleiß.\n',
+            '^19^ ‚Ich kenne deine Wege, deine Arbeit, deinen Fleiß, deine Geduld und dein Durchhalten.\n',
+        );
+        assert.deepStrictEqual(found, ['replaced block "19 ‚Ich kenne deine Wege, deine Arbeit, deinen Fleiß, deine Geduld und dein Durchhalten." was "Anna kennt ihre Arbeit und ihren Fleiß."']);
+        assert.strictEqual(changes.list[0].removed?.block, true);
+    });
+
+    test('changes come in the current document\'s order', () => {
+        const { changes } = compare('A eins.\n\nB zwei.\n\nC drei.\n', 'A vier.\n\nC drei.\n\nD fünf.\n');
+        const froms = changes.list.map((c: Change) => c.from);
+        assert.deepStrictEqual(froms, [...froms].sort((x, y) => x - y));
+    });
+});
+
