@@ -387,6 +387,37 @@ suite('Editor changes: the rewrite line (1B)', () => {
         assert.deepStrictEqual(measured(before, after), []);
     });
 
+    test('thirty paragraphs of 499 words for thirty others: paired within one budget, well under 50 ms', () => {
+        // One vocabulary of 60 words: every candidate passes the bag bound, so the budget is what holds.
+        let seed = 7;
+        const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const words = Array.from({ length: 60 }, (_, i) => `w${i.toString(36)}`);
+        const paragraph = () => Array.from({ length: 499 }, () => words[Math.floor(random() * words.length)]).join(' ');
+        const paragraphs = (n: number) => Array.from({ length: n }, paragraph);
+        const before = paragraphs(30);
+        const cases = {
+            // Each paragraph edited in place: every seventh word another.
+            similar: before.map(p => p.split(' ').map((w, i) => (i % 7 === 0 ? 'neu' : w)).join(' ')),
+            // Thirty others altogether.
+            unrelated: paragraphs(30),
+        };
+        for (const [name, after] of Object.entries(cases)) {
+            const [a, b] = [before.join('\n\n') + '\n', after.join('\n\n') + '\n'];
+            const run = () => {
+                const [base, current] = [docOf(a), docOf(b)];
+                const start = performance.now();
+                const changes = diffDocs(base, current, a, b);
+                return { ms: performance.now() - start, changes };
+            };
+            const { changes } = run();
+            if (name === 'similar') {
+                assert.ok(changes.list.every(c => c.block === undefined && c.removed?.block !== true), 'each paragraph paired with its edit');
+            }
+            const times = Array.from({ length: 5 }, () => run().ms).sort((x, y) => x - y);
+            assert.ok(times[2] < 50, `${name}: ${times[2].toFixed(1)} ms`);
+        }
+    });
+
     test('only a no-break space for a space: no change', () => {
         const { changes } = compare('ein Haus am See\n', 'ein Haus\u00A0am See\n');
         assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);

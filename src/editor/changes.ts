@@ -445,6 +445,7 @@ const SPACE = /\s/u;
 const EDGE = '\u0000';
 /** A character and the combining marks after it (a mark at a text's start stands alone). */
 const CHARACTER = /[\s\S]\p{M}*/gu;
+const MARK = /\p{M}/u;
 
 function leafKey(node: Node): string {
     const a = node.attrs;
@@ -470,7 +471,17 @@ function unitsOf(block: Node): Unit[] {
         parent.forEach((child, offset) => {
             const at = start + offset;
             if (child.isText) {
-                for (const m of (child.text ?? '').matchAll(CHARACTER)) {
+                const text = child.text ?? '';
+                if (!MARK.test(text) && text.normalize('NFC') === text) {
+                    // Most text: one code point, one character.
+                    let i = 0;
+                    for (const ch of text) {
+                        out.push({ kind: 'char', text: ch, from: at + i, to: at + i + ch.length, marks: child.marks });
+                        i += ch.length;
+                    }
+                    return;
+                }
+                for (const m of text.matchAll(CHARACTER)) {
                     out.push({ kind: 'char', text: m[0].normalize('NFC'), from: at + (m.index as number), to: at + (m.index as number) + m[0].length, marks: child.marks });
                 }
             } else if (NOTE_NODES.has(child.type.name)) {
@@ -669,21 +680,70 @@ function rewritten(m: Measure): boolean {
     return m.kept < REWRITE_KEPT && m.runs >= REWRITE_RUNS && m.removed > 0 && m.added > 0;
 }
 
-/** The characters of the tokens two lists share, each key counted as often as both hold it. */
-function sharedCharacters(a: readonly Counted[], b: readonly Counted[]): number {
-    const counts = new Map<string, number>();
-    for (const t of a) {
-        counts.set(t.key, (counts.get(t.key) ?? 0) + 1);
+/** A token list as a bag: each key, how often, and the characters it counts for. */
+type Bag = Map<string, { count: number; length: number }>;
+
+const bagCache = new WeakMap<readonly Counted[], { bag: Bag; size: number }>();
+
+function bagOf(ts: readonly Counted[]): { bag: Bag; size: number } {
+    const known = bagCache.get(ts);
+    if (known !== undefined) {
+        return known;
     }
+    const bag: Bag = new Map();
+    for (const t of ts) {
+        const entry = bag.get(t.key);
+        if (entry === undefined) {
+            bag.set(t.key, { count: 1, length: t.length });
+        } else {
+            entry.count++;
+        }
+    }
+    const out = { bag, size: sizeOf(ts) };
+    bagCache.set(ts, out);
+    return out;
+}
+
+/** The characters of the tokens two lists share, each key counted as often as both hold it: what stays in order is at most this. */
+function sharedCharacters(a: readonly Counted[], b: readonly Counted[]): number {
+    const [small, large] = [bagOf(a).bag, bagOf(b).bag].sort((x, y) => x.size - y.size);
     let shared = 0;
-    for (const t of b) {
-        const n = counts.get(t.key) ?? 0;
-        if (n > 0) {
-            counts.set(t.key, n - 1);
-            shared += t.length;
+    for (const [key, entry] of small) {
+        const other = large.get(key);
+        if (other !== undefined) {
+            shared += Math.min(entry.count, other.count) * entry.length;
         }
     }
     return shared;
+}
+
+/**
+ * What pairing may spend on one run of removed and added siblings — cells
+ * of the table, `(N+M)·D` of Myers, together. Past it, what two siblings
+ * share in any order (`sharedCharacters`) stands in for what they share in
+ * order: a paragraph paired on it is checked again where it is compared
+ * (`textblock`), so the budget changes how long pairing takes, seldom what
+ * is shown.
+ */
+const PAIR_BUDGET = 1_000_000;
+
+interface Budget {
+    left: number;
+}
+
+/** Whether two siblings pair, and how alike they are — at most what they share in any order (`bound`). */
+interface Likeness {
+    kept: number;
+    pairs: boolean;
+}
+
+/** The most `likeness` can find for two siblings: what they share in any order, of the longer one. */
+function bound(a: readonly Counted[], b: readonly Counted[]): Likeness {
+    const shared = sharedCharacters(a, b);
+    const sizeA = bagOf(a).size;
+    const sizeB = bagOf(b).size;
+    const longer = Math.max(sizeA, sizeB);
+    return { kept: longer === 0 ? 1 : shared / longer, pairs: alike(shared, longer, Math.min(sizeA, sizeB)) };
 }
 
 /**
@@ -693,34 +753,48 @@ function sharedCharacters(a: readonly Counted[], b: readonly Counted[]): number 
  * keeps a question that gained a note or an answer many times its length a
  * pair, compared word by word (Daniel, 2026-12-10: "however long the
  * addition"), which `PAIR_KEPT` alone would split into removed and added.
+ * Past the budget, the bound (`bound`) stands in.
  */
-function likeness(a: readonly Counted[], b: readonly Counted[]): { kept: number; pairs: boolean } {
+function likeness(a: readonly Counted[], b: readonly Counted[], budget: Budget): Likeness {
     // What the two share in any order bounds what stays in order: most candidates are ruled out without Myers.
-    const shared = sharedCharacters(a, b);
-    const sizeA = a.reduce((n, t) => n + t.length, 0);
-    const sizeB = b.reduce((n, t) => n + t.length, 0);
-    const longer = Math.max(sizeA, sizeB);
-    const shorter = Math.min(sizeA, sizeB);
-    if (longer > 0 && shared / longer < PAIR_KEPT && (shorter === 0 || shared / shorter < REWRITE_KEPT)) {
-        return { kept: 0, pairs: false };
+    const most = bound(a, b);
+    if (!most.pairs || budget.left <= 0) {
+        return most;
     }
+    const longer = longerOf(a, b);
+    const shorter = shorterOf(a, b);
     // A short sibling against a long one: the table is cheaper than Myers, whose work grows with the difference in length.
     let same: number;
-    if (a.length * b.length <= LCS_TABLE) {
+    const cells = a.length * b.length;
+    if (cells <= LCS_TABLE && cells <= budget.left) {
+        budget.left -= cells;
         same = commonCharacters(a, b);
     } else {
-        const edits = diffSequences(a, b, sameKey, DIFF_CAP);
+        const cap = Math.min(DIFF_CAP, budget.left);
+        const edits = diffSequences(a, b, sameKey, cap);
         if (edits === null) {
-            return { kept: 0, pairs: false };
+            budget.left -= cap;
+            // Past the cap: too different to pair. Past the budget only: the bound stands in.
+            return cap === DIFF_CAP ? { kept: 0, pairs: false } : most;
         }
-        same = edits.filter(e => e.kind === 'same').reduce((n, e) => n + a.slice(e.a, e.a + e.length).reduce((m, t) => m + t.length, 0), 0);
+        let d = 0;
+        same = 0;
+        for (const e of edits) {
+            if (e.kind !== 'same') {
+                d += e.length;
+                continue;
+            }
+            for (let n = e.a; n < e.a + e.length; n++) {
+                same += a[n].length;
+            }
+        }
+        budget.left -= (a.length + b.length) * Math.max(1, d);
     }
-    const kept = longer === 0 ? 1 : same / longer;
-    return { kept, pairs: pairs(same, longer, shorter) };
+    return { kept: longer === 0 ? 1 : same / longer, pairs: alike(same, longer, shorter) };
 }
 
 /** Whether two siblings that share `same` characters in order pair (`likeness`): `PAIR_KEPT` of the longer, or half of the shorter. */
-function pairs(same: number, longer: number, shorter: number): boolean {
+function alike(same: number, longer: number, shorter: number): boolean {
     return (longer === 0 ? 1 : same / longer) >= PAIR_KEPT || (shorter === 0 ? 1 : same / shorter) >= REWRITE_KEPT;
 }
 
@@ -1062,7 +1136,7 @@ class Differ {
             // Measured on the words as they align, before a note that came or went takes the words inside it along (`wholeNotes`).
             const aligned = stepsOf(edits);
             const measured = measure(ta, tb, aligned);
-            if (!cell && !pairs(measured.same, longerOf(ta, tb), shorterOf(ta, tb))) {
+            if (!cell && !alike(measured.same, longerOf(ta, tb), shorterOf(ta, tb))) {
                 // Paired on the table's count (`commonCharacters`), which can keep more than Myers does: not alike enough after all.
                 this.removedBlock(x, y.pos);
                 this.addedBlock(y);
@@ -1198,12 +1272,19 @@ function wholeNotes(steps: Step[], ta: readonly Token[], tb: readonly Token[]): 
     return out;
 }
 
-/** Removed and added siblings paired for a closer look: left to right, each removed one with the most alike later added one of its kind (`likeness`). */
+/**
+ * Removed and added siblings paired for a closer look: left to right, each
+ * removed one with the most alike later added one of its kind (`likeness`).
+ * Candidates are tried most alike in any order first (`bound`), and no
+ * further once the best found keeps more than the next one could; all of a
+ * run shares one budget (`PAIR_BUDGET`).
+ */
 function pairUp(removed: readonly Placed[], added: readonly Placed[]): [number, number][] {
     const pairs: [number, number][] = [];
+    const budget: Budget = { left: PAIR_BUDGET };
     if (removed.length * added.length > PAIR_SEARCH) {
         for (let k = 0; k < Math.min(removed.length, added.length); k++) {
-            if (pairable(removed[k].node, added[k].node) && likeness(countedOf(removed[k].node), countedOf(added[k].node)).pairs) {
+            if (pairable(removed[k].node, added[k].node) && likeness(countedOf(removed[k].node), countedOf(added[k].node), budget).pairs) {
                 pairs.push([k, k]);
             }
         }
@@ -1211,14 +1292,34 @@ function pairUp(removed: readonly Placed[], added: readonly Placed[]): [number, 
     }
     let from = 0;
     removed.forEach((x, r) => {
-        let best = -1;
-        let bestKept = -1;
+        const tokens = countedOf(x.node);
+        const candidates: { a: number; most: number }[] = [];
         for (let a = from; a < added.length; a++) {
             if (!pairable(x.node, added[a].node)) {
                 continue;
             }
-            const like = likeness(countedOf(x.node), countedOf(added[a].node));
-            if (like.pairs && like.kept > bestKept) {
+            const most = bound(tokens, countedOf(added[a].node));
+            if (most.pairs) {
+                candidates.push({ a, most: most.kept });
+            }
+        }
+        let best = -1;
+        let bestKept = -1;
+        if (budget.left <= 0) {
+            // Out of budget: the next added sibling, where an edit in place leaves it, if it may pair at all.
+            if (candidates.length > 0 && candidates[0].a === from) {
+                pairs.push([r, from]);
+                from++;
+            }
+            return;
+        }
+        candidates.sort((p, q) => q.most - p.most || p.a - q.a);
+        for (const { a, most } of candidates) {
+            if (most < bestKept) {
+                break;
+            }
+            const like = likeness(tokens, countedOf(added[a].node), budget);
+            if (like.pairs && (like.kept > bestKept || (like.kept === bestKept && a < best))) {
                 best = a;
                 bestKept = like.kept;
             }
