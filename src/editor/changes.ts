@@ -403,10 +403,15 @@ export function changeTitle(change: Change, at: 'inserted' | 'removed'): string 
 // Words
 // ---------------------------------------------------------------------------
 
-/** One character, inline leaf or note edge of a textblock, at positions relative to the block's start. */
+/**
+ * One character, inline leaf or note edge of a textblock, at positions
+ * relative to the block's start. A character takes the combining marks after
+ * it along, and is in NFC: `ä` typed as one code point or as `a` + `◌̈` is
+ * one unit, the same either way.
+ */
 interface Unit {
     kind: 'char' | 'leaf' | 'edge';
-    /** The character, or the leaf's or edge's key. */
+    /** The character (NFC, with its combining marks), or the leaf's or edge's key. */
     text: string;
     from: number;
     to: number;
@@ -438,6 +443,8 @@ const IGNORABLE = /[\u00AD\u200B\u2060\uFEFF]/u;
 const SPACE = /\s/u;
 
 const EDGE = '\u0000';
+/** A character and the combining marks after it (a mark at a text's start stands alone). */
+const CHARACTER = /[\s\S]\p{M}*/gu;
 
 function leafKey(node: Node): string {
     const a = node.attrs;
@@ -463,10 +470,8 @@ function unitsOf(block: Node): Unit[] {
         parent.forEach((child, offset) => {
             const at = start + offset;
             if (child.isText) {
-                let i = 0;
-                for (const ch of child.text ?? '') {
-                    out.push({ kind: 'char', text: ch, from: at + i, to: at + i + ch.length, marks: child.marks });
-                    i += ch.length;
+                for (const m of (child.text ?? '').matchAll(CHARACTER)) {
+                    out.push({ kind: 'char', text: m[0].normalize('NFC'), from: at + (m.index as number), to: at + (m.index as number) + m[0].length, marks: child.marks });
                 }
             } else if (NOTE_NODES.has(child.type.name)) {
                 const end = at + child.nodeSize;
@@ -554,7 +559,8 @@ function tokensOf(block: Node): Token[] {
                 break;
             }
         }
-        const key = word.map(w => w.text).join('');
+        // NFC again over the whole word: Hangul jamo, for one, compose across units.
+        const key = word.map(w => w.text).join('').normalize('NFC');
         tokens.push({ kind: 'word', key, length: key.length, from: word[0].from, to: word[word.length - 1].to, units: word });
         i = j;
     }
@@ -824,8 +830,11 @@ class FormattingRuns {
                 this.list.push({ kind: d.kind, what: d.what, from: at + q.from, to: at + q.to, was: d.was, now: d.now, barAt: at });
             }
         }
-        p.units.forEach((u, n) => {
-            const v = q.units[n];
+        // Units of a token that stayed pair one to one; where a word's NFC
+        // spans a different number of them (composed across units), the
+        // current side's last ones are compared with the earlier side's last.
+        q.units.forEach((v, n) => {
+            const u = p.units[Math.min(n, p.units.length - 1)];
             this.character(markDifference(u.marks, v.marks), v.from, v.to);
         });
     }

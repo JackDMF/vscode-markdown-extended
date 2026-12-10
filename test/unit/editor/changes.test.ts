@@ -311,6 +311,23 @@ suite('Editor changes: formatting and attributes (1B)', () => {
     });
 });
 
+/** `ä` as one code point (NFC) or as `a` and a combining diaeresis (NFD): one character either way. */
+suite('Editor changes: one character, however it is encoded (1B)', () => {
+    const nfc = 'L\u00E4cheln';
+    const nfd = 'La\u0308cheln';
+
+    test('a word in NFC against the same word in NFD: no change', () => {
+        const { changes } = compare(`Ein ${nfc}.\n`, `Ein ${nfd}.\n`);
+        assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);
+    });
+
+    test('a word in NFD formatted, or no longer: its formatting, over the whole word', () => {
+        assert.deepStrictEqual(lines(`Ein ${nfd}.\n`, `Ein *${nfc}*.\n`), [`formatting/formatting "${nfc}" (plain → Italic (*))`]);
+        assert.deepStrictEqual(lines(`Ein *${nfd}*.\n`, `Ein ${nfc}.\n`), [`formatting/formatting "${nfc}" (Italic (*) → plain)`]);
+        assert.deepStrictEqual(lines(`Ein _${nfc}_.\n`, `Ein *${nfd}*.\n`), [`formatting/formatting "${nfd}" (Emphasis (_) → Italic (*))`]);
+    });
+});
+
 /** Each pair of textblocks compared word by word, as `diffDocs` measured it. */
 function measured(before: string, after: string): PairMeasure[] {
     const out: PairMeasure[] = [];
