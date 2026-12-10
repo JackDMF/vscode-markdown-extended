@@ -335,8 +335,13 @@ function blockTypeName(node: Node): string {
 
 const NONE = 'none';
 
-/** A block's visible attributes as the file writes them, for the hover's two sides: `{.x}`, `!!! tip "Title"`, `1.` — `none` where it has none. */
-function blockLiteral(node: Node): string {
+/**
+ * A block's visible attributes as the file writes them, for the hover's two
+ * sides: `{.x}`, `!!! tip "Title"`, `1.` — `none` where it has none. As
+ * `rendered`, its `{…}` is what it renders (`{class=sq}` is `{.sq}`): what
+ * blocks of two kinds are compared by.
+ */
+function blockLiteral(node: Node, as: 'written' | 'rendered' = 'written'): string {
     const a = node.attrs;
     const suffix = (a.attrsSuffix as string | null | undefined) ?? null;
     const parts: string[] = [];
@@ -369,7 +374,7 @@ function blockLiteral(node: Node): string {
             }
     }
     if (suffix !== null) {
-        parts.push(suffix);
+        parts.push(as === 'written' ? suffix : JSON.stringify(domAttrsOf(suffix)));
     }
     return parts.length === 0 ? NONE : parts.join(' ');
 }
@@ -1090,7 +1095,7 @@ class Differ {
             delete attrs.level;
             return JSON.stringify(attrs);
         };
-        if (x.node.type === y.node.type ? own(x.node) === own(y.node) : blockLiteral(x.node) === blockLiteral(y.node)) {
+        if (x.node.type === y.node.type ? own(x.node) === own(y.node) : blockLiteral(x.node, 'rendered') === blockLiteral(y.node, 'rendered')) {
             return;
         }
         this.list.push({ kind: 'attributes', what: 'attributes', ...range, was: blockLiteral(x.node), now: blockLiteral(y.node), barAt: y.pos });

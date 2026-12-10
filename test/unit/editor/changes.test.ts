@@ -241,6 +241,12 @@ suite('Editor changes: formatting and attributes (1B)', () => {
 
     test('a {…} spelled otherwise that renders the same is no change: {class=sq} is {.sq}', () => {
         assert.strictEqual(compare('Frage?\n{class=sq}\n', 'Frage?\n{.sq}\n').changes.invisibleOnly, true);
+        // A paragraph turned heading, its {…} written another way: the block type only.
+        assert.deepStrictEqual(lines('Frage?\n{class=sq}\n', '## Frage? {.sq}\n'), ['formatting/block-type "Frage?" (Paragraph → Heading 2)']);
+        assert.deepStrictEqual(lines('Frage?\n{.sq}\n', '## Frage? {.x}\n'), [
+            'formatting/block-type "Frage?" (Paragraph → Heading 2)',
+            'attributes/attributes "Frage?" ({.sq} → {.x})',
+        ]);
     });
 
     test('an image\'s source: Image source changed', () => {
