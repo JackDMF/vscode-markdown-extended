@@ -861,8 +861,20 @@ function shapeOf(table: Node): string {
     return rows.join(',');
 }
 
+/** A pair of textblocks compared word by word, as measured (`diffDocs`' `measured`): what the threshold was decided on. */
+export interface PairMeasure {
+    base: Node;
+    current: Node;
+    kept: number;
+    runs: number;
+    /** Shown as removed and added (`REWRITE_KEPT`, `REWRITE_RUNS`, or past the cap). */
+    rewritten: boolean;
+}
+
 class Differ {
     readonly list: Change[] = [];
+
+    constructor(private readonly measured?: (pair: PairMeasure) => void) { }
 
     /** The children of `a` (content at `aStart`) against those of `b` (content at `bStart`). */
     children(a: Node, aStart: number, b: Node, bStart: number): void {
@@ -994,6 +1006,7 @@ class Differ {
             const aligned = stepsOf(edits);
             const { kept, runs } = measure(ta, tb, aligned);
             const rewritten = kept < REWRITE_KEPT && runs >= REWRITE_RUNS;
+            this.measured?.({ base: x.node, current: y.node, kept, runs, rewritten });
             steps = rewritten ? null : wholeNotes(aligned, ta, tb);
         }
         if (steps === null) {
@@ -1158,11 +1171,12 @@ function pairUp(removed: readonly Placed[], added: readonly Placed[]): [number, 
 /**
  * The changes of `current` against `base`, in the current document's order.
  * `baseText` and `currentText`, where given, tell identical sides from
- * sides whose difference is invisible.
+ * sides whose difference is invisible. `measured` hears each pair of
+ * textblocks compared word by word (the history check, `changes.history.test.ts`).
  */
-export function diffDocs(base: Node, current: Node, baseText?: string, currentText?: string): Changes {
+export function diffDocs(base: Node, current: Node, baseText?: string, currentText?: string, measured?: (pair: PairMeasure) => void): Changes {
     const identical = baseText !== undefined && currentText !== undefined ? baseText === currentText : base.eq(current);
-    const differ = new Differ();
+    const differ = new Differ(measured);
     if (!identical && visibleKey(base) !== visibleKey(current)) {
         differ.children(base, 0, current, 0);
     }

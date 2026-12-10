@@ -1,9 +1,10 @@
 import * as assert from 'assert';
+import * as path from 'path';
 import { Node } from 'prosemirror-model';
 import { ATTRIBUTE_CLASSES, Change, Changes, MARK_CLASSES, changeTitle, diffDocs, markName } from '../../../src/editor/changes';
 import { parseDocument } from '../../../src/editor/parse';
 import { editorSchema } from '../../../src/editor/schema';
-import { hostEngine, toCrlf } from './helpers';
+import { hostEngine, readText, repoRoot, toCrlf } from './helpers';
 
 const md = hostEngine();
 const docOf = (text: string): Node => parseDocument(md, text, {}).doc;
@@ -307,5 +308,67 @@ suite('Editor changes: formatting and attributes (1B)', () => {
         Object.keys(MARK_CLASSES).filter(n => editorSchema.spec.marks.get(n) === undefined).forEach(n => stale.push(`mark ${n}`));
         assert.deepStrictEqual(unnamed, [], 'classify each in changes.ts (ATTRIBUTE_CLASSES, MARK_CLASSES): visible, meta or ignored');
         assert.deepStrictEqual(stale, [], 'no longer in the schema');
+    });
+});
+
+/** A pair of `test/fixtures/changes/`: the excerpt before and after. */
+function fixture(name: string): { before: string; after: string } {
+    const dir = path.join(repoRoot, 'test', 'fixtures', 'changes');
+    return { before: readText(path.join(dir, `${name}.before.md`)), after: readText(path.join(dir, `${name}.after.md`)) };
+}
+
+/**
+ * The rewrite threshold on lessons (plan §3.2, Daniel 2026-12-10): six
+ * changes shaped like those of a lesson history, in neutral words — a
+ * question that gained notes stays word by word, a summary replaced by the
+ * passage it summarised is the old paragraph and the new one, a recolouring
+ * is formatting only. Every count checked by hand.
+ */
+suite('Editor changes: lesson-shaped edits (1B)', () => {
+    test('a question that gained two sidenotes — one addition, word by word', () => {
+        const { before, after } = fixture('appended-notes');
+        assert.deepStrictEqual(lines(before, after), ['added "(Kap. 9:4Früh am Morgen gießen, solange es kühl ist!; Kap. 17:4Der Gärtner mulcht die Beete, damit die Erde feucht bleibt und nichts austrocknet)"']);
+    });
+
+    test('a question that gained a sidenote many times its length — one addition, word by word', () => {
+        const { before, after } = fixture('appended-note');
+        assert.deepStrictEqual(lines(before, after), ['added "(Handbuch 12:14, 17-21Gießt ihn regelmäßig; schneidet nicht zu früh zurück; schützt die Rinde; düngt nicht im Winter; stützt ihn bei Sturm mit einem Pfahl)"']);
+    });
+
+    test('a summary replaced by the passage — the heading\'s word, and the paragraph old and new', () => {
+        const { before, after } = fixture('summary-to-quote');
+        assert.deepStrictEqual(lines(before, after), [
+            'replaced "Kapitel" was "Kap."',
+            'replaced block "20 Wir warten geduldigOder „Wir lassen uns Zeit". auf den Frühling. Der Gärtner ist sorgsam und bleibt geduldig." was "Der Gärtner ist geduldig und sorgsam"',
+        ]);
+    });
+
+    test('a reference that became a sidenote, and a summary replaced by the passage', () => {
+        const { before, after } = fixture('reference-to-note');
+        assert.deepStrictEqual(lines(before, after), [
+            'replaced "Handbuch 27:17Wasser am Morgen, Schatten am Mittag" was "Handbuch 27:17"',
+            'replaced block "17 Wie Wasser am Morgen die Pflanzen stärkt, so schützt am Mittag ein kühler SchattenWtl. „das Dach der Blätter".." was "Wasser am Morgen, Schatten am Mittag"',
+        ]);
+    });
+
+    test('a passage recoloured — formatting only, two changes, the words untouched', () => {
+        const { before, after } = fixture('recoloured');
+        assert.deepStrictEqual(lines(before, after), [
+            'formatting/formatting "wie ein gedeckter Tisch" (plain → Italic (*))',
+            'formatting/formatting "wie das Festmahl am Abend" (plain → Emphasis (_))',
+        ]);
+    });
+
+    test('notes added, a passage completed and recoloured — words and formatting apart', () => {
+        const { before, after } = fixture('mixed');
+        assert.deepStrictEqual(lines(before, after), [
+            'added "(Hb 41:11alles unter dem Dach gehört dazu Kap. 24:1Der Garten braucht Wasser und Licht im Sommer)"',
+            'replaced "Hb" was "Handbuch"',
+            'replaced "Wer hat zuerst die Beete angelegt, die jetzt so reich tragen? Alles" was "alles"',
+            'formatting/formatting "unter dem Dach gehört dazu" (plain → Italic (*))',
+            'added "."',
+            'formatting/formatting "Der Garten braucht Wasser und Licht im Sommer" (plain → Italic (*))',
+            'added ", das gute Wetter und seine Pflege."',
+        ]);
     });
 });
