@@ -37,6 +37,7 @@
 
 import type { Mark, Node } from 'prosemirror-model';
 import { domAttrsOf } from './attrs';
+import { holderOfCarrier, namesOf } from './inlineLiterals';
 import { NOTE_NODES } from './schema';
 import { Edit, diffSequences } from './sequenceDiff';
 
@@ -181,6 +182,11 @@ function compared(name: string, value: unknown): unknown {
     return LITERALS.has(name) ? domAttrsOf(value as string | null) : value;
 }
 
+/** Whether two `{…}` literals render alike. */
+function sameLiteral(a: unknown, b: unknown): boolean {
+    return JSON.stringify(compared('literal', a)) === JSON.stringify(compared('literal', b));
+}
+
 function visibleAttrs(node: Node): Record<string, unknown> {
     const classes = ATTRIBUTE_CLASSES[node.type.name] ?? {};
     const out: Record<string, unknown> = {};
@@ -275,6 +281,40 @@ export function visibleKey(node: Node): string {
 // Names for the hover (§5.6)
 // ---------------------------------------------------------------------------
 
+/** The delimiter a highlight mark is named with, where its name says it: `*` `_` `**` `__` `~~` `==`. */
+function delimiterOf(mark: Mark): string | null {
+    switch (mark.type.name) {
+        case 'em':
+        case 'strong':
+            return mark.attrs.markup as string;
+        case 'strike':
+            return '~~';
+        case 'mark':
+            return '==';
+        default:
+            return null;
+    }
+}
+
+/**
+ * A mark's name in the hover: the row's names with the delimiter for the six
+ * highlights (`Italic (*)`, `Emphasis (_)`, `Bold (**)`, `Strong (__)`,
+ * `Strikethrough (~~)`, `Highlight (==)`), the registry's label for the others
+ * (`Code`, `Link`, `Span` …); a `{…}` literal after it.
+ */
+export function markName(mark: Mark): string {
+    const holder = holderOfCarrier(mark.type.name);
+    const label = holder === undefined ? mark.type.name : namesOf(holder, mark.attrs.markup).label;
+    const delimiter = delimiterOf(mark);
+    const literal = mark.attrs.literal as string | null | undefined;
+    return `${label}${delimiter === null ? '' : ` (${delimiter})`}${literal ? ` ${literal}` : ''}`;
+}
+
+/** Several marks in one hover side: `Italic (*) + Highlight (==)`; none: `plain`. */
+function markNames(marks: readonly Mark[]): string {
+    return marks.length === 0 ? 'plain' : marks.map(markName).join(' + ');
+}
+
 /** A textblock's name as the Block type menu gives it (`webview/toolbar/actions.ts`): `Paragraph`, `Heading 2`. */
 function blockTypeName(node: Node): string {
     switch (node.type.name) {
@@ -330,6 +370,31 @@ function blockLiteral(node: Node): string {
         parts.push(suffix);
     }
     return parts.length === 0 ? NONE : parts.join(' ');
+}
+
+/** The words of a change, on its hover and for a screen reader (§5.6); `at` — whether the inserted or the removed part of a replacement is asked about. */
+export function changeTitle(change: Change, at: 'inserted' | 'removed'): string {
+    const sides = `was ${change.was ?? ''}, now ${change.now ?? ''}`;
+    switch (change.kind) {
+        case 'added':
+            return 'Added';
+        case 'removed':
+            return 'Removed';
+        case 'replaced':
+            return at === 'removed' ? 'Removed' : 'Added';
+        case 'formatting':
+            return `Formatting changed — ${sides}`;
+        case 'attributes':
+            if (change.what === 'link') {
+                return `Link target changed — ${sides}`;
+            }
+            if (change.what === 'image') {
+                return `Image source changed — ${sides}`;
+            }
+            return `Attributes changed — ${sides}`;
+        case 'source':
+            return 'Changed — this block is shown as source; the text diff shows the lines';
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -631,6 +696,135 @@ function commonCharacters(a: readonly Counted[], b: readonly Counted[]): number 
 }
 
 // ---------------------------------------------------------------------------
+// Formatting inside words that stayed
+// ---------------------------------------------------------------------------
+
+/** What differs between two characters' marks, in the hover's words; `null` when nothing visible does. */
+interface Difference {
+    kind: 'formatting' | 'attributes';
+    what: ChangeWhat;
+    was: string;
+    now: string;
+}
+
+function quoted(value: unknown): string {
+    return typeof value === 'string' && value !== '' ? `"${value}"` : NONE;
+}
+
+function markDifference(base: readonly Mark[], current: readonly Mark[]): Difference | null {
+    const a = visibleMarks(base);
+    const b = visibleMarks(current);
+    const keysA = a.map(markKey);
+    const keysB = b.map(markKey);
+    const onlyA = a.filter((_, k) => !keysB.includes(keysA[k]));
+    const onlyB = b.filter((_, k) => !keysA.includes(keysB[k]));
+    if (onlyA.length === 0 && onlyB.length === 0) {
+        return null;
+    }
+    if (onlyA.length === 1 && onlyB.length === 1 && onlyA[0].type === onlyB[0].type) {
+        const [m, n] = [onlyA[0], onlyB[0]];
+        if (m.type.name === 'link') {
+            if (m.attrs.href !== n.attrs.href) {
+                return { kind: 'attributes', what: 'link', was: m.attrs.href as string, now: n.attrs.href as string };
+            }
+            if (!sameLiteral(m.attrs.literal, n.attrs.literal)) {
+                return { kind: 'attributes', what: 'attributes', was: (m.attrs.literal as string | null) ?? NONE, now: (n.attrs.literal as string | null) ?? NONE };
+            }
+            return { kind: 'attributes', what: 'attributes', was: quoted(m.attrs.title), now: quoted(n.attrs.title) };
+        }
+        // Same mark, same delimiter: only its `{…}` differs.
+        if (m.attrs.markup === n.attrs.markup) {
+            return { kind: 'attributes', what: 'attributes', was: (m.attrs.literal as string | null) ?? NONE, now: (n.attrs.literal as string | null) ?? NONE };
+        }
+    }
+    return { kind: 'formatting', what: 'formatting', was: markNames(onlyA), now: markNames(onlyB) };
+}
+
+/** What differs on an image or a note that stayed, beside its marks: its source (`Image source changed`), its words or `{…}`. */
+function nodeDifference(base: Node, current: Node): Difference | null {
+    if (base.type.name === 'image') {
+        if (base.attrs.src !== current.attrs.src) {
+            return { kind: 'attributes', what: 'image', was: base.attrs.src as string, now: current.attrs.src as string };
+        }
+        for (const name of ['literal', 'alt', 'title']) {
+            if (name === 'literal' ? !sameLiteral(base.attrs.literal, current.attrs.literal) : base.attrs[name] !== current.attrs[name]) {
+                const side = (v: unknown) => (name === 'literal' ? (v as string | null) ?? NONE : v ? `${name}="${v as string}"` : NONE);
+                return { kind: 'attributes', what: 'attributes', was: side(base.attrs[name]), now: side(current.attrs[name]) };
+            }
+        }
+        return null;
+    }
+    if (base.attrs.literal !== undefined && !sameLiteral(base.attrs.literal, current.attrs.literal)) {
+        return { kind: 'attributes', what: 'attributes', was: (base.attrs.literal as string | null) ?? NONE, now: (current.attrs.literal as string | null) ?? NONE };
+    }
+    return null;
+}
+
+const sameDifference = (x: Difference, y: Difference) => x.kind === y.kind && x.what === y.what && x.was === y.was && x.now === y.now;
+
+/**
+ * The formatting of the tokens that stayed, compared character by character
+ * in order (`stayed`), each maximal run of one difference one change — runs
+ * with the same difference in neighbouring tokens merged, the spaces between
+ * them taken along: `*Der Tee ist heiß*` → `_Der Tee ist heiß_` is one change.
+ * A token that changed, or a note's edge, ends a run (`close`).
+ */
+class FormattingRuns {
+    private run: Change | null = null;
+    private difference: Difference | null = null;
+
+    constructor(private readonly list: Change[], private readonly blockPos: number) { }
+
+    /** A token that stayed (`p` in base, `q` in current). */
+    stayed(p: Token, q: Token): void {
+        const at = this.blockPos;
+        if (p.kind === 'edge') {
+            // No run goes into or out of a note. A note's `{…}`, on its open edge: the whole note is what changed.
+            this.close();
+            const d = p.edge === 'open' ? nodeDifference(p.units[0].node as Node, q.units[0].node as Node) : null;
+            if (d !== null) {
+                this.list.push({ kind: d.kind, what: d.what, from: at + q.from, to: at + q.from + (q.units[0].node as Node).nodeSize, was: d.was, now: d.now, barAt: at });
+            }
+            return;
+        }
+        if (p.kind === 'leaf') {
+            const d = nodeDifference(p.units[0].node as Node, q.units[0].node as Node);
+            if (d !== null) {
+                this.close();
+                this.list.push({ kind: d.kind, what: d.what, from: at + q.from, to: at + q.to, was: d.was, now: d.now, barAt: at });
+            }
+        }
+        p.units.forEach((u, n) => {
+            const v = q.units[n];
+            this.character(markDifference(u.marks, v.marks), v.from, v.to);
+        });
+    }
+
+    /** The run so far, as a change. */
+    close(): void {
+        if (this.run !== null) {
+            this.list.push(this.run);
+        }
+        this.run = null;
+        this.difference = null;
+    }
+
+    private character(d: Difference | null, from: number, to: number): void {
+        if (d === null) {
+            this.close();
+            return;
+        }
+        if (this.run !== null && this.difference !== null && sameDifference(this.difference, d)) {
+            this.run.to = this.blockPos + to;
+            return;
+        }
+        this.close();
+        this.difference = d;
+        this.run = { kind: d.kind, what: d.what, from: this.blockPos + from, to: this.blockPos + to, was: d.was, now: d.now, barAt: this.blockPos };
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The comparison
 // ---------------------------------------------------------------------------
 
@@ -816,14 +1010,18 @@ class Differ {
         this.words(steps, ta, tb, x.pos, y.pos);
     }
 
-    /** Each run of changed tokens one change. */
+    /** Each run of changed tokens one change; inside tokens that stayed, each run of other formatting one (adjacent equal ones merged). */
     private words(steps: readonly Step[], ta: readonly Token[], tb: readonly Token[], xPos: number, yPos: number): void {
+        const formatting = new FormattingRuns(this.list, yPos);
         let k = 0;
         while (k < steps.length) {
-            if (steps[k].kind === 'same') {
+            const s = steps[k];
+            if (s.kind === 'same') {
+                formatting.stayed(ta[s.i], tb[s.j]);
                 k++;
                 continue;
             }
+            formatting.close();
             const gone: Token[] = [];
             const came: Token[] = [];
             while (k < steps.length && steps[k].kind !== 'same') {
@@ -837,6 +1035,7 @@ class Differ {
             }
             this.wordChange(gone, came, steps[k], tb, xPos, yPos);
         }
+        formatting.close();
     }
 
     /** One run of changed tokens: added, removed (drawn before the next word that stayed), or replaced. */

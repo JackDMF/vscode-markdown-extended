@@ -1,7 +1,8 @@
 import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
-import { Change, Changes, diffDocs } from '../../../src/editor/changes';
+import { ATTRIBUTE_CLASSES, Change, Changes, MARK_CLASSES, changeTitle, diffDocs, markName } from '../../../src/editor/changes';
 import { parseDocument } from '../../../src/editor/parse';
+import { editorSchema } from '../../../src/editor/schema';
 import { hostEngine, toCrlf } from './helpers';
 
 const md = hostEngine();
@@ -192,3 +193,119 @@ suite('Editor changes: blocks and words (1B)', () => {
     });
 });
 
+/**
+ * Formatting and attributes (1B, Q4: `*` → `_` is a change): inside words
+ * that stayed, the marks are compared character by character, and the hover
+ * names them as the formatting row does.
+ */
+suite('Editor changes: formatting and attributes (1B)', () => {
+    test('one highlight turned into another: Italic (*) → Emphasis (_), a word or a run of words as one change', () => {
+        assert.deepStrictEqual(lines('Er ist *Tee*.\n', 'Er ist _Tee_.\n'), ['formatting/formatting "Tee" (Italic (*) → Emphasis (_))']);
+        assert.deepStrictEqual(lines('*Der Tee ist heiß*\n', '_Der Tee ist heiß_\n'), ['formatting/formatting "Der Tee ist heiß" (Italic (*) → Emphasis (_))']);
+        // Apart where a word between kept its formatting.
+        assert.deepStrictEqual(lines('*Tee* ist *heiß*\n', '_Tee_ ist _heiß_\n'), [
+            'formatting/formatting "Tee" (Italic (*) → Emphasis (_))',
+            'formatting/formatting "heiß" (Italic (*) → Emphasis (_))',
+        ]);
+    });
+
+    test('a highlight added, a highlight removed: was plain, now plain', () => {
+        assert.deepStrictEqual(lines('Er ist Tee.\n', 'Er ist **Tee**.\n'), ['formatting/formatting "Tee" (plain → Bold (**))']);
+        assert.deepStrictEqual(lines('Er ist ==Tee==.\n', 'Er ist Tee.\n'), ['formatting/formatting "Tee" (Highlight (==) → plain)']);
+        assert.deepStrictEqual(lines('Er ist Tee.\n', 'Er ist ~~Tee~~.\n'), ['formatting/formatting "Tee" (plain → Strikethrough (~~))']);
+    });
+
+    test('half a word marked: only the marked letters', () => {
+        assert.deepStrictEqual(lines('Gebrauch von Wassers Kraft.\n', 'Gebrauch von Wass*ers* Kraft.\n'), ['formatting/formatting "ers" (plain → Italic (*))']);
+    });
+
+    test('a word replaced next to a highlight changed: two changes, never one', () => {
+        assert.deepStrictEqual(lines('Er ist *Tee*.\n', 'Er war _Tee_.\n'), ['replaced "war" was "ist"', 'formatting/formatting "Tee" (Italic (*) → Emphasis (_))']);
+    });
+
+    test('a link\'s target: Link target changed; its text the same', () => {
+        assert.deepStrictEqual(lines('Lies [hier](a.md).\n', 'Lies [hier](b.md).\n'), ['attributes/link "hier" (a.md → b.md)']);
+        // A bare address and an autolink draw the same link.
+        assert.strictEqual(compare('Siehe https://jw.org heute.\n', 'Siehe <https://jw.org> heute.\n').changes.invisibleOnly, true);
+    });
+
+    test('an attribute span\'s, a heading\'s and a mark\'s {…}: Attributes changed, was and now as written', () => {
+        assert.deepStrictEqual(lines('Lies [hier]{.a}.\n', 'Lies [hier]{.b}.\n'), ['attributes/attributes "hier" ({.a} → {.b})']);
+        assert.deepStrictEqual(lines('# Titel\n', '# Titel {.x}\n'), ['attributes/attributes "Titel" (none → {.x})']);
+        assert.deepStrictEqual(lines('Text _a_{.x} hier.\n', 'Text _a_{.y} hier.\n'), ['attributes/attributes "a" ({.x} → {.y})']);
+        assert.deepStrictEqual(lines('- a {.x}\n- b\n', '- a {.y}\n- b\n'), ['attributes/attributes "a" ({.x} → {.y})']);
+        // A note's {…}: the whole note.
+        assert.deepStrictEqual(lines('Anna ++trinkt|Rezept 3++ Tee.\n', 'Anna ++trinkt|Rezept 3++{.x} Tee.\n'), ['attributes/attributes "trinktRezept 3" (none → {.x})']);
+    });
+
+    test('a {…} spelled otherwise that renders the same is no change: {class=sq} is {.sq}', () => {
+        assert.strictEqual(compare('Frage?\n{class=sq}\n', 'Frage?\n{.sq}\n').changes.invisibleOnly, true);
+    });
+
+    test('an image\'s source: Image source changed', () => {
+        assert.deepStrictEqual(lines('Bild ![Karte](a.png) hier.\n', 'Bild ![Karte](b.png) hier.\n'), ['attributes/image "[image]" (a.png → b.png)']);
+    });
+
+    test('markName: the six highlights by the row\'s names and their delimiters, the others by their label', () => {
+        const marked = (text: string) => {
+            const names: string[] = [];
+            docOf(text).descendants(node => {
+                node.marks.forEach(m => names.push(markName(m)));
+            });
+            return [...new Set(names)];
+        };
+        assert.deepStrictEqual(marked('*a* _b_ **c** __d__ ~~e~~ ==f==\n'), ['Italic (*)', 'Emphasis (_)', 'Bold (**)', 'Strong (__)', 'Strikethrough (~~)', 'Highlight (==)']);
+        assert.deepStrictEqual(marked('`a` [b](u) [c]{.x} _d_{.y}\n'), ['Code', 'Link', 'Span {.x}', 'Emphasis (_) {.y}']);
+    });
+
+    test('changeTitle: the hover\'s words (plan §5.6)', () => {
+        const title = (change: Partial<Change>, at: 'inserted' | 'removed' = 'inserted') => changeTitle({ from: 0, to: 0, barAt: 0, kind: 'added', ...change }, at);
+        assert.strictEqual(title({ kind: 'added' }), 'Added');
+        assert.strictEqual(title({ kind: 'removed' }), 'Removed');
+        assert.strictEqual(title({ kind: 'replaced' }), 'Added');
+        assert.strictEqual(title({ kind: 'replaced' }, 'removed'), 'Removed');
+        assert.strictEqual(title({ kind: 'formatting', what: 'formatting', was: 'Italic (*)', now: 'Emphasis (_)' }), 'Formatting changed — was Italic (*), now Emphasis (_)');
+        assert.strictEqual(title({ kind: 'formatting', what: 'formatting', was: 'plain', now: 'Bold (**)' }), 'Formatting changed — was plain, now Bold (**)');
+        assert.strictEqual(title({ kind: 'formatting', what: 'formatting', was: 'Italic (*)', now: 'plain' }), 'Formatting changed — was Italic (*), now plain');
+        assert.strictEqual(title({ kind: 'formatting', what: 'block-type', was: 'Paragraph', now: 'Heading 2' }), 'Formatting changed — was Paragraph, now Heading 2');
+        assert.strictEqual(title({ kind: 'attributes', what: 'attributes', was: '{.x}', now: '{.y}' }), 'Attributes changed — was {.x}, now {.y}');
+        assert.strictEqual(title({ kind: 'attributes', what: 'link', was: 'a.md', now: 'b.md' }), 'Link target changed — was a.md, now b.md');
+        assert.strictEqual(title({ kind: 'attributes', what: 'image', was: 'a.png', now: 'b.png' }), 'Image source changed — was a.png, now b.png');
+        assert.strictEqual(title({ kind: 'source' }), 'Changed — this block is shown as source; the text diff shows the lines');
+        // The words of real changes.
+        const { changes } = compare('Er ist *Tee*.\n', 'Er ist _Tee_.\n');
+        assert.strictEqual(changeTitle(changes.list[0], 'inserted'), 'Formatting changed — was Italic (*), now Emphasis (_)');
+    });
+
+    test('the schema guard: every node attribute and every mark is classified visible, meta or ignored — and nothing else is named', () => {
+        const unnamed: string[] = [];
+        const stale: string[] = [];
+        editorSchema.spec.nodes.forEach((name, spec) => {
+            const classes = ATTRIBUTE_CLASSES[name];
+            if (classes === undefined) {
+                unnamed.push(`node ${name}`);
+                return;
+            }
+            const attrs = Object.keys(spec.attrs ?? {});
+            attrs.filter(a => classes[a] === undefined).forEach(a => unnamed.push(`${name}.${a}`));
+            Object.keys(classes).filter(a => !attrs.includes(a)).forEach(a => stale.push(`${name}.${a}`));
+        });
+        editorSchema.spec.marks.forEach((name, spec) => {
+            const classes = MARK_CLASSES[name];
+            if (classes === undefined) {
+                unnamed.push(`mark ${name}`);
+                return;
+            }
+            if (classes === 'ignored') {
+                return;
+            }
+            const attrs = Object.keys(spec.attrs ?? {});
+            attrs.filter(a => classes[a] === undefined).forEach(a => unnamed.push(`${name}.${a}`));
+            Object.keys(classes).filter(a => !attrs.includes(a)).forEach(a => stale.push(`${name}.${a}`));
+        });
+        Object.keys(ATTRIBUTE_CLASSES).filter(n => editorSchema.spec.nodes.get(n) === undefined).forEach(n => stale.push(`node ${n}`));
+        Object.keys(MARK_CLASSES).filter(n => editorSchema.spec.marks.get(n) === undefined).forEach(n => stale.push(`mark ${n}`));
+        assert.deepStrictEqual(unnamed, [], 'classify each in changes.ts (ATTRIBUTE_CLASSES, MARK_CLASSES): visible, meta or ignored');
+        assert.deepStrictEqual(stale, [], 'no longer in the schema');
+    });
+});
