@@ -44,7 +44,7 @@ import { FieldRow } from '../fieldRow';
 import { chevronNode, lensLabelNodes } from '../lenses';
 import { clearPendingRange, showPendingRange } from '../pendingRange';
 import { ControlRole, FocusPlace, LockForms, RowScope, focusPlace, lockForms, placeOfElement, rowLock } from '../focusPlace';
-import type { PageLock, PageLockAction } from '../../readOnly';
+import { PageLock, PageLockAction, lockActionsKey } from '../../readOnly';
 import { refuseEdit } from '../readOnly';
 import { editRawSourceAt } from '../nodeViews';
 import { addPropertyAt } from '../properties';
@@ -558,9 +558,9 @@ class ToolbarView implements PluginView {
     /** The row's reason while it is locked (`layoutRow`), in the row, and what kind of control locked it; `null` when none does. */
     private lockNote!: HTMLElement;
     private lockRole: ControlRole | null = null;
-    /** The page lock's buttons after its note (`PageLock.actions`), hidden while there are none; and the lock they were drawn for. */
+    /** The page lock's buttons after its note (`PageLock.actions`), hidden while there are none; and the buttons they were drawn as (`lockActionsKey`). */
     private lockActions!: HTMLElement;
-    private lockActionsFor: PageLock | null = null;
+    private lockActionsFor = '';
     /** Why the row's selection tools are refused now (`update`), `null` while they are offered: "…"'s face follows it, whoever laid the row out. */
     private refusal: string | null = null;
     /** Why each refused control is refused now (`update`): a tool, a face, a menu's entry in "…" — what a press on it says at it (#10). */
@@ -1169,16 +1169,19 @@ class ToolbarView implements PluginView {
     }
 
     /**
-     * The page lock's buttons, drawn anew when the lock is another: each a row
-     * tool with its codicon and its words, its hover the lock's title for it, pressed with the
-     * mouse, Enter or Space. The row keeps the focus in the text on a press, as
-     * for every tool.
+     * The page lock's buttons, drawn anew when they are other buttons — not
+     * when only the lock's note changed, which a new lock object may carry with
+     * the same buttons (a focused button keeps the focus): each a row tool with
+     * its codicon and its words, its hover the lock's title for it, pressed
+     * with the mouse, Enter or Space. The row keeps the focus in the text on a
+     * press, as for every tool.
      */
     private drawLockActions(page: PageLock | null): void {
-        if (page === this.lockActionsFor) {
+        const key = lockActionsKey(page?.actions ?? []);
+        if (key === this.lockActionsFor) {
             return;
         }
-        this.lockActionsFor = page;
+        this.lockActionsFor = key;
         const buttons = (page?.actions ?? []).slice(0, 3).map(action => {
             const button = div('mep-tool mep-row-action');
             button.dataset.lockAction = action.id;

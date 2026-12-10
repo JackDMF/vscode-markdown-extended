@@ -10,7 +10,7 @@ import { VISUAL_EDITOR_VIEW_TYPE } from '../../../src/editor/host/provider';
 import { readOnlyOf, workingFileOf } from '../../../src/editor/host/readOnly';
 import { READ_ONLY_WAIT_MS, SessionWebview, VisualEditorSession } from '../../../src/editor/host/session';
 import { HostMessage, WebviewMessage } from '../../../src/editor/protocol';
-import { ReadOnly, readOnlyLock, readOnlyReason, schemeReadOnly } from '../../../src/editor/readOnly';
+import { ReadOnly, lockActionsKey, lockKey, lockOf, readOnlyLock, readOnlyReason, schemeReadOnly } from '../../../src/editor/readOnly';
 import { keptReadOnly } from '../../../src/editor/verbs';
 
 const EXTENSION_ID = 'jackdmf.markdown-extended-pro';
@@ -211,6 +211,24 @@ suite('Editor read-only: the rule and its words', () => {
         assert.strictEqual(other.short, 'Read-only');
         assert.strictEqual(other.refusal, 'Read-only — VS Code can\'t save changes to this file.');
         assert.deepStrictEqual(other.actions, []);
+    });
+
+    test('the page\'s lock is a query over what holds it: read-only alone is the read-only lock; nothing holding it, none', () => {
+        const readOnly: ReadOnly = { reason: 'git', openFile: true };
+        assert.deepStrictEqual(lockOf(readOnly, null), readOnlyLock(readOnly));
+        assert.strictEqual(lockOf(undefined, null), null);
+        // The same words from a new object are the same lock: the page draws it once.
+        assert.strictEqual(lockKey(lockOf(readOnly, null)), lockKey(readOnlyLock(readOnly)));
+        assert.notStrictEqual(lockKey(lockOf(readOnly, null)), lockKey(lockOf({ reason: 'git', openFile: false }, null)));
+        assert.strictEqual(lockKey(null), '');
+    });
+
+    test('the row draws the lock\'s buttons anew only for other buttons, not for another lock object with the same', () => {
+        const git = readOnlyLock({ reason: 'git', openFile: true });
+        assert.strictEqual(lockActionsKey(git.actions), lockActionsKey(readOnlyLock({ reason: 'git', openFile: true }).actions));
+        assert.strictEqual(lockActionsKey([]), '');
+        assert.notStrictEqual(lockActionsKey(git.actions), lockActionsKey([{ ...git.actions[0], label: 'Open' }]));
+        assert.notStrictEqual(lockActionsKey(git.actions), lockActionsKey([{ ...git.actions[0], iconOnly: true }]));
     });
 
     test('a bar keeps the verbs that change nothing and other extensions\' lenses; everything else goes', () => {
