@@ -743,6 +743,10 @@ interface Budget {
 interface Likeness {
     kept: number;
     pairs: boolean;
+    /** The characters they share: in order, or (not `exact`) in any order. */
+    same: number;
+    /** Counted in order (the table, Myers), not only bounded by the bag of words. */
+    exact: boolean;
 }
 
 /** The most `likeness` can find for two siblings: what they share in any order, of the longer one. */
@@ -751,7 +755,7 @@ function bound(a: readonly Counted[], b: readonly Counted[]): Likeness {
     const sizeA = bagOf(a).size;
     const sizeB = bagOf(b).size;
     const longer = Math.max(sizeA, sizeB);
-    return { kept: longer === 0 ? 1 : shared / longer, pairs: alike(shared, longer, Math.min(sizeA, sizeB)) };
+    return { kept: longer === 0 ? 1 : shared / longer, pairs: alike(shared, longer, Math.min(sizeA, sizeB)), same: shared, exact: false };
 }
 
 /**
@@ -800,7 +804,7 @@ function likeness(a: readonly Counted[], b: readonly Counted[], budget: Budget):
         }
         budget.left -= (a.length + b.length) * Math.max(1, d);
     }
-    return { kept: longer === 0 ? 1 : same / longer, pairs: alike(same, longer, shorter) };
+    return { kept: longer === 0 ? 1 : same / longer, pairs: alike(same, longer, shorter), same, exact: true };
 }
 
 /** Whether two siblings that share `same` characters in order pair (`likeness`): `PAIR_KEPT` of the longer, or half of the shorter. */
@@ -1012,6 +1016,71 @@ export interface PairMeasure {
     rewritten: boolean;
 }
 
+/** A run of removed siblings, the added ones in their place (`at`), and which of them pair. */
+interface Region {
+    removed: readonly Placed[];
+    added: readonly Placed[];
+    at: number;
+    pairs: readonly Pairing[];
+}
+
+/** How the children of two nodes compare: those that stayed (`edits`), and the regions between them. */
+interface Plan {
+    xs: readonly Placed[];
+    edits: readonly Edit[];
+    regions: readonly Region[];
+}
+
+/** The children of `a` (content at `aStart`) against those of `b` (content at `bStart`): Myers by visible signature, each region paired (`pairUp`). */
+function planOf(a: Node, aStart: number, b: Node, bStart: number): Plan {
+    const xs = childrenOf(a, aStart);
+    const ys = childrenOf(b, bStart);
+    const edits = diffSequences(xs, ys, (x, y) => visibleKey(x.node) === visibleKey(y.node), DIFF_CAP)
+        ?? [{ kind: 'removed' as const, a: 0, b: 0, length: xs.length }, { kind: 'added' as const, a: xs.length, b: 0, length: ys.length }];
+    const regions: Region[] = [];
+    for (let k = 0; k < edits.length; k++) {
+        const e = edits[k];
+        if (e.kind === 'same') {
+            continue;
+        }
+        const removed = e.kind === 'removed' ? xs.slice(e.a, e.a + e.length) : [];
+        const next = e.kind === 'removed' ? edits[k + 1] : e;
+        const added = next !== undefined && next.kind === 'added' ? ys.slice(next.b, next.b + next.length) : [];
+        if (e.kind === 'removed' && next !== undefined && next.kind === 'added') {
+            k++;
+        }
+        // Where the region ends in the current document: after what came, else where what went stood.
+        const at = added.length > 0 ? added[0].pos : ys[e.b]?.pos ?? bStart + b.content.size;
+        regions.push({ removed, added, at, pairs: pairUp(removed, added) });
+    }
+    return { xs, edits, regions };
+}
+
+/**
+ * Whether a container's children come through: the characters of the
+ * children that stayed, and of those its paired children share, are at least
+ * half of the shorter side's (`REWRITE_KEPT`, the line of a paragraph
+ * rewritten; on the shorter side, as `alike`'s second clause, so a list that
+ * only grew or only shrank does). A list replaced by another one on its
+ * subject shares words, not items: below the line.
+ */
+function comesThrough(plan: Plan, a: Node, b: Node): boolean {
+    let through = 0;
+    for (const e of plan.edits) {
+        if (e.kind === 'same') {
+            for (let n = e.a; n < e.a + e.length; n++) {
+                through += sizeOf(countedOf(plan.xs[n].node));
+            }
+        }
+    }
+    for (const region of plan.regions) {
+        for (const p of region.pairs) {
+            through += p.same;
+        }
+    }
+    return through >= REWRITE_KEPT * shorterOf(countedOf(a), countedOf(b));
+}
+
 class Differ {
     readonly list: Change[] = [];
 
@@ -1019,44 +1088,33 @@ class Differ {
 
     /** The children of `a` (content at `aStart`) against those of `b` (content at `bStart`). */
     children(a: Node, aStart: number, b: Node, bStart: number): void {
-        const xs = childrenOf(a, aStart);
-        const ys = childrenOf(b, bStart);
-        const edits = diffSequences(xs, ys, (x, y) => visibleKey(x.node) === visibleKey(y.node), DIFF_CAP)
-            ?? [{ kind: 'removed' as const, a: 0, b: 0, length: xs.length }, { kind: 'added' as const, a: xs.length, b: 0, length: ys.length }];
-        for (let k = 0; k < edits.length; k++) {
-            const e = edits[k];
-            if (e.kind === 'same') {
-                continue;
-            }
-            const removed = e.kind === 'removed' ? xs.slice(e.a, e.a + e.length) : [];
-            const next = e.kind === 'removed' ? edits[k + 1] : e;
-            const added = next !== undefined && next.kind === 'added' ? ys.slice(next.b, next.b + next.length) : [];
-            if (e.kind === 'removed' && next !== undefined && next.kind === 'added') {
-                k++;
-            }
-            // Where the region ends in the current document: after what came, else where what went stood.
-            const at = added.length > 0 ? added[0].pos : ys[e.b]?.pos ?? bStart + b.content.size;
-            this.region(removed, added, at);
+        this.apply(planOf(a, aStart, b, bStart));
+    }
+
+    /** The changes of a plan (`planOf`): each region's removed, added and paired siblings. */
+    private apply(plan: Plan): void {
+        for (const region of plan.regions) {
+            this.region(region);
         }
     }
 
     /** A run of removed siblings and the added ones in their place (`at`, where it starts in the current doc): paired by kind and what stayed, the rest whole. */
-    private region(removed: readonly Placed[], added: readonly Placed[], at: number): void {
-        const pairs = pairUp(removed, added);
+    private region({ removed, added, at, pairs }: Region): void {
         let r = 0;
         let a = 0;
         // The position in the current document the next removed block is drawn at: before the next added one, else at the region's end.
         const end = added.length > 0 ? added[added.length - 1].pos + added[added.length - 1].node.nodeSize : at;
         const widgetAt = () => (a < added.length ? added[a].pos : end);
-        for (const [pr, pa] of [...pairs, [removed.length, added.length] as const]) {
+        for (const p of [...pairs, null]) {
+            const [pr, pa] = p === null ? [removed.length, added.length] : [p.r, p.a];
             while (r < pr) {
                 this.removedBlock(removed[r++], widgetAt());
             }
             while (a < pa) {
                 this.addedBlock(added[a++]);
             }
-            if (pr < removed.length && pa < added.length) {
-                this.pair(removed[pr], added[pa]);
+            if (p !== null) {
+                this.pair(removed[pr], added[pa], p.exact);
                 r = pr + 1;
                 a = pa + 1;
             }
@@ -1071,8 +1129,13 @@ class Differ {
         this.list.push({ kind: 'added', from: y.pos, to: y.pos + y.node.nodeSize, block: true, barAt: y.pos });
     }
 
-    /** Two siblings paired: compared inside, by family. */
-    private pair(x: Placed, y: Placed): void {
+    /**
+     * Two siblings paired: compared inside, by family. A container paired on
+     * the words it shares in any order only (`exact` false: too long to
+     * align when pairing) is compared inside when its children come through
+     * (`comesThrough`); else it is the old one removed and the new one added.
+     */
+    private pair(x: Placed, y: Placed, exact: boolean): void {
         const family = nodeFamily(y.node);
         if (family === 'textblock') {
             this.textblock(x, y, false);
@@ -1081,8 +1144,14 @@ class Differ {
         } else if (y.node.type.name === 'table') {
             this.table(x, y);
         } else {
+            const plan = planOf(x.node, x.pos + 1, y.node, y.pos + 1);
+            if (!exact && !comesThrough(plan, x.node, y.node)) {
+                this.removedBlock(x, y.pos);
+                this.addedBlock(y);
+                return;
+            }
             this.blockAttributes(x, y, { from: y.pos, to: y.pos + y.node.nodeSize });
-            this.children(x.node, x.pos + 1, y.node, y.pos + 1);
+            this.apply(plan);
         }
     }
 
@@ -1293,6 +1362,14 @@ function wholeNotes(steps: Step[], ta: readonly Token[], tb: readonly Token[]): 
     return out;
 }
 
+/** A removed sibling (`r`) paired with an added one (`a`), with what they share (`likeness`). */
+interface Pairing {
+    r: number;
+    a: number;
+    same: number;
+    exact: boolean;
+}
+
 /**
  * Removed and added siblings paired for a closer look: left to right, each
  * removed one with the most alike later added one of its kind (`likeness`).
@@ -1300,13 +1377,17 @@ function wholeNotes(steps: Step[], ta: readonly Token[], tb: readonly Token[]): 
  * further once the best found keeps more than the next one could; all of a
  * run shares one budget (`PAIR_BUDGET`).
  */
-function pairUp(removed: readonly Placed[], added: readonly Placed[]): [number, number][] {
-    const pairs: [number, number][] = [];
+function pairUp(removed: readonly Placed[], added: readonly Placed[]): Pairing[] {
+    const pairs: Pairing[] = [];
     const budget: Budget = { left: PAIR_BUDGET };
     if (removed.length * added.length > PAIR_SEARCH) {
         for (let k = 0; k < Math.min(removed.length, added.length); k++) {
-            if (pairable(removed[k].node, added[k].node) && likeness(countedOf(removed[k].node), countedOf(added[k].node), budget).pairs) {
-                pairs.push([k, k]);
+            if (!pairable(removed[k].node, added[k].node)) {
+                continue;
+            }
+            const like = likeness(countedOf(removed[k].node), countedOf(added[k].node), budget);
+            if (like.pairs) {
+                pairs.push({ r: k, a: k, same: like.same, exact: like.exact });
             }
         }
         return pairs;
@@ -1314,40 +1395,40 @@ function pairUp(removed: readonly Placed[], added: readonly Placed[]): [number, 
     let from = 0;
     removed.forEach((x, r) => {
         const tokens = countedOf(x.node);
-        const candidates: { a: number; most: number }[] = [];
+        const candidates: { a: number; most: Likeness }[] = [];
         for (let a = from; a < added.length; a++) {
             if (!pairable(x.node, added[a].node)) {
                 continue;
             }
             const most = bound(tokens, countedOf(added[a].node));
             if (most.pairs) {
-                candidates.push({ a, most: most.kept });
+                candidates.push({ a, most });
             }
         }
-        let best = -1;
-        let bestKept = -1;
         if (budget.left <= 0) {
             // Out of budget: the next added sibling, where an edit in place leaves it, if it may pair at all.
             if (candidates.length > 0 && candidates[0].a === from) {
-                pairs.push([r, from]);
+                pairs.push({ r, a: from, same: candidates[0].most.same, exact: false });
                 from++;
             }
             return;
         }
-        candidates.sort((p, q) => q.most - p.most || p.a - q.a);
+        candidates.sort((p, q) => q.most.kept - p.most.kept || p.a - q.a);
+        let best: Pairing | null = null;
+        let bestKept = -1;
         for (const { a, most } of candidates) {
-            if (most < bestKept) {
+            if (most.kept < bestKept) {
                 break;
             }
             const like = likeness(tokens, countedOf(added[a].node), budget);
-            if (like.pairs && (like.kept > bestKept || (like.kept === bestKept && a < best))) {
-                best = a;
+            if (like.pairs && (like.kept > bestKept || (like.kept === bestKept && best !== null && a < best.a))) {
+                best = { r, a, same: like.same, exact: like.exact };
                 bestKept = like.kept;
             }
         }
-        if (best >= 0) {
-            pairs.push([r, best]);
-            from = best + 1;
+        if (best !== null) {
+            pairs.push(best);
+            from = best.a + 1;
         }
     });
     return pairs;

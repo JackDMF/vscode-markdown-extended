@@ -441,6 +441,30 @@ suite('Editor changes: large documents (1B)', () => {
         assert.ok(changes.list.every(c => c.kind === 'replaced' && c.block === undefined && c.removed?.block === false));
     });
 
+    test('a long list, quote or admonition replaced by another on a similar subject: the old one removed and the new one added, whole', () => {
+        // Two hundred sentences each, one stock of small words, other nouns: they share words, not items (N1).
+        let seed = 11;
+        const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const small = ['der', 'die', 'das', 'und', 'ist', 'in', 'zu', 'mit', 'auf', 'für', 'nicht', 'ein', 'eine', 'wir', 'auch'];
+        const sentences = (nouns: string[]) => Array.from({ length: 200 }, () =>
+            Array.from({ length: 10 }, (_, i) => (i % 2 === 0 ? small : nouns)[Math.floor(random() * (i % 2 === 0 ? small : nouns).length)]).join(' ') + '.');
+        const garden = sentences(['Garten', 'Baum', 'Beet', 'Blume', 'Wasser', 'Erde', 'Sonne', 'Regen', 'Zaun', 'Weg']);
+        const kitchen = sentences(['Küche', 'Topf', 'Teller', 'Brot', 'Suppe', 'Ofen', 'Messer', 'Tisch', 'Salz', 'Löffel']);
+        const shapes: [string, (items: string[]) => string][] = [
+            ['list', items => items.map(t => `- ${t}`).join('\n')],
+            ['quote', items => items.map(t => `> ${t}`).join('\n>\n')],
+            ['admonition', items => '!!! note\n' + items.map(t => `    ${t}`).join('\n\n')],
+        ];
+        for (const [name, shape] of shapes) {
+            const changes = compare(`Davor.\n\n${shape(garden)}\n\nDanach.\n`, `Davor.\n\n${shape(kitchen)}\n\nDanach.\n`).changes.list;
+            assert.deepStrictEqual(changes.map(c => [c.kind, c.block ?? c.removed?.block]), [['removed', true], ['added', true]], name);
+            // The same one edited all through — three words of ten in every sentence — is compared sentence by sentence.
+            const edited = garden.map(t => t.split(' ').map((w, i) => (i % 3 === 1 ? 'neu' : w)).join(' '));
+            const through = compare(`Davor.\n\n${shape(garden)}\n\nDanach.\n`, `Davor.\n\n${shape(edited)}\n\nDanach.\n`).changes.list;
+            assert.ok(through.length > 100 && through.every(c => c.block === undefined && c.removed?.block !== true), `${name} edited: ${through.length} changes`);
+        }
+    });
+
     test('200 000 words added to a paragraph, removed from one, or added in a quote: one change each, no stack overflow', () => {
         const words = Array.from({ length: 200_000 }, (_, i) => `w${i % 1000}`).join(' ');
         assert.deepStrictEqual(compare('Anfang.\n', `Anfang. ${words}\n`).changes.list.map(c => c.kind), ['added']);
