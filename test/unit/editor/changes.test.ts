@@ -387,6 +387,14 @@ suite('Editor changes: the rewrite line (1B)', () => {
         assert.deepStrictEqual(measured(before, after), []);
     });
 
+    test('only a no-break space for a space: no change', () => {
+        const { changes } = compare('ein Haus am See\n', 'ein Haus\u00A0am See\n');
+        assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);
+    });
+});
+
+/** What no lesson does, and the page must still survive: long runs of siblings, a paragraph of 200 000 words. */
+suite('Editor changes: large documents (1B)', () => {
     test('thirty paragraphs of 499 words for thirty others: paired within one budget, well under 50 ms', () => {
         // One vocabulary of 60 words: every candidate passes the bag bound, so the budget is what holds.
         let seed = 7;
@@ -418,9 +426,12 @@ suite('Editor changes: the rewrite line (1B)', () => {
         }
     });
 
-    test('only a no-break space for a space: no change', () => {
-        const { changes } = compare('ein Haus am See\n', 'ein Haus\u00A0am See\n');
-        assert.deepStrictEqual([changes.list.length, changes.invisibleOnly], [0, true]);
+    test('200 000 words added to a paragraph, removed from one, or added in a quote: one change each, no stack overflow', () => {
+        const words = Array.from({ length: 200_000 }, (_, i) => `w${i % 1000}`).join(' ');
+        assert.deepStrictEqual(compare('Anfang.\n', `Anfang. ${words}\n`).changes.list.map(c => c.kind), ['added']);
+        assert.deepStrictEqual(compare(`Anfang. ${words}\n`, 'Anfang.\n').changes.list.map(c => c.kind), ['removed']);
+        const quote = compare('> Anfang.\n', `> Anfang.\n>\n> ${words}\n`).changes.list;
+        assert.deepStrictEqual(quote.map(c => [c.kind, c.block]), [['added', true]]);
     });
 });
 

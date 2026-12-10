@@ -600,8 +600,11 @@ function countedOf(node: Node): Counted[] {
         out = (atomContent(node).match(/[\p{L}\p{N}\p{M}]+|[^\s\p{L}\p{N}\p{M}]/gu) ?? []).map(key => ({ key, length: key.length }));
     } else {
         out = [];
+        // Appended one by one: a spread of a long list overflows the call stack.
         node.forEach(child => {
-            out.push(...countedOf(child));
+            for (const t of countedOf(child)) {
+                out.push(t);
+            }
         });
     }
     countedCache.set(node, out);
@@ -1190,7 +1193,16 @@ class Differ {
 
     /** One run of changed tokens: added, removed (drawn before the next word that stayed), or replaced. */
     private wordChange(gone: readonly Token[], came: readonly Token[], after: Step | undefined, tb: readonly Token[], xPos: number, yPos: number): void {
-        const span = (ts: readonly Token[]) => ({ from: Math.min(...ts.map(t => t.from)), to: Math.max(...ts.map(t => t.to)) });
+        // A loop, not Math.min(...): a spread of a long list overflows the call stack.
+        const span = (ts: readonly Token[]) => {
+            let from = Infinity;
+            let to = -Infinity;
+            for (const t of ts) {
+                from = Math.min(from, t.from);
+                to = Math.max(to, t.to);
+            }
+            return { from, to };
+        };
         const removed = gone.length > 0 ? (() => {
             const r = span(gone);
             return { from: xPos + r.from, to: xPos + r.to, block: false };
@@ -1267,7 +1279,9 @@ function wholeNotes(steps: Step[], ta: readonly Token[], tb: readonly Token[]): 
                 (s.kind === 'removed' ? gone : came).push(s);
             }
         }
-        out.push(...gone, ...came);
+        for (const s of gone.concat(came)) {
+            out.push(s);
+        }
     }
     return out;
 }
