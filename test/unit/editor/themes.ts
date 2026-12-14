@@ -21,7 +21,7 @@ import * as puppeteer from 'puppeteer';
  *
  * Also listed: what VS Code's webview default styles read (`webviewDefaults.ts`)
  * — `textPreformat-*`, `textBlockQuote-*`, `keybindingLabel-*`,
- * `scrollbarSlider-*`, `editor-findMatch*` — from the theme file where it sets
+ * `scrollbarSlider-*`, `editor-findMatch*` — and the change bars' `editorGutter-*` — from the theme file where it sets
  * them, else the colour registry of VS Code 1.142.0
  * (`out/vs/workbench/workbench.desktop.main.js`, `registerColor`).
  * `--monaco-monospace-font`, which the defaults' `code` reads, is no webview
@@ -77,6 +77,9 @@ export const LIGHT_MODERN: Theme = {
         'disabledForeground': 'rgba(97, 97, 97, 0.5)',
         'focusBorder': '#005fb8',
         'editor-background': '#ffffff',
+        'editorGutter-addedBackground': '#2ea043',
+        'editorGutter-modifiedBackground': '#005fb8',
+        'editorGutter-deletedBackground': '#f85149',
         'editor-foreground': '#3b3b3b',
         'textLink-foreground': '#005fb8',
         'textLink-activeForeground': '#005fb8',
@@ -157,6 +160,9 @@ export const DARK_MODERN: Theme = {
         'disabledForeground': 'rgba(204, 204, 204, 0.5)',
         'focusBorder': '#0078d4',
         'editor-background': '#1f1f1f',
+        'editorGutter-addedBackground': '#2ea043',
+        'editorGutter-modifiedBackground': '#0078d4',
+        'editorGutter-deletedBackground': '#f85149',
         'editor-foreground': '#cccccc',
         'textLink-foreground': '#4daafc',
         'textLink-activeForeground': '#4daafc',
@@ -238,6 +244,9 @@ export const HC_DARK: Theme = {
         'disabledForeground': '#a5a5a5',
         'focusBorder': '#f38518',
         'editor-background': '#000000',
+        'editorGutter-addedBackground': '#487e02',
+        'editorGutter-modifiedBackground': '#1b81a8',
+        'editorGutter-deletedBackground': '#f48771',
         'editor-foreground': '#ffffff',
         'textLink-foreground': '#21a6ff',
         'textLink-activeForeground': '#21a6ff',
@@ -299,7 +308,11 @@ export const LIGHT_PLUS: Theme = {
     ...LIGHT_MODERN,
     name: 'Light+',
     id: 'Default Light+',
-    variables: { ...LIGHT_MODERN.variables, 'descriptionForeground': '#717171', 'editorWidget-background': '#f3f3f3' },
+    variables: {
+        ...LIGHT_MODERN.variables, 'descriptionForeground': '#717171', 'editorWidget-background': '#f3f3f3',
+        // The change bars (1B): Light+ sets none, the colour registry's light defaults show.
+        'editorGutter-addedBackground': '#48985d', 'editorGutter-modifiedBackground': '#2090d3', 'editorGutter-deletedBackground': '#e51400',
+    },
 };
 
 /**
