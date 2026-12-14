@@ -17,6 +17,8 @@
  * imports the words.
  */
 
+import { ReviewSummary, reviewLock } from './review';
+
 /**
  * Why a document is read-only: a version from git (`git:`), or any other
  * document VS Code cannot save — a read-only file system, another extension's
@@ -84,7 +86,7 @@ export function schemeReadOnly(scheme: string, writable: boolean | undefined): R
 
 /** A button after the lock's note (`PageLock.actions`): what the page posts when it is pressed, its words, its hover and the codicon before its words. */
 export interface PageLockAction {
-    id: 'open-file';
+    id: 'open-file' | 'previous-change' | 'next-change' | 'hide-changes';
     label: string;
     title: string;
     /** A codicon's name, drawn before the label as Export's is (`go-to-file`). */
@@ -93,6 +95,8 @@ export interface PageLockAction {
     short?: string;
     /** Drawn as its codicon alone (↑ ↓): `label` its accessible name, `title` its hover. */
     iconOnly?: boolean;
+    /** Below this row width `short` shows even where `label` would fit (the review's `Hide`, as the find bar's widths). */
+    shortBelow?: number;
 }
 
 /**
@@ -105,6 +109,10 @@ export interface PageLockAction {
 export interface PageLock {
     full: string;
     short: string;
+    /** The note's hover and the row's description where they say more than `full` (the review's `Compared with …`); else `full`, shown where `short` is. */
+    title?: string;
+    /** Below this row width `short` shows even where `full` would fit (the review's `2/7` under 600 px, sketch §3.5). */
+    shortBelow?: number;
     spoken: string;
     refusal: string;
     actions: readonly PageLockAction[];
@@ -116,14 +124,15 @@ export const OPEN_FILE_LABEL = 'Open file';
 /**
  * The lock of the page, from what holds it: the document's `readOnly` (the
  * host's word with each document) and the review of the diff (1B, the page's
- * own state). `null` while neither does. A query, not a variable the next
- * document overwrites: either source may change without the other.
- *
- * The review is not built yet (roadmap 3, cut 2): only `null` is taken, and
- * the lock is the read-only one.
+ * own state, `review.ts`). `null` while neither does. A query, not a variable
+ * the next document overwrites: either source may change without the other.
+ * The review over a read-only document: the review's note and buttons, the
+ * read-only refusal (Daniel, 2026-12-10, Q1); hidden, the read-only lock
+ * again. `mac`: the keys' words.
  */
-export function lockOf(readOnly: ReadOnly | undefined, _review: null): PageLock | null {
-    return readOnly === undefined ? null : readOnlyLock(readOnly);
+export function lockOf(readOnly: ReadOnly | undefined, review: ReviewSummary | null, mac = false): PageLock | null {
+    const locked = readOnly === undefined ? null : readOnlyLock(readOnly);
+    return review === null ? locked : reviewLock(review, locked, mac);
 }
 
 /**
