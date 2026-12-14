@@ -195,6 +195,8 @@ export interface LockForms {
     short: string;
     /** What a press on a refused tool says at that tool (#10): what is off, then how to get it back. */
     press: string;
+    /** The note's hover and the row's description where they say more than `full` (a page lock's `title`, the review's `Compared with …`). */
+    title?: string;
 }
 
 /** `controlLock`'s reason in the forms the row may show it in, and what a press on a refused tool says. */

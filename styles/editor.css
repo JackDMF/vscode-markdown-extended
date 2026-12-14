@@ -2259,6 +2259,10 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
     margin-left: 4px;
 }
 .mep-row-lock-actions[hidden] { display: none; }
+/* The review's ↑ ↓ (1B): the codicon alone, as the find bar's buttons; the words are their name and hover. */
+.mep-row-lock-actions > .mep-row-action-icon { justify-content: center; width: 24px; padding: 0; }
+.mep-row-lock-actions > .mep-row-action-icon .mep-face-icon { margin-right: 0; }
+.mep-row-lock-actions > .mep-row-action-icon .codicon { font-size: 16px; }
 
 /*
  * The properties panel on a read-only page: the values stay, readable and
