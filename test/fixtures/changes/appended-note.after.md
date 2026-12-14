@@ -1,0 +1,1 @@
+- Was braucht ein junger Baum? (++Handbuch 12:14, 17-21|Gießt ihn regelmäßig; schneidet nicht zu früh zurück; schützt die Rinde; düngt nicht im Winter; stützt ihn bei Sturm mit einem Pfahl++){class=sq}

@@ -1,0 +1,1 @@
+- Wie pflegt man einen Garten, und was hilft dabei im Sommer? (++Kap. 9:4|Früh am Morgen gießen, solange es kühl ist!++; ++Kap. 17:4|Der Gärtner mulcht die Beete, damit die Erde feucht bleibt und nichts austrocknet++){class=sq}

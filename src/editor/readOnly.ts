@@ -89,6 +89,10 @@ export interface PageLockAction {
     title: string;
     /** A codicon's name, drawn before the label as Export's is (`go-to-file`). */
     icon?: string;
+    /** Its words where the row is too narrow for `label` even with the note short (`Hide`); `label` where none. */
+    short?: string;
+    /** Drawn as its codicon alone (↑ ↓): `label` its accessible name, `title` its hover. */
+    iconOnly?: boolean;
 }
 
 /**
@@ -108,6 +112,38 @@ export interface PageLock {
 
 /** The verb of the button that opens the working file: the git extension's own ("Open File"). */
 export const OPEN_FILE_LABEL = 'Open file';
+
+/**
+ * The lock of the page, from what holds it: the document's `readOnly` (the
+ * host's word with each document) and the review of the diff (1B, the page's
+ * own state). `null` while neither does. A query, not a variable the next
+ * document overwrites: either source may change without the other.
+ *
+ * The review is not built yet (roadmap 3, cut 2): only `null` is taken, and
+ * the lock is the read-only one.
+ */
+export function lockOf(readOnly: ReadOnly | undefined, _review: null): PageLock | null {
+    return readOnly === undefined ? null : readOnlyLock(readOnly);
+}
+
+/**
+ * What tells one lock from another for the page: its words and its buttons. Two
+ * locks with the same key draw the same; a new key redraws the row (and is
+ * said, where the page says a lock).
+ */
+export function lockKey(lock: PageLock | null): string {
+    return lock === null ? '' : JSON.stringify(lock);
+}
+
+/**
+ * What tells one row of lock buttons from another: each button's id, words,
+ * hover and codicon. `''` for none. The row draws its buttons anew only for a
+ * new key (`toolbar.ts`), so a lock whose note changes (`Change 2 of 7` →
+ * `3 of 7`) keeps the focused button.
+ */
+export function lockActionsKey(actions: readonly PageLockAction[]): string {
+    return actions.length === 0 ? '' : JSON.stringify(actions);
+}
 
 /** The words of a read-only document (sketch §3.3). */
 export function readOnlyLock(readOnly: ReadOnly): PageLock {

@@ -50,7 +50,7 @@ import { ChangedRange, changedRanges, nearestRange, resyncTransaction } from './
 import { Timeline, startsHistoryStep } from './timeline';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
-import { PageLock, ReadOnly, readOnlyLock } from '../readOnly';
+import { PageLock, ReadOnly, lockKey, lockOf } from '../readOnly';
 import { readOnlyPlugin, readOnlyRefuses, refuseEdit } from './readOnly';
 
 interface VsCodeApi {
@@ -97,14 +97,13 @@ const closedByChange: SourceChangedOutside[] = [];
 /** The host's parse of the page's own text is being taken in (`showDocument`, `EditorPort.takingOwnParse`). */
 let takingOwnParse = false;
 /**
- * The lock of the whole page, `null` while the page edits (#190): set by each
- * `document` — a document VS Code cannot write comes with `readOnly` — and read
- * by the transaction guard, the formatting row, the object bars and the node
- * views (`readOnly.ts`).
+ * The `readOnly` of the document shown (#190): set by each `document` — a
+ * document VS Code cannot write comes with it — and one source of the page's
+ * lock (`currentLock`).
  */
-let pageLock: PageLock | null = null;
-/** The `readOnly` the lock was made from, to tell a new one from the same again. */
-let pageLockFrom = '';
+let readOnlyNow: ReadOnly | undefined;
+/** The key of the lock the page was last drawn for (`refreshLock`), to tell a new lock from the same again. */
+let lockDrawn = '';
 /** The source boxes that parse closed, their text written (`EditorPort.sourceParsed`), settled once it is shown. */
 const closedByParse: SourceParsed[] = [];
 /** Who takes Ctrl+Z and Ctrl+Y — the page's history or VS Code's — and how many edits each of the page's steps reached the host as (3A). */
@@ -373,12 +372,13 @@ const port: EditorPort = {
         }
     },
     documentKey: () => documentKey,
-    readOnly: () => pageLock !== null,
+    readOnly: () => currentLock() !== null,
     refuseReadOnly: near => {
-        if (pageLock === null || !view) {
+        const lock = currentLock();
+        if (lock === null || !view) {
             return false;
         }
-        refuseEdit(view, pageLock, near);
+        refuseEdit(view, lock, near);
         return true;
     },
     leaveFrontMatter: () => {
@@ -1201,7 +1201,7 @@ function showDiagnostics(version: number, items: Extract<HostMessage, { type: 'd
  * A read-only page has nothing to undo.
  */
 function takeHistory(kind: HistoryKind): boolean {
-    if (!view || !current || pageLock !== null) {
+    if (!view || !current || currentLock() !== null) {
         return true;
     }
     flush();
@@ -1268,7 +1268,7 @@ const historyCommands: HistoryCommands = {
 
 const plugins = [
     // First of all: on a read-only page typing, paste, drop and cut are refused before anything else sees them.
-    readOnlyPlugin(() => pageLock),
+    readOnlyPlugin(currentLock),
     // First, before the editor's keymaps: while its list is open, Enter, Tab and the arrows are the list's.
     completionPlugin(languagePort),
     ...editorPlugins(undefined, historyCommands),
@@ -1285,7 +1285,7 @@ const plugins = [
         exportDocument,
         exportSettings: () => post({ type: 'exportSettings' }),
         exporting: () => exporting,
-        pageLock: () => pageLock,
+        pageLock: currentLock,
         lockAction: id => {
             if (id === 'open-file') {
                 post({ type: 'openFile' });
@@ -1306,7 +1306,7 @@ const plugins = [
         includesOffered: () => includesOffered,
         pickInclude: pos => pickInclude(pos),
         linkChoices,
-        readOnly: () => pageLock !== null,
+        readOnly: () => currentLock() !== null,
     }),
     lensPlugin(id => runBehindEdit({ type: 'runLens', id })),
     // After the toolbar, whose row holds the count.
@@ -1338,7 +1338,7 @@ const SCROLL_MARGIN = {
 
 function dispatchTransaction(this: EditorView, tr: Transaction): void {
     // A read-only page takes no change of the document, from whatever made it; it says why at the caret.
-    if (readOnlyRefuses(this, pageLock, tr)) {
+    if (readOnlyRefuses(this, currentLock(), tr)) {
         return;
     }
     const next = this.state.apply(tr);
@@ -1383,29 +1383,52 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
 }
 
 /**
- * The lock a document comes with (`readOnly`, #190), taken before the document
- * is shown: a page that turns read-only, or writable again, draws its node
- * views anew — the properties' fields and a source block read it as they are
- * made — and its row. A new lock is said once to a screen reader.
+ * The lock of the whole page, `null` while the page edits: composed of what
+ * holds it (`lockOf`) — the document's `readOnly` (#190), and later the
+ * review of the diff (1B) — and read by the transaction guard, the
+ * formatting row, the object bars and the node views (`readOnly.ts`).
  */
-function takeLock(readOnly: ReadOnly | undefined): void {
-    const from = JSON.stringify(readOnly ?? null);
-    if (from === pageLockFrom) {
-        return;
+function currentLock(): PageLock | null {
+    return lockOf(readOnlyNow, null);
+}
+
+/**
+ * The page drawn for the lock that holds now (`currentLock`), when it is
+ * another than the one it was drawn for: a page that turns locked, or
+ * writable again, draws its node views anew — the properties' fields and a
+ * source block read it as they are made — and its row. Whether the page has
+ * just become locked, which the caller says once (`announceLock`).
+ */
+function refreshLock(): boolean {
+    const lock = currentLock();
+    const key = lockKey(lock);
+    if (key === lockDrawn) {
+        return false;
     }
-    pageLockFrom = from;
-    pageLock = readOnly === undefined ? null : readOnlyLock(readOnly);
-    mount.classList.toggle('mep-read-only', pageLock !== null);
+    const locking = lockDrawn === '' && lock !== null;
+    lockDrawn = key;
+    mount.classList.toggle('mep-read-only', lock !== null);
     if (view) {
         view.setProps({ nodeViews: { ...nodeViews } });
         refreshToolbar(view);
     }
+    return locking;
 }
 
-/** A page that has just become read-only says so once, in its live region: "Read-only, version from git". */
+/**
+ * The lock a document comes with (`readOnly`, #190), taken before the
+ * document is shown (`refreshLock`). Whether the page has just become locked.
+ */
+function takeLock(readOnly: ReadOnly | undefined): boolean {
+    readOnlyNow = readOnly;
+    return refreshLock();
+}
+
+/** A page that has just become locked says so once, in its live region: "Read-only, version from git". */
 function announceLock(target: EditorView, locking: boolean): void {
-    if (locking && pageLock !== null) {
-        announceHint(target, pageLock.spoken);
+    const lock = currentLock();
+    if (locking && lock !== null) {
+        announceHint(target, lock.spoken);
     }
 }
 
@@ -1442,8 +1465,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     setInlineEngine(inline);
     setWriteOptions({ defaultWrap });
     hideError();
-    const locking = pageLock === null && readOnly !== undefined;
-    takeLock(readOnly);
+    const locking = takeLock(readOnly);
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap, ...(seq === undefined ? {} : { seq }) };
     const incoming = serialize(doc);
@@ -1859,7 +1881,7 @@ function onEditorKeydown(e: KeyboardEvent): void {
  */
 function onSaveKeydown(e: KeyboardEvent): void {
     // A read-only page has nothing to send: the key is VS Code's, unchanged (#190).
-    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || !view || pageLock !== null) {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || !view || currentLock() !== null) {
         return;
     }
     // The file is written as the save writes it: no space held for the completion list.
@@ -1972,14 +1994,16 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
         case 'revealAnchor':
             revealAnchor(msg.anchor, msg.line);
             break;
-        case 'sortFootnotes':
+        case 'sortFootnotes': {
             // A read-only page sorts nothing: the lock's refusal, not the sort's words (#190).
-            if (view && pageLock !== null) {
-                refuseEdit(view, pageLock);
+            const lock = currentLock();
+            if (view && lock !== null) {
+                refuseEdit(view, lock);
             } else if (view) {
                 sortFootnotesCommand(view);
             }
             break;
+        }
         case 'includeChosen':
             applyInclude(msg.requestId, msg.insert);
             break;
