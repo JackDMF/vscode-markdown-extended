@@ -191,6 +191,8 @@ class ReviewView implements PluginView {
         this.listen(window, 'resize', () => this.relayout());
         this.sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.relayout());
         this.sizes?.observe(view.dom);
+        // The head growing (find's bar opening) moves the column down by the mount's padding: its border box changes, not its content's.
+        this.sizes?.observe(this.mount, { box: 'border-box' });
         void document.fonts?.ready.then(() => this.relayout());
         this.update(view);
     }
@@ -208,6 +210,9 @@ class ReviewView implements PluginView {
         if (s !== this.drawn) {
             this.drawn = s;
             this.bars.draw(s.changes.list, s.current);
+        } else {
+            // Another plugin's change of the page (find's bar, a hint) may have moved the column: measured again on the next frame.
+            this.relayout();
         }
         if (s.serial !== this.serial || s.reveal !== this.revealed) {
             this.serial = s.serial;

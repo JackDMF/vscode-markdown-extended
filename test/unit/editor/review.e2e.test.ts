@@ -294,6 +294,14 @@ suite('Editor review: the page (e2e)', () => {
         const narrowLeft = await page.$eval('.ProseMirror p', el => el.getBoundingClientRect().left);
         assert.strictEqual(narrow.length, 5);
         assert.ok(narrow.every(b => b.left + 12 <= narrowLeft + 0.5), `still before the text: ${JSON.stringify(narrow)}`);
+        // Find's bar opening moves the column down: the bars go with it.
+        await key('f', MOD);
+        await page.waitForSelector('.mep-find-input', { visible: true });
+        await delay(300);
+        const paragraphTop = await page.$eval('.ProseMirror p', el => Math.round(el.getBoundingClientRect().top));
+        const withFind = await bars();
+        assert.ok(Math.abs(withFind[0].top - paragraphTop) <= 2, `the first bar beside its paragraph: ${withFind[0].top} and ${paragraphTop}`);
+        await key('Escape');
         // Hide: no bar, no strip.
         await press('hide-changes');
         assert.strictEqual(await page.$$eval('.mep-chg-bar', els => els.length), 0);
