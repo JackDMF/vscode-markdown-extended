@@ -471,6 +471,81 @@ suite('Editor read-only: the page (e2e)', () => {
         assert.strictEqual(await edits(), 0);
     });
 
+    test('lock while front matter shown: the panel already open turns read-only, and editable again when the lock goes', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(WITH_PROPERTIES, null, 'Old version');
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.waitForSelector('.mep-prop-row', { visible: true });
+        const fields = () => page.$eval('.mep-properties', el => ({
+            readOnly: Array.from(el.querySelectorAll('input.mep-prop-input')).map(i => (i as HTMLInputElement).readOnly),
+            buttons: Array.from(el.querySelectorAll('.mep-props-source, .mep-prop-remove, .mep-prop-add')).filter(b => (b as HTMLElement).offsetParent !== null).length,
+        }));
+        // The harness's page has no storage, so a panel drawn anew opens collapsed (VS Code's webview remembers it).
+        const expand = async () => {
+            if (await page.$('.mep-prop-row') === null) {
+                await page.click('.mep-properties .mep-props-toggle');
+                await page.waitForSelector('.mep-prop-row', { visible: true });
+            }
+        };
+        const writable = await fields();
+        assert.ok(writable.readOnly.length > 0 && writable.readOnly.every(r => !r), `editable before: ${JSON.stringify(writable)}`);
+        assert.ok(writable.buttons > 0, 'its buttons there before');
+        // The same document comes read-only (the file's settings changed): the panel shown is drawn anew, locked.
+        await show(WITH_PROPERTIES, GIT, 'Old version');
+        await expand();
+        const locked = await fields();
+        assert.ok(locked.readOnly.length > 0 && locked.readOnly.every(r => r), `every field read-only: ${JSON.stringify(locked)}`);
+        assert.strictEqual(locked.buttons, 0, 'nothing that adds, removes or opens the YAML');
+        await page.click('.mep-prop-row[data-key="title"] input.mep-prop-input');
+        await page.keyboard.type('X');
+        await page.keyboard.press('Enter');
+        await delay(100);
+        assert.strictEqual(await page.$eval('.mep-prop-row[data-key="title"] input.mep-prop-input', i => (i as HTMLInputElement).value), 'Lesson', 'nothing typed in');
+        // Writable again: the fields take typing.
+        await show(WITH_PROPERTIES, null, 'Old version');
+        await expand();
+        const again = await fields();
+        assert.ok(again.readOnly.length > 0 && again.readOnly.every(r => !r), `editable again: ${JSON.stringify(again)}`);
+        await settle();
+        assert.strictEqual(await edits(), 0, 'nothing posted on the way');
+    });
+
+    test('a lock that only says other words does not draw the page anew; one that comes or goes does', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(WITH_PROPERTIES, GIT, 'Old version');
+        const tag = () => page.evaluate(() => {
+            (document.querySelector('.mep-properties') as HTMLElement & { mepTag?: number }).mepTag = 1;
+        });
+        const same = () => page.evaluate(() => (document.querySelector('.mep-properties') as HTMLElement & { mepTag?: number }).mepTag === 1);
+        await tag();
+        // Still read-only, other words and no button (the file is gone): the row changes, the node views stay.
+        await show(WITH_PROPERTIES, { reason: 'git', openFile: false }, 'Old version');
+        assert.deepStrictEqual((await row()).actions, [], 'the row drawn for the new lock');
+        assert.strictEqual(await same(), true, 'the properties panel not drawn anew');
+        await show(WITH_PROPERTIES, null, 'Old version');
+        assert.strictEqual(await same(), false, 'drawn anew when the lock goes');
+    });
+
+    test('a source box holding typed text when the page turns read-only: closed, what was typed on the clipboard and said', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(READ_ONLY_DOC, null, 'Old version');
+        const raw = await pointAt(page, 'raw block', 1);
+        await page.mouse.click(raw.x, raw.y, { clickCount: 2 });
+        await page.waitForSelector('.mep-raw-editor', { timeout: 3000 });
+        await page.keyboard.press('End');
+        await page.keyboard.type(' typed');
+        await show(READ_ONLY_DOC, GIT, 'Old version');
+        await delay(200);
+        assert.strictEqual(await page.$('.mep-raw-editor'), null, 'no box on a locked page');
+        const copied = (await (editor as EditorPage).posted()).filter(m => m.type === 'copyText').map(m => (m as { text: string }).text);
+        assert.ok(copied.some(t => t.includes('typed')), `the typing on the clipboard: ${JSON.stringify(copied)}`);
+        assert.match((await hint()).text, /Your text is on the clipboard/);
+        assert.strictEqual(await edits(), 0, 'nothing written');
+    });
+
     test('any other read-only document: "VS Code can\'t save this file", no button, its own refusal', async function () {
         this.timeout(30000);
         await open(this);

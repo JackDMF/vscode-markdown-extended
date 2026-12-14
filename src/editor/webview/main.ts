@@ -1400,7 +1400,7 @@ function currentLock(): PageLock | null {
  * over a read-only version — redraws the row alone. Whether the page has just
  * become locked, which the caller says once (`announceLock`).
  */
-function refreshLock(): boolean {
+function refreshLock(fromHost = false): boolean {
     const lock = currentLock();
     const key = lockKey(lock);
     if (key === lockDrawn) {
@@ -1409,7 +1409,7 @@ function refreshLock(): boolean {
     const wasLocked = lockDrawn !== '';
     lockDrawn = key;
     if (wasLocked !== (lock !== null)) {
-        lockToggled(lock !== null);
+        lockToggled(lock !== null, fromHost);
     }
     if (view) {
         refreshToolbar(view);
@@ -1421,11 +1421,33 @@ function refreshLock(): boolean {
  * The page turned locked (`locked`) or writable again: the class the
  * stylesheet hides the properties' buttons by, and the node views drawn anew
  * — the properties' fields and a source block read the lock as they are made.
+ *
+ * ProseMirror draws its node views anew only when one of their constructors
+ * is another function than before (`changedNodeViews` compares them one by
+ * one): a copy of the same record changes nothing, and a properties panel
+ * already shown stayed typable on a page that had turned locked (its commit
+ * was refused, nothing lost). Each constructor is wrapped afresh here, so the
+ * toggle is a redraw — and only the toggle: new words of a lock are not.
+ *
+ * A source box open as a document from the host locks the page closes as for
+ * a change from outside (`takingHostDocument`): the document's own handling
+ * opens it again on its block where that block is unchanged, else puts what
+ * was typed on the clipboard and says so — the redraw never drops it.
  */
-function lockToggled(locked: boolean): void {
+function lockToggled(locked: boolean, fromHost: boolean): void {
     mount.classList.toggle('mep-read-only', locked);
     if (view) {
-        view.setProps({ nodeViews: { ...nodeViews } });
+        const fresh: Record<string, NodeViewConstructor> = {};
+        for (const [name, make] of Object.entries(nodeViews)) {
+            fresh[name] = (...args) => make(...args);
+        }
+        const shown = view;
+        takingHostDocument = fromHost;
+        try {
+            shown.setProps({ nodeViews: fresh });
+        } finally {
+            takingHostDocument = false;
+        }
     }
 }
 
@@ -1435,7 +1457,7 @@ function lockToggled(locked: boolean): void {
  */
 function takeLock(readOnly: ReadOnly | undefined): boolean {
     readOnlyNow = readOnly;
-    return refreshLock();
+    return refreshLock(true);
 }
 
 /** A page that has just become locked says so once, in its live region: "Read-only, version from git". */
@@ -1479,6 +1501,8 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     setInlineEngine(inline);
     setWriteOptions({ defaultWrap });
     hideError();
+    // Where each open box stood, should the document draw its block anew — or the lock it brings (`lockToggled`).
+    const boxesAt = new Map(Array.from(openSourceEditors, editor => [editor, editor.position?.()] as const));
     const locking = takeLock(readOnly);
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap, ...(seq === undefined ? {} : { seq }) };
@@ -1532,8 +1556,6 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
         const before = shown.state.doc;
         // Where the caret was, mapped through the change: a history step's caret goes to the change nearest to it.
         const caretWas = resync.mapping.map(shown.state.selection.head);
-        // Where each open box stood, should the document draw its block anew.
-        const boxesAt = new Map(Array.from(openSourceEditors, editor => [editor, editor.position?.()] as const));
         // Only another text is a change from outside: the host's parse of the page's own edit (a save, a
         // source box's reparse) closes a box only where it reads the box's text as other blocks (#50).
         takingHostDocument = changesText;
@@ -1839,7 +1861,8 @@ function settleParsedSourceBoxes(shown: EditorView, reopen: (change: SourceParse
  */
 function reopenBox(shown: EditorView, change: { reopen?: BoxText }, before: Node, oldPos: number | undefined, mapping: Mappable): boolean {
     const text = change.reopen;
-    if (text === undefined || oldPos === undefined) {
+    // A locked page opens no box (#190): what was typed goes to the clipboard, said (`sayClosedSourceBoxes`).
+    if (text === undefined || oldPos === undefined || currentLock() !== null) {
         return false;
     }
     const same = (doc: Node) => {
