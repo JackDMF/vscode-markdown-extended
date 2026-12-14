@@ -1394,10 +1394,11 @@ function currentLock(): PageLock | null {
 
 /**
  * The page drawn for the lock that holds now (`currentLock`), when it is
- * another than the one it was drawn for: a page that turns locked, or
- * writable again, draws its node views anew — the properties' fields and a
- * source block read it as they are made — and its row. Whether the page has
- * just become locked, which the caller says once (`announceLock`).
+ * another than the one it was drawn for. Two things, kept apart: a page that
+ * turns locked, or writable again, is drawn anew (`lockToggled`); a lock that
+ * only says other words — `Change 2 of 7` after `1 of 7`, the review shown
+ * over a read-only version — redraws the row alone. Whether the page has just
+ * become locked, which the caller says once (`announceLock`).
  */
 function refreshLock(): boolean {
     const lock = currentLock();
@@ -1405,14 +1406,27 @@ function refreshLock(): boolean {
     if (key === lockDrawn) {
         return false;
     }
-    const locking = lockDrawn === '' && lock !== null;
+    const wasLocked = lockDrawn !== '';
     lockDrawn = key;
-    mount.classList.toggle('mep-read-only', lock !== null);
+    if (wasLocked !== (lock !== null)) {
+        lockToggled(lock !== null);
+    }
     if (view) {
-        view.setProps({ nodeViews: { ...nodeViews } });
         refreshToolbar(view);
     }
-    return locking;
+    return !wasLocked && lock !== null;
+}
+
+/**
+ * The page turned locked (`locked`) or writable again: the class the
+ * stylesheet hides the properties' buttons by, and the node views drawn anew
+ * — the properties' fields and a source block read the lock as they are made.
+ */
+function lockToggled(locked: boolean): void {
+    mount.classList.toggle('mep-read-only', locked);
+    if (view) {
+        view.setProps({ nodeViews: { ...nodeViews } });
+    }
 }
 
 /**
