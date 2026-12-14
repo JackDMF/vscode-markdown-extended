@@ -51,7 +51,10 @@ import { Timeline, startsHistoryStep } from './timeline';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
 import { PageLock, ReadOnly, lockKey, lockOf } from '../readOnly';
+import { REVIEW_UNREADABLE, reviewSourceOpen } from '../review';
+import { isMacPlatform } from '../keys';
 import { readOnlyPlugin, readOnlyRefuses, refuseEdit } from './readOnly';
+import { reviewKey, reviewPlugin, reviewSummary, stepReview } from './review';
 
 interface VsCodeApi {
     postMessage(message: WebviewMessage): void;
@@ -1289,6 +1292,10 @@ const plugins = [
         lockAction: id => {
             if (id === 'open-file') {
                 post({ type: 'openFile' });
+            } else if (id === 'hide-changes') {
+                endReview(true);
+            } else if (view) {
+                stepReview(view, id === 'next-change' ? 1 : -1);
             }
         },
     }),
@@ -1324,6 +1331,8 @@ const plugins = [
         insertFiles: (uris, gesture) => askFiles({ type: 'insertFiles', uris }, files => insertLinkedFiles(files, gesture)),
         saveImage: saveBitmap,
     }, placeDrop),
+    // The review's marks and bars (1B); before find, whose frames are drawn over them.
+    reviewPlugin({ textOf: doc => serialize(doc), imageAddress: src => imageSources.display(src) }),
     // Last: its bar goes under the row, and Esc in the text closes it only when nothing inside the text took the key.
     findPlugin({ atomText, seedMode: () => findSeed }),
 ];
@@ -1342,6 +1351,7 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
         return;
     }
     const next = this.state.apply(tr);
+    const reviewWas = reviewKey.getState(this.state);
     // A change of the page's own that starts a step of its history (3A): the step before goes first, as an edit
     // of its own, so each edit is one step's and an undo of the step can be VS Code's too. An undo or redo is none.
     const own = tr.docChanged && !isHistoryTransaction(tr);
@@ -1380,16 +1390,20 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
     if (tr.docChanged || tr.selectionSet) {
         caretReporter.selectionMoved();
     }
+    // The review entered, stepped or left: its words in the row, and the page locked or not (`currentLock`).
+    if (reviewKey.getState(this.state) !== reviewWas) {
+        refreshLock();
+    }
 }
 
 /**
  * The lock of the whole page, `null` while the page edits: composed of what
- * holds it (`lockOf`) — the document's `readOnly` (#190), and later the
- * review of the diff (1B) — and read by the transaction guard, the
+ * holds it (`lockOf`) — the document's `readOnly` (#190) and the review of
+ * the diff (1B, `review.ts`) — and read by the transaction guard, the
  * formatting row, the object bars and the node views (`readOnly.ts`).
  */
 function currentLock(): PageLock | null {
-    return lockOf(readOnlyNow, null);
+    return lockOf(readOnlyNow, view ? reviewSummary(view.state) : null, isMacPlatform());
 }
 
 /**
@@ -1460,6 +1474,64 @@ function takeLock(readOnly: ReadOnly | undefined): boolean {
     return refreshLock(true);
 }
 
+/** A `review` come before the page's first document: entered once that is shown. */
+let reviewWaiting: Extract<HostMessage, { type: 'review' }> | undefined;
+
+/**
+ * Show the changes against the host's `base` (1B, `review.ts`). A source box
+ * holding text not applied refuses it, under its block — the box keeps its
+ * text, the host hears `reviewEnded { refused }`; any other box, and the
+ * properties' fields, are committed, and the pending edit sent, before the
+ * page locks (sketch §3.5). The earlier version's text is written as the page
+ * writes the document, so identical sides read as identical. A second
+ * `review` replaces the base and starts at change 1.
+ */
+function startReview(msg: Extract<HostMessage, { type: 'review' }>): void {
+    if (!view || !current) {
+        reviewWaiting = msg;
+        return;
+    }
+    const typedIn = [...openSourceEditors].find(editor => editor.holdsUnapplied?.() === true);
+    if (typedIn !== undefined) {
+        const pos = typedIn.position?.();
+        const near = pos === undefined ? null : view.nodeDOM(pos);
+        showRefusal(view, reviewSourceOpen(applyKey()), { at: 'caret', near: near instanceof Element ? near : undefined });
+        post({ type: 'reviewEnded', refused: 'source-open' });
+        return;
+    }
+    commitForSending();
+    flush();
+    const base = Node.fromJSON(editorSchema, msg.base.doc);
+    const baseText = createPositionMap({ doc: base, eol: msg.base.eol, tail: msg.base.tail }, { defaultWrap: current.defaultWrap }).text;
+    view.dispatch(view.state.tr.setMeta(reviewKey, { kind: 'start', base, baseText, label: msg.label }).setMeta('addToHistory', false));
+}
+
+/**
+ * Leave the review (**Hide changes**, the palette's `reviewEnd`): the marks
+ * gone, the tools back where the document is writable, the caret at the
+ * start of the change the reader was at — a removed one's place — and the
+ * keyboard in the text (D3.9). `tell`: the host hears `reviewEnded`.
+ */
+function endReview(tell: boolean): void {
+    if (!view) {
+        return;
+    }
+    const s = reviewKey.getState(view.state);
+    if (!s) {
+        return;
+    }
+    const change = s.changes.list[s.current];
+    const tr = view.state.tr.setMeta(reviewKey, { kind: 'end' }).setMeta('addToHistory', false);
+    if (change !== undefined) {
+        tr.setSelection(Selection.near(tr.doc.resolve(Math.min(change.from, tr.doc.content.size)))).scrollIntoView();
+    }
+    view.focus();
+    view.dispatch(tr);
+    if (tell) {
+        post({ type: 'reviewEnded' });
+    }
+}
+
 /** A page that has just become locked says so once, in its live region: "Read-only, version from git". */
 function announceLock(target: EditorView, locking: boolean): void {
     const lock = currentLock();
@@ -1509,7 +1581,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const incoming = serialize(doc);
     // Gone on: the page holds another text, or it sent one since (typed, sent, then deleted back to this one), which
     // the host wrote over the echo's base — taken in, the page would show this text and the file keep the other.
-    if (why.echo === true && view !== undefined && readOnly === undefined && (serialize(view.state.doc) !== incoming || hostText !== incoming)) {
+    if (why.echo === true && view !== undefined && currentLock() === null && (serialize(view.state.doc) !== incoming || hostText !== incoming)) {
         keepGoneOn();
         return;
     }
@@ -1566,6 +1638,8 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
             takingHostDocument = false;
             takingOwnParse = false;
         }
+        // Under a review its changes were found again: the count in the row follows.
+        refreshLock();
         const boxSaid = sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping));
         settleParsedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping),
             editor => parsedRun(before, boxesAt.get(editor), resync.mapping));
@@ -1612,6 +1686,11 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     view = new EditorView(mount, { state, nodeViews, dispatchTransaction, scrollMargin: SCROLL_MARGIN });
     caretReporter.documentShown();
     announceLock(view, locking);
+    if (reviewWaiting !== undefined) {
+        const waiting = reviewWaiting;
+        reviewWaiting = undefined;
+        startReview(waiting);
+    }
     view.dom.addEventListener('keydown', onEditorKeydown);
     // Focus leaving the editor for the page around it (a click on the
     // background) does not blur the window; the pending edit goes now, not
@@ -2100,6 +2179,25 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             break;
         case 'exportDone':
             exportFinished(msg);
+            break;
+        case 'review':
+            startReview(msg);
+            break;
+        case 'reviewFailed':
+            // Normal mode, said at the caret; a review shown before is over (the host has let it go).
+            reviewWaiting = undefined;
+            endReview(false);
+            if (view) {
+                showRefusal(view, REVIEW_UNREADABLE);
+            }
+            break;
+        case 'reviewEnd':
+            endReview(true);
+            break;
+        case 'reviewStep':
+            if (view) {
+                stepReview(view, msg.direction);
+            }
             break;
     }
 });
