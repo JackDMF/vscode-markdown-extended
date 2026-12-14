@@ -106,6 +106,18 @@ suite('Editor review: the state', () => {
         assert.strictEqual(now.reveal, was.reveal, 'a document moves nothing into view');
     });
 
+    test('a document from the host replacing the whole text, a paragraph put in before the current change: the reader at the same change', () => {
+        let state = meta(start(stateOf(CURRENT)), { kind: 'step', direction: 1 });
+        assert.strictEqual(seen(state).current, 1);
+        // The page's resync: one replacement of everything, as a document from the host is taken in.
+        const next = parsed(`Zero comes first.\n\n${CURRENT}`).doc;
+        state = state.apply(state.tr.replaceWith(0, state.doc.content.size, next.content));
+        const now = seen(state);
+        assert.strictEqual(now.count, 4);
+        assert.strictEqual(now.current, 2, 'still the "bold" change, now the third');
+        assert.strictEqual(state.doc.textBetween(now.at[now.current], now.at[now.current] + 4), 'bold');
+    });
+
     test('a change of the document after the current change: the reader stays where they were', () => {
         let state = start(stateOf(CURRENT));
         state = insertAt(state, state.doc.content.size - 2, ' again');

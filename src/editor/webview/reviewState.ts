@@ -88,9 +88,36 @@ function started(meta: Extract<ReviewMeta, { kind: 'start' }>, state: EditorStat
     };
 }
 
+/**
+ * Where `pos` of the document before `tr` stands after it, by what changed
+ * between the two documents, not by how the transaction said it: a document
+ * from the host comes as one replacement of much more than changed (the
+ * page's resync), which would carry every position inside it to its start.
+ * Before the first difference a position stays; after the last it moves by
+ * what was put in or taken out; inside it, it goes to where the difference
+ * starts — the next change from there is the reader's.
+ */
+export function mapAcross(tr: Transaction, pos: number): number {
+    const before = tr.before.content;
+    const after = tr.doc.content;
+    const start = before.findDiffStart(after);
+    if (start === null || pos <= start) {
+        return pos;
+    }
+    const end = before.findDiffEnd(after);
+    if (end === null) {
+        return pos;
+    }
+    // The two ends may overlap the start where the same text was put in next to itself: moved past it.
+    const overlap = start - Math.min(end.a, end.b);
+    const a = overlap > 0 ? end.a + overlap : end.a;
+    const b = overlap > 0 ? end.b + overlap : end.b;
+    return pos >= a ? pos + (b - a) : start;
+}
+
 /** The document changed under the review: its changes found again, the reader at the same change or the next one after it. */
 function followed(s: ReviewState, tr: Transaction, textOf: TextOf): ReviewState {
-    const anchor = tr.mapping.map(s.anchor, -1);
+    const anchor = mapAcross(tr, s.anchor);
     const changes = diffDocs(s.base, tr.doc, s.baseText, textOf(tr.doc));
     const current = firstFrom(changes.list, anchor);
     return { ...s, changes, current, anchor: current < 0 ? anchor : changeAt(changes.list[current]) };
