@@ -301,6 +301,23 @@ suite('Editor changes from outside and one undo (e2e)', () => {
         assert.deepStrictEqual(await histories(), []);
     });
 
+    test('a read-only page changed from outside promises no undo: no "Ctrl+Z undoes", no "redoes", the caret left where it was', async function () {
+        this.timeout(30000);
+        const readOnly = { reason: 'git', openFile: false } as const;
+        if (!await open()) {
+            this.skip();
+        }
+        await showDocument(SOURCE, { readOnly });
+        await clickText(page, 'Line two', 2);
+        await showDocument(SOURCE.replace('Line one alpha', 'Line one changed by Claude'), { readOnly });
+        assert.ok((await text()).includes('changed by Claude'));
+        assert.strictEqual((await hint()).shown, false, `no hint: ${JSON.stringify(await hint())}`);
+        await showDocument(SOURCE, { readOnly, history: { kind: 'undo', outside: true } });
+        assert.ok(!(await text()).includes('changed by Claude'));
+        assert.strictEqual((await hint()).shown, false, `no redo hint: ${JSON.stringify(await hint())}`);
+        assert.strictEqual(await caret(), 'Li|ne two alpha again.', 'the caret not moved to the change');
+    });
+
     for (const [platform, redo] of [['Win32', 'Ctrl+Y'], ['MacIntel', 'Cmd+Shift+Z'], ['Linux x86_64', 'Ctrl+Shift+Z']] as const) {
         test(`on ${platform} the hint names ${redo}, the key VS Code redoes with there`, async function () {
             this.timeout(30000);

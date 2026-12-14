@@ -1722,11 +1722,15 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
  * - Typing lost to it (`typingLost`) is a refusal instead; whatever the page
  *   said while it took the document in (`said`: a source box or a field it
  *   closed, an insertion it refused) has said what matters more already.
+ * - A locked page (read-only, or showing changes) says no undo hint and
+ *   places no caret: it takes no Ctrl+Z, so neither would be true.
  */
 function sayOutsideChange(shown: EditorView, before: Node, caretWas: number, why: DocumentCause, typingLost: boolean, said: boolean): void {
+    // A locked page (read-only, or showing changes) takes no undo: no hint promises one, and no caret is placed for one.
+    const locked = currentLock() !== null;
     const keyboard = keyboardInPage();
     const ranges = changedRanges(before, shown.state.doc);
-    if (why.history !== undefined && keyboard) {
+    if (why.history !== undefined && keyboard && !locked) {
         placeAtChange(shown, ranges, caretWas);
     }
     if (said) {
@@ -1736,7 +1740,7 @@ function sayOutsideChange(shown: EditorView, before: Node, caretWas: number, why
         showRefusal(shown, TYPING_LOST);
         return;
     }
-    if (!keyboard) {
+    if (!keyboard || locked) {
         return;
     }
     if (why.history !== undefined) {

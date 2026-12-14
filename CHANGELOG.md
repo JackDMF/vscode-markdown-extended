@@ -14,6 +14,7 @@
 - The Visual Editor has its own find: Ctrl+F (Cmd+F) opens a line under the formatting row, and Enter, Shift+Enter, F3 or its ↑ ↓ buttons go from hit to hit, every hit framed and the current one solid — a word in a source block's rendering too. It searches the text as you see it — across marks, a space for a no-break space, `"` for „ “ ” — with Match Case (Alt+C, Cmd+Option+C on a Mac), also in read-only documents.
 - Esc closes find with the caret at the end of the current hit, nothing selected, so you type on there. Opening it puts the selected word in the field, as VS Code's `editor.find.seedSearchStringFromSelection` says.
 - Find counts and reaches every hit, past 999 too, and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
+- A read-only document changed outside the Visual Editor no longer says `Ctrl+Z undoes` (or `redoes`), nor moves the caret to the change: Ctrl+Z does nothing there.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 
