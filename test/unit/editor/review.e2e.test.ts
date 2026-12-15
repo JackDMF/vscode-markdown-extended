@@ -7,7 +7,7 @@ import type { WebviewMessage } from '../../../src/editor/protocol';
 import { readOnlyLock } from '../../../src/editor/readOnly';
 import type { ReadOnly } from '../../../src/editor/readOnly';
 import { REVIEW_REFUSAL, REVIEW_UNREADABLE } from '../../../src/editor/review';
-import { EditorPage, EXTENSION_ID, MOD, PM_MULTI_CLICK_MS, closeEditorPage, clickText, delay, editCommand, hoverTip, openEditorPage, pointAt, settle } from './pageHarness';
+import { EditorPage, EXTENSION_ID, MOD, PM_MULTI_CLICK_MS, closeEditorPage, clickText, delay, editCommand, hoverTip, openEditorPage, pointAt, settle, shot } from './pageHarness';
 
 /** The earlier version: a paragraph, a lock, a paragraph to be removed, a note, a source block, a last line. */
 export const BASE = [
@@ -343,6 +343,7 @@ suite('Editor review: the page (e2e)', () => {
         const doc = (...paragraphs: string[]) => ['# Gaps', ...paragraphs, ''].join('\n\n');
         await show(doc('Check the leaves.', 'Sow the seeds and wait.', 'Three is bold.', 'open the gate.'), undefined, 'Gaps');
         await review(doc('Check the leaves on the left side.', 'Sow the seeds in rows and wait.', 'Three is plain.', 'Now open the gate.'));
+        await shot(page, 'review-gaps.png');
         const gaps = await page.evaluate(() => Array.from(document.querySelectorAll('.ProseMirror .mep-chg-del')).map(del => {
             const block = del.closest('p') as HTMLElement;
             const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
