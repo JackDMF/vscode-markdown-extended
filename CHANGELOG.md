@@ -14,6 +14,7 @@
 - The Visual Editor has its own find: Ctrl+F (Cmd+F) opens a line under the formatting row, and Enter, Shift+Enter, F3 or its ↑ ↓ buttons go from hit to hit, every hit framed and the current one solid — a word in a source block's rendering too. It searches the text as you see it — across marks, a space for a no-break space, `"` for „ “ ” — with Match Case (Alt+C, Cmd+Option+C on a Mac), also in read-only documents.
 - Esc closes find with the caret at the end of the current hit, nothing selected, so you type on there. Opening it puts the selected word in the field, as VS Code's `editor.find.seedSearchStringFromSelection` says.
 - Find counts and reaches every hit, past 999 too, and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
+- The Visual Editor no longer changes a mark's delimiter when it saves: `_word_` and `__word__` stay as written, where they used to become `*word*` and `**word**` — another mark, which a stylesheet telling the six apart (`*` `_` `**` `__` `~~` `==`) draws in another colour — once an edit left them right against a letter or a link's address. Such an edit, a letter typed right before `_word_` or the space before it deleted, is refused with the hint that the emphasis would lose its formatting; typing at the word's end still extends it. Where a mark's delimiters would be saved as plain text, the hint now names that mark instead of saying text would be saved as formatting.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 

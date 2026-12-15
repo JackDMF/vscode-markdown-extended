@@ -127,8 +127,9 @@ export function* threeRunCases(): Generator<SweepCase> {
 
 /**
  * A paragraph's inline content as the comparison sees it: each character that
- * is not white space with the marks it carries — type, literal, address. White
- * space is the writer's to move, emphasis' delimiter the writer's to choose.
+ * is not white space with the marks it carries — type (emphasis with its
+ * delimiter: `_x_` and `*x*` are two colours, #226), literal, address. White
+ * space is the writer's to move.
  * With `typographed`, the text typed again where the typographer replaced it:
  * a read with the typographer on is compared with the model as typed.
  */
@@ -138,7 +139,7 @@ function signature(p: Node, typographed = false): string {
         if (!child.isText) {
             return;
         }
-        const key = child.marks.map(m => `${m.type.name}${m.attrs.literal ?? ''}${m.attrs.href ? `<${String(m.attrs.href)}>` : ''}`).sort().join('+');
+        const key = child.marks.map(m => `${m.type.name}${m.type.name === 'em' || m.type.name === 'strong' ? String(m.attrs.markup) : ''}${m.attrs.literal ?? ''}${m.attrs.href ? `<${String(m.attrs.href)}>` : ''}`).sort().join('+');
         for (const ch of typographed ? asTyped(child.text ?? '') : child.text ?? '') {
             if (/\S/.test(ch)) {
                 out.push(`${ch}[${key}]`);

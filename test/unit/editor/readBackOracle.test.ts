@@ -112,7 +112,8 @@ suite('Editor read-back oracle: review 3', () => {
         const block = touched(state.doc.child(0));
         assert.strictEqual(literalsReadBack(block), false, 'the comparison finds the bold lost');
         assert.strictEqual(literalsReadBack(block, false), true, 'the literal itself reads back');
-        assert.strictEqual(literalLostReason(literalNotReadBack(block) as never), causeReason({ kind: 'text', noun: '' }));
+        // Its `**` left as text: the bold is named lost (#226), not text made formatting.
+        assert.strictEqual(literalLostReason(literalNotReadBack(block) as never), causeReason({ kind: 'lost', noun: 'bold text' }));
     });
 
     test('a save written with the typographer off reads back as typed', () => {
