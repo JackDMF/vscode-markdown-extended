@@ -98,7 +98,9 @@ function decorations(state: EditorState, s: ReviewState, host: ReviewHost): Deco
                 side: -1,
                 marks: [],
                 ignoreSelection: true,
-                key: `chg:${s.serial}:${removed.block ? 'b' : 'i'}:${removed.from}:${removed.to}`,
+                // The index in the key: after a document from outside the same removed piece may be another change's
+                // number, and a widget kept by its key would keep the old one (`data-chg`, its bar, the step to it).
+                key: `chg:${s.serial}:${index}:${removed.block ? 'b' : 'i'}:${removed.from}:${removed.to}`,
             }));
         }
         if (change.from === change.to) {

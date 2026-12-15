@@ -547,6 +547,20 @@ suite('Editor review: the page (e2e)', () => {
         const note = (await row()).note;
         assert.strictEqual(note, 'Change 4 of 8', `a change before it: the same change, one further on (${note}; ${await page.$$eval('[data-chg]', els => els.map(e => `${(e as HTMLElement).dataset.chg}:${e.textContent?.slice(0, 20)}`).join(' | '))})`);
         assert.strictEqual((await hint()).shown && /undoes/.test((await hint()).text), false, 'no undo promised');
+        // Every mark carries its new number, the removed ones too (drawn anew, not kept with the old one), and each bar is there.
+        const numbered = () => page.evaluate(() => ({
+            del: (document.querySelector('.ProseMirror .mep-chg-del') as HTMLElement | null)?.dataset.chg,
+            removed: (document.querySelector('.ProseMirror .mep-chg-removed') as HTMLElement | null)?.dataset.chg,
+            removedBar: (document.querySelector('.ProseMirror .mep-chg-removed') as HTMLElement | null)?.dataset.chgRemoved,
+            bars: Array.from(document.querySelectorAll('.mep-chg-layer > .mep-chg-bar'))
+                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+                .map(el => `${['added', 'modified', 'removed'].find(k => el.classList.contains(`mep-chg-bar-${k}`))}${el.classList.contains('mep-chg-bar-current') ? '*' : ''}`),
+        }));
+        assert.deepStrictEqual(await numbered(), { del: '3', removed: '4', removedBar: '4', bars: ['added', 'modified*', 'removed', 'added', 'modified', 'modified'] });
+        await press('next-change');
+        assert.strictEqual((await row()).note, 'Change 5 of 8');
+        assert.ok(await page.$('.ProseMirror [data-chg="4"].mep-chg-removed'), 'change 5 is the removed paragraph');
+        assert.deepStrictEqual((await numbered()).bars, ['added', 'modified', 'removed*', 'added', 'modified', 'modified']);
         await settle();
         assert.deepStrictEqual(await edits(), []);
     });
