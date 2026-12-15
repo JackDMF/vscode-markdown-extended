@@ -51,7 +51,10 @@ import { Timeline, startsHistoryStep } from './timeline';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
 import { PageLock, ReadOnly, lockKey, lockOf } from '../readOnly';
+import { REVIEW_UNREADABLE, reviewSourceOpen } from '../review';
+import { isMacPlatform } from '../keys';
 import { readOnlyPlugin, readOnlyRefuses, refuseEdit } from './readOnly';
+import { reviewKey, reviewPlugin, reviewSummary, stepReview } from './review';
 
 interface VsCodeApi {
     postMessage(message: WebviewMessage): void;
@@ -1289,6 +1292,10 @@ const plugins = [
         lockAction: id => {
             if (id === 'open-file') {
                 post({ type: 'openFile' });
+            } else if (id === 'hide-changes') {
+                endReview(true);
+            } else if (view) {
+                stepReview(view, id === 'next-change' ? 1 : -1);
             }
         },
     }),
@@ -1324,6 +1331,8 @@ const plugins = [
         insertFiles: (uris, gesture) => askFiles({ type: 'insertFiles', uris }, files => insertLinkedFiles(files, gesture)),
         saveImage: saveBitmap,
     }, placeDrop),
+    // The review's marks and bars (1B); before find, whose frames are drawn over them.
+    reviewPlugin({ textOf: doc => serialize(doc), imageAddress: src => imageSources.display(src) }),
     // Last: its bar goes under the row, and Esc in the text closes it only when nothing inside the text took the key.
     findPlugin({ atomText, seedMode: () => findSeed }),
 ];
@@ -1342,6 +1351,7 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
         return;
     }
     const next = this.state.apply(tr);
+    const reviewWas = reviewKey.getState(this.state);
     // A change of the page's own that starts a step of its history (3A): the step before goes first, as an edit
     // of its own, so each edit is one step's and an undo of the step can be VS Code's too. An undo or redo is none.
     const own = tr.docChanged && !isHistoryTransaction(tr);
@@ -1380,39 +1390,79 @@ function dispatchTransaction(this: EditorView, tr: Transaction): void {
     if (tr.docChanged || tr.selectionSet) {
         caretReporter.selectionMoved();
     }
+    // The review entered, stepped or left: its words in the row, and the page locked or not (`currentLock`).
+    if (reviewKey.getState(this.state) !== reviewWas) {
+        refreshLock();
+    }
 }
 
 /**
  * The lock of the whole page, `null` while the page edits: composed of what
- * holds it (`lockOf`) — the document's `readOnly` (#190), and later the
- * review of the diff (1B) — and read by the transaction guard, the
+ * holds it (`lockOf`) — the document's `readOnly` (#190) and the review of
+ * the diff (1B, `review.ts`) — and read by the transaction guard, the
  * formatting row, the object bars and the node views (`readOnly.ts`).
  */
 function currentLock(): PageLock | null {
-    return lockOf(readOnlyNow, null);
+    return lockOf(readOnlyNow, view ? reviewSummary(view.state) : null, isMacPlatform());
 }
 
 /**
  * The page drawn for the lock that holds now (`currentLock`), when it is
- * another than the one it was drawn for: a page that turns locked, or
- * writable again, draws its node views anew — the properties' fields and a
- * source block read it as they are made — and its row. Whether the page has
- * just become locked, which the caller says once (`announceLock`).
+ * another than the one it was drawn for. Two things, kept apart: a page that
+ * turns locked, or writable again, is drawn anew (`lockToggled`); a lock that
+ * only says other words — `Change 2 of 7` after `1 of 7`, the review shown
+ * over a read-only version — redraws the row alone. Whether the page has just
+ * become locked, which the caller says once (`announceLock`).
  */
-function refreshLock(): boolean {
+function refreshLock(fromHost = false): boolean {
     const lock = currentLock();
     const key = lockKey(lock);
     if (key === lockDrawn) {
         return false;
     }
-    const locking = lockDrawn === '' && lock !== null;
+    const wasLocked = lockDrawn !== '';
     lockDrawn = key;
-    mount.classList.toggle('mep-read-only', lock !== null);
+    if (wasLocked !== (lock !== null)) {
+        lockToggled(lock !== null, fromHost);
+    }
     if (view) {
-        view.setProps({ nodeViews: { ...nodeViews } });
         refreshToolbar(view);
     }
-    return locking;
+    return !wasLocked && lock !== null;
+}
+
+/**
+ * The page turned locked (`locked`) or writable again: the class the
+ * stylesheet hides the properties' buttons by, and the node views drawn anew
+ * — the properties' fields and a source block read the lock as they are made.
+ *
+ * ProseMirror draws its node views anew only when one of their constructors
+ * is another function than before (`changedNodeViews` compares them one by
+ * one): a copy of the same record changes nothing, and a properties panel
+ * already shown stayed typable on a page that had turned locked (its commit
+ * was refused, nothing lost). Each constructor is wrapped afresh here, so the
+ * toggle is a redraw — and only the toggle: new words of a lock are not.
+ *
+ * A source box open as a document from the host locks the page closes as for
+ * a change from outside (`takingHostDocument`): the document's own handling
+ * opens it again on its block where that block is unchanged, else puts what
+ * was typed on the clipboard and says so — the redraw never drops it.
+ */
+function lockToggled(locked: boolean, fromHost: boolean): void {
+    mount.classList.toggle('mep-read-only', locked);
+    if (view) {
+        const fresh: Record<string, NodeViewConstructor> = {};
+        for (const [name, make] of Object.entries(nodeViews)) {
+            fresh[name] = (...args) => make(...args);
+        }
+        const shown = view;
+        takingHostDocument = fromHost;
+        try {
+            shown.setProps({ nodeViews: fresh });
+        } finally {
+            takingHostDocument = false;
+        }
+    }
 }
 
 /**
@@ -1421,7 +1471,67 @@ function refreshLock(): boolean {
  */
 function takeLock(readOnly: ReadOnly | undefined): boolean {
     readOnlyNow = readOnly;
-    return refreshLock();
+    return refreshLock(true);
+}
+
+/** A `review` come before the page's first document: entered once that is shown. */
+let reviewWaiting: Extract<HostMessage, { type: 'review' }> | undefined;
+
+/**
+ * Show the changes against the host's `base` (1B, `review.ts`). A source box
+ * holding text not applied refuses it, under its block — the box keeps its
+ * text, the host hears `reviewEnded { refused }`; any other box, and the
+ * properties' fields, are committed, and the pending edit sent, before the
+ * page locks (sketch §3.5). The earlier version's text is written as the page
+ * writes the document, so identical sides read as identical. A second
+ * `review` replaces the base and starts at change 1.
+ */
+function startReview(msg: Extract<HostMessage, { type: 'review' }>): void {
+    if (!view || !current) {
+        reviewWaiting = msg;
+        return;
+    }
+    const typedIn = [...openSourceEditors].find(editor => editor.holdsUnapplied?.() === true);
+    if (typedIn !== undefined) {
+        const pos = typedIn.position?.();
+        const near = pos === undefined ? null : view.nodeDOM(pos);
+        showRefusal(view, reviewSourceOpen(applyKey()), { at: 'caret', near: near instanceof Element ? near : undefined });
+        post({ type: 'reviewEnded', refused: 'source-open' });
+        return;
+    }
+    commitForSending();
+    flush();
+    const base = Node.fromJSON(editorSchema, msg.base.doc);
+    const baseText = createPositionMap({ doc: base, eol: msg.base.eol, tail: msg.base.tail }, { defaultWrap: current.defaultWrap }).text;
+    view.dispatch(view.state.tr.setMeta(reviewKey, { kind: 'start', base, baseText, label: msg.label }).setMeta('addToHistory', false));
+}
+
+/**
+ * Leave the review (**Hide changes**, the palette's `reviewEnd`): the marks
+ * gone, the tools back where the document is writable, the caret at the
+ * start of the change the reader was at — a removed one's place — and the
+ * keyboard in the text (D3.9). `tell`: the host hears `reviewEnded`. Whether
+ * there was a review to leave.
+ */
+function endReview(tell: boolean): boolean {
+    if (!view) {
+        return false;
+    }
+    const s = reviewKey.getState(view.state);
+    if (!s) {
+        return false;
+    }
+    const change = s.changes.list[s.current];
+    const tr = view.state.tr.setMeta(reviewKey, { kind: 'end' }).setMeta('addToHistory', false);
+    if (change !== undefined) {
+        tr.setSelection(Selection.near(tr.doc.resolve(Math.min(change.from, tr.doc.content.size)))).scrollIntoView();
+    }
+    view.focus();
+    view.dispatch(tr);
+    if (tell) {
+        post({ type: 'reviewEnded' });
+    }
+    return true;
 }
 
 /** A page that has just become locked says so once, in its live region: "Read-only, version from git". */
@@ -1465,13 +1575,15 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     setInlineEngine(inline);
     setWriteOptions({ defaultWrap });
     hideError();
+    // Where each open box stood, should the document draw its block anew — or the lock it brings (`lockToggled`).
+    const boxesAt = new Map(Array.from(openSourceEditors, editor => [editor, editor.position?.()] as const));
     const locking = takeLock(readOnly);
     const doc = Node.fromJSON(editorSchema, json.doc);
     current = { eol: json.eol, tail: json.tail, version, defaultWrap, ...(seq === undefined ? {} : { seq }) };
     const incoming = serialize(doc);
     // Gone on: the page holds another text, or it sent one since (typed, sent, then deleted back to this one), which
     // the host wrote over the echo's base — taken in, the page would show this text and the file keep the other.
-    if (why.echo === true && view !== undefined && readOnly === undefined && (serialize(view.state.doc) !== incoming || hostText !== incoming)) {
+    if (why.echo === true && view !== undefined && currentLock() === null && (serialize(view.state.doc) !== incoming || hostText !== incoming)) {
         keepGoneOn();
         return;
     }
@@ -1518,8 +1630,6 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
         const before = shown.state.doc;
         // Where the caret was, mapped through the change: a history step's caret goes to the change nearest to it.
         const caretWas = resync.mapping.map(shown.state.selection.head);
-        // Where each open box stood, should the document draw its block anew.
-        const boxesAt = new Map(Array.from(openSourceEditors, editor => [editor, editor.position?.()] as const));
         // Only another text is a change from outside: the host's parse of the page's own edit (a save, a
         // source box's reparse) closes a box only where it reads the box's text as other blocks (#50).
         takingHostDocument = changesText;
@@ -1530,7 +1640,9 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
             takingHostDocument = false;
             takingOwnParse = false;
         }
-        const boxSaid = sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping));
+        // Under a review its changes were found again: the count in the row follows.
+        refreshLock();
+        const boxSaid = sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping), locking && readOnly !== undefined);
         settleParsedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping),
             editor => parsedRun(before, boxesAt.get(editor), resync.mapping));
         // What the boxes left open stand on, the host holds now: a save from one has landed.
@@ -1576,6 +1688,11 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     view = new EditorView(mount, { state, nodeViews, dispatchTransaction, scrollMargin: SCROLL_MARGIN });
     caretReporter.documentShown();
     announceLock(view, locking);
+    if (reviewWaiting !== undefined) {
+        const waiting = reviewWaiting;
+        reviewWaiting = undefined;
+        startReview(waiting);
+    }
     view.dom.addEventListener('keydown', onEditorKeydown);
     // Focus leaving the editor for the page around it (a click on the
     // background) does not blur the window; the pending edit goes now, not
@@ -1632,7 +1749,7 @@ function keepGoneOn(): void {
  * #54); a neutral word where nothing was changed. A box that had the
  * focus gives it to its block, selected, so the keyboard is still in the page.
  */
-function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean): boolean {
+function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean, becameReadOnly = false): boolean {
     // A block drawn anew but not changed keeps its box: nothing to say for it.
     const closed = closedByChange.splice(0).filter(change => !reopen(change));
     if (closed.length === 0) {
@@ -1658,11 +1775,13 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
     const said = typed[0] ?? closed.find(c => c.changed) ?? closed[0];
     const pos = said.pos();
     const near = pos === undefined ? undefined : shown.nodeDOM(pos);
+    // The page locked by this document (`becameReadOnly`): that is why the box closed, whatever else changed (A1).
+    const why = becameReadOnly ? 'the file became read-only' : `the ${said.what} changed outside the editor`;
     showHint(shown, said.typed !== null
-        ? `Not applied — the ${said.what} changed outside the editor. Your text is on the clipboard.`
+        ? `Not applied — ${why}. Your text is on the clipboard.`
         : said.changed
-            ? `Not applied — the ${said.what} changed outside the editor.`
-            : `Source closed — the ${said.what} changed outside the editor.`,
+            ? `Not applied — ${why}.`
+            : `Source closed — ${why}.`,
     said.changed ? 'refusal' : 'neutral', near instanceof Element ? near : undefined);
     return true;
 }
@@ -1686,11 +1805,15 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
  * - Typing lost to it (`typingLost`) is a refusal instead; whatever the page
  *   said while it took the document in (`said`: a source box or a field it
  *   closed, an insertion it refused) has said what matters more already.
+ * - A locked page (read-only, or showing changes) says no undo hint and
+ *   places no caret: it takes no Ctrl+Z, so neither would be true.
  */
 function sayOutsideChange(shown: EditorView, before: Node, caretWas: number, why: DocumentCause, typingLost: boolean, said: boolean): void {
+    // A locked page (read-only, or showing changes) takes no undo: no hint promises one, and no caret is placed for one.
+    const locked = currentLock() !== null;
     const keyboard = keyboardInPage();
     const ranges = changedRanges(before, shown.state.doc);
-    if (why.history !== undefined && keyboard) {
+    if (why.history !== undefined && keyboard && !locked) {
         placeAtChange(shown, ranges, caretWas);
     }
     if (said) {
@@ -1700,7 +1823,7 @@ function sayOutsideChange(shown: EditorView, before: Node, caretWas: number, why
         showRefusal(shown, TYPING_LOST);
         return;
     }
-    if (!keyboard) {
+    if (!keyboard || locked) {
         return;
     }
     if (why.history !== undefined) {
@@ -1825,7 +1948,8 @@ function settleParsedSourceBoxes(shown: EditorView, reopen: (change: SourceParse
  */
 function reopenBox(shown: EditorView, change: { reopen?: BoxText }, before: Node, oldPos: number | undefined, mapping: Mappable): boolean {
     const text = change.reopen;
-    if (text === undefined || oldPos === undefined) {
+    // A locked page opens no box (#190): what was typed goes to the clipboard, said (`sayClosedSourceBoxes`).
+    if (text === undefined || oldPos === undefined || currentLock() !== null) {
         return false;
     }
     const same = (doc: Node) => {
@@ -2059,6 +2183,29 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             break;
         case 'exportDone':
             exportFinished(msg);
+            break;
+        case 'review':
+            startReview(msg);
+            break;
+        case 'reviewFailed':
+            // Normal mode, said at the caret; a review shown before is over (the host has let it go).
+            reviewWaiting = undefined;
+            endReview(false);
+            if (view) {
+                showRefusal(view, REVIEW_UNREADABLE);
+            }
+            break;
+        case 'reviewEnd':
+            // Answered whatever the page shows: a review still waiting for its document is dropped, and one never shown is over too.
+            reviewWaiting = undefined;
+            if (!endReview(true)) {
+                post({ type: 'reviewEnded' });
+            }
+            break;
+        case 'reviewStep':
+            if (view) {
+                stepReview(view, msg.direction);
+            }
             break;
     }
 });

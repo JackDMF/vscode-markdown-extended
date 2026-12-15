@@ -2259,6 +2259,10 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
     margin-left: 4px;
 }
 .mep-row-lock-actions[hidden] { display: none; }
+/* The review's ↑ ↓ (1B): the codicon alone, as the find bar's buttons; the words are their name and hover. */
+.mep-row-lock-actions > .mep-row-action-icon { justify-content: center; width: 24px; padding: 0; }
+.mep-row-lock-actions > .mep-row-action-icon .mep-face-icon { margin-right: 0; }
+.mep-row-lock-actions > .mep-row-action-icon .codicon { font-size: 16px; }
 
 /*
  * The properties panel on a read-only page: the values stay, readable and
@@ -2483,3 +2487,132 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
 /* The caret's row while Row is open, focused or hovered (objectToolbar.ts): the column tint's colour. */
 .ProseMirror .mep-table-row { background-color: var(--vscode-editor-inactiveSelectionBackground, rgba(128, 128, 128, 0.15)); }
 .ProseMirror .mep-table-row.selectedCell { background-color: var(--vscode-editor-selectionBackground, rgba(0, 120, 215, 0.3)); }
+
+/* ------------------------------------------------------------------------- */
+/* The review mode: changes shown in the Visual Editor (1B, review.ts)        */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Marked by shape, in the text colour; colour only in the bar outside the
+ * text (sketch §3.3; Daniel 2026-12-06: the mixed marks — added underlined,
+ * removed in a bracket without strike-through, formatting dotted). The
+ * column moves in by 12 px while the page reviews: the bar stands in that
+ * strip at its left edge, inside the column, not in the margin where the
+ * `$…$` times stand — which stay where they stood (a floated or placed
+ * sidebar takes the transform; one inline in the text does not).
+ */
+.mep-review .ProseMirror { padding-inline-start: 12px; }
+.mep-review .ProseMirror .left-sidebar { translate: -12px 0; }
+
+/* The bars, in a layer of the mount (changeBars.ts): each a 12 px strip that takes the pointer for its hover, its line drawn inside. */
+.mep-chg-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    z-index: 2;
+}
+.mep-chg-layer > .mep-chg-bar {
+    position: absolute;
+    width: 12px;
+    user-select: none;
+}
+.mep-chg-layer > .mep-chg-bar::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 3px;
+}
+.mep-chg-layer > .mep-chg-bar.mep-chg-bar-current::before { width: 5px; }
+.mep-chg-bar-added::before { background: var(--vscode-editorGutter-addedBackground, #2ea043); }
+.mep-chg-bar-modified::before { background: var(--vscode-editorGutter-modifiedBackground, #0078d4); }
+/* Removed: dashed, so the form says it as well as the colour. */
+.mep-chg-bar-removed::before {
+    background: repeating-linear-gradient(var(--vscode-editorGutter-deletedBackground, #f85149) 0 6px, transparent 6px 9px);
+}
+
+/* Words added: a solid underline in the text colour. */
+.ProseMirror .mep-chg-ins {
+    text-decoration-line: underline;
+    text-decoration-style: solid;
+    text-decoration-thickness: 2px;
+    text-decoration-color: var(--vscode-editor-foreground, CanvasText);
+    text-underline-offset: 3px;
+    text-decoration-skip-ink: none;
+}
+/* The same words in another highlight, an attribute, a link's target: dotted. */
+.ProseMirror .mep-chg-fmt {
+    text-decoration-line: underline;
+    text-decoration-style: dotted;
+    text-decoration-thickness: 2px;
+    text-decoration-color: var(--vscode-editor-foreground, CanvasText);
+    text-underline-offset: 3px;
+    text-decoration-skip-ink: none;
+}
+/* An image whose source changed has no text to underline: its edge dotted. */
+.ProseMirror img.mep-chg-fmt { outline: 2px dotted var(--vscode-editor-foreground, CanvasText); outline-offset: 2px; }
+.vscode-high-contrast .ProseMirror :is(.mep-chg-ins, .mep-chg-fmt) { text-decoration-color: var(--vscode-contrastBorder, CanvasText); }
+.vscode-high-contrast .ProseMirror img.mep-chg-fmt { outline-color: var(--vscode-contrastBorder, CanvasText); }
+
+/* Words removed: kept inline, muted, in a thin drawn bracket — not struck, never mistakable for ~~ text. */
+.ProseMirror .mep-chg-del {
+    color: var(--vscode-descriptionForeground, GrayText);
+    text-decoration: none;
+    user-select: none;
+}
+/* A space's room on the side where the earlier text had a space the text has not (`removedGaps`): `leaves [on the left side].`, `seeds [in rows] and`. */
+.ProseMirror .mep-chg-gap-before { margin-inline-start: 0.3em; }
+.ProseMirror .mep-chg-gap-after { margin-inline-end: 0.3em; }
+/* The bracket is drawn (borders), not typed: a word joiner keeps it on the line of the first and last word. */
+.ProseMirror .mep-chg-del::before,
+.ProseMirror .mep-chg-del::after {
+    content: "\2060";
+    display: inline;
+    border: 1px solid var(--vscode-descriptionForeground, GrayText);
+    text-decoration: none;
+}
+.ProseMirror .mep-chg-del::before { border-right: 0; padding: 0 3px 0 0; margin-right: 1px; }
+.ProseMirror .mep-chg-del::after { border-left: 0; padding: 0 0 0 3px; margin-left: 1px; }
+
+/* A note inside removed text: inline, muted, "reference (note text)" — never in the margin (Daniel, 2026-12-10). */
+.ProseMirror .mep-chg-note,
+.ProseMirror .mep-chg-note * {
+    float: none;
+    position: static;
+    display: inline;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+}
+
+/* A removed block: shown whole, muted, the chip "removed" as the source chip (its marks keep their colours). */
+.ProseMirror .mep-chg-removed {
+    color: var(--vscode-descriptionForeground, GrayText);
+    user-select: none;
+}
+.ProseMirror .mep-chg-removed > .mep-raw-rail {
+    float: right;
+    margin: 3px 0 0 12px;
+    pointer-events: none;
+    user-select: none;
+}
+.ProseMirror .mep-raw-chip.mep-chg-chip::before { content: "removed" / ""; }
+/* Its edge in the muted text colour, as the footnote chip's: the source chip's thinned currentColor measures 1.95:1. */
+.ProseMirror .mep-raw-chip.mep-chg-chip {
+    color: var(--vscode-descriptionForeground, GrayText);
+    border-color: var(--vscode-descriptionForeground, GrayText);
+}
+.vscode-high-contrast .ProseMirror .mep-chg-chip { border-color: var(--vscode-contrastBorder, GrayText); }
+
+/* A block whose own attributes changed, or a source block changed: framed, dotted, in the text colour. */
+.ProseMirror .mep-chg-frame {
+    outline: 1px dotted var(--vscode-editor-foreground, CanvasText);
+    outline-offset: 2px;
+}
+.vscode-high-contrast .ProseMirror .mep-chg-frame { outline-color: var(--vscode-contrastBorder, CanvasText); }

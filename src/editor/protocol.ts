@@ -355,6 +355,21 @@ export type HostMessage =
      */
     | { type: 'hoverResult'; requestId: number; html: string; range?: SourceRange }
     /**
+     * Show the changes of the page's document against `base` (1B, review
+     * mode): the earlier version, parsed by the same engine as the document
+     * (`parsedDocumentToJSON`). `label` names it, as the text diff's tab names
+     * its left side, for the note's hover (`Compared with …`). The page is
+     * read-only until it leaves (`reviewEnded`). A second `review` replaces the
+     * base and starts at change 1. Posted behind the document.
+     */
+    | { type: 'review'; base: ParsedDocumentJSON; label: string }
+    /** The earlier version could not be read or parsed: the page stays as it is and says so at the caret. */
+    | { type: 'reviewFailed'; reason: 'unreadable' }
+    /** **Hide Changes in Visual Editor** from the palette: the page leaves as its **Hide changes** does. */
+    | { type: 'reviewEnd' }
+    /** The step keys with the keyboard outside the page (its tab, its title): the next or previous change, as ↓ / ↑. */
+    | { type: 'reviewStep'; direction: 1 | -1 }
+    /**
      * The answer to every `export`. `settled`: it ran and ended — exported,
      * cancelled at the exporter pick, or failed (VS Code reported it) — and
      * the page's Export is offered again. `refused`: it named no format the
@@ -593,7 +608,13 @@ export type WebviewMessage =
      */
     | { type: 'export'; format: ExportFormatName }
     /** **Export → Export settings…**: VS Code's Settings, filtered to `markdownExtended.export`. */
-    | { type: 'exportSettings' };
+    | { type: 'exportSettings' }
+    /**
+     * The page left review mode (**Hide changes**, `reviewEnd`) — or, with
+     * `refused`, did not enter it: a source box holds text not applied, which
+     * the box keeps (`source-open`).
+     */
+    | { type: 'reviewEnded'; refused?: 'source-open' };
 
 /**
  * What the host needs to tell, before it writes an edit carrying blocks
