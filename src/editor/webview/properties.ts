@@ -142,8 +142,8 @@ export class PropertiesView implements NodeView, SourceEditor {
     private adding: { name: string; value: string; stage: 'name' | 'value' } | null = null;
     /** The rows whose typing is not in the document yet, for a save to commit. */
     private readonly dirty = new Map<string, () => void>();
-    /** What each of those rows holds, as `key: typed` — kept on the clipboard if the panel is drawn away under it. */
-    private readonly dirtyText = new Map<string, () => string>();
+    /** What each of those rows holds, as `key: typed` — kept on the clipboard if the panel is drawn away under it; `null` where it is as the document has it (typed, then deleted back). */
+    private readonly dirtyText = new Map<string, () => string | null>();
     private untrackDirty: (() => void) | null = null;
 
     constructor(private node: Node, private readonly getPos: GetPos, private readonly port: EditorPort) {
@@ -524,7 +524,7 @@ export class PropertiesView implements NodeView, SourceEditor {
                     input.value = property.text;
                     this.clean(slot);
                 }
-            }, () => `${property.key}: ${input.value}`);
+            }, () => (input.value === property.text ? null : `${property.key}: ${input.value}`));
         });
         input.addEventListener('focus', () => {
             if (!restoringFocus) {
@@ -607,7 +607,7 @@ export class PropertiesView implements NodeView, SourceEditor {
             };
             input.addEventListener('input', () => this.markDirty(slot, () => {
                 commit();
-            }, () => `${property.key}: ${input.value}`));
+            }, () => (input.value.trim() === '' ? null : `${property.key}: ${input.value}`)));
             input.addEventListener('keydown', e => {
                 if (e.key === 'Enter' && !e.isComposing) {
                     e.preventDefault();
@@ -941,7 +941,7 @@ export class PropertiesView implements NodeView, SourceEditor {
 
     /** The rows' typing that is in no document, given to the page as a closed box's (`sourceChangedOutside`). */
     private typingDrawnAway(): void {
-        const typed = [...this.dirtyText.values()].map(text => text());
+        const typed = [...this.dirtyText.values()].map(text => text()).filter((text): text is string => text !== null);
         if (this.adding !== null && (this.adding.name.trim() !== '' || this.adding.value.trim() !== '')) {
             typed.push(`${this.adding.name.trim()}: ${this.adding.value}`);
         }
@@ -959,7 +959,7 @@ export class PropertiesView implements NodeView, SourceEditor {
         });
     }
 
-    private markDirty(slot: string, commit: () => void, text?: () => string): void {
+    private markDirty(slot: string, commit: () => void, text?: () => string | null): void {
         this.dirty.set(slot, commit);
         if (text !== undefined) {
             this.dirtyText.set(slot, text);

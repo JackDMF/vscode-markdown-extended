@@ -577,6 +577,38 @@ suite('Editor read-only: the page (e2e)', () => {
         assert.strictEqual(await edits(), 0, 'nothing written');
     });
 
+    test('a properties field typed in and deleted back, and an empty new property, when the page turns read-only: nothing lost, the clipboard and the hint left alone', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(WITH_PROPERTIES, null, 'Old version');
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.waitForSelector('.mep-prop-row', { visible: true });
+        const title = '.mep-prop-row[data-key="title"] input.mep-prop-input';
+        await page.click(title);
+        await page.keyboard.press('End');
+        await page.keyboard.type('X');
+        await page.keyboard.press('Backspace');
+        assert.strictEqual(await page.$eval(title, i => (i as HTMLInputElement).value), 'Lesson');
+        await show(WITH_PROPERTIES, GIT, 'Old version');
+        await delay(200);
+        const copies = async () => (await (editor as EditorPage).posted()).filter(m => m.type === 'copyText').length;
+        assert.strictEqual(await copies(), 0, 'the clipboard left alone');
+        assert.strictEqual((await hint()).shown, false, `nothing said: ${(await hint()).text}`);
+        // A new property opened, nothing typed in it.
+        await show(WITH_PROPERTIES, null, 'Old version');
+        if (await page.$('.mep-prop-row') === null) {
+            await page.click('.mep-properties .mep-props-toggle');
+            await page.waitForSelector('.mep-prop-row', { visible: true });
+        }
+        await page.click('.mep-properties .mep-prop-add-button');
+        await page.waitForSelector('[data-slot="add:name"]', { visible: true });
+        await show(WITH_PROPERTIES, GIT, 'Old version');
+        await delay(200);
+        assert.strictEqual(await copies(), 0, 'the clipboard left alone');
+        assert.strictEqual((await hint()).shown, false, `nothing said: ${(await hint()).text}`);
+        assert.strictEqual(await edits(), 0);
+    });
+
     test('any other read-only document: "VS Code can\'t save this file", no button, its own refusal', async function () {
         this.timeout(30000);
         await open(this);
