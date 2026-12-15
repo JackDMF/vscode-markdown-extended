@@ -537,6 +537,15 @@ class MoreContainer<Id extends string> {
     }
 }
 
+/**
+ * The hover and description of a lock's note that has one of its own (the
+ * review's `Compared with …`): with the whole note in front of it while the
+ * note shows its short form (`Change 2 of 7 · Compared with …`).
+ */
+function lockNoteTitle(full: string, title: string, short: boolean): string {
+    return short ? `${full} · ${title}` : title;
+}
+
 class ToolbarView implements PluginView {
     private readonly mount: HTMLElement;
     private readonly row: HTMLElement;
@@ -978,6 +987,10 @@ class ToolbarView implements PluginView {
             const width = this.reportedWidths.get(this.row) ?? this.row.clientWidth;
             if (overflows(note) || width < (page?.shortBelow ?? 0)) {
                 text.textContent = forms.short;
+                // `2/7` alone says less than the row's words: its description and hover lead with the whole note (B1).
+                if (forms.title !== undefined && forms.short !== forms.full) {
+                    describeAs(this.row, lockNoteTitle(forms.full, forms.title, true));
+                }
             }
             if (overflows(note) || overflows(this.row)) {
                 // Cut even in its short form: the buttons' short words (`Hide`), then Export's icon, before the reason loses a letter.
@@ -1315,7 +1328,7 @@ class ToolbarView implements PluginView {
         this.tips.attach(this.lockNote, () => {
             const forms = this.rowLockForms();
             if (forms?.title !== undefined) {
-                return plainTip(forms.title);
+                return plainTip(lockNoteTitle(forms.full, forms.title, this.lockNote.textContent !== forms.full));
             }
             const full = forms?.full ?? null;
             return full === null || this.lockNote.textContent === full ? null : plainTip(full);

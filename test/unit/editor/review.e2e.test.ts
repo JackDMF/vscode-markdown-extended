@@ -629,6 +629,10 @@ suite('Editor review: the page (e2e)', () => {
             assert.deepStrictEqual(state.actions, ['[Previous Change]', '[Next Change]', hide]);
             assert.strictEqual(state.overflow, false, 'nothing outside the row');
             assert.strictEqual(state.noteCut, false, 'the note whole');
+            // The short note's description and hover lead with the whole note (B1).
+            const described = note === '2/7' ? `Change 2 of 7 · Compared with ${LABEL}` : `Compared with ${LABEL}`;
+            assert.strictEqual(state.description, described);
+            assert.strictEqual((await hoverTip(page, '.mep-row-lock'))?.text, described);
             // The page's own width: no horizontal scroll from the bars or the strip.
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scroll');
         });
