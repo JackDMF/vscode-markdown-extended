@@ -180,6 +180,7 @@ class ReviewView implements PluginView {
     private revealed = 0;
     private serial = 0;
     private frame = 0;
+    private revealFrame = 0;
 
     constructor(private readonly view: EditorView) {
         this.mount = view.dom.parentElement as HTMLElement;
@@ -220,8 +221,16 @@ class ReviewView implements PluginView {
         if (s.serial !== this.serial || s.reveal !== this.revealed) {
             this.serial = s.serial;
             this.revealed = s.reveal;
-            this.reveal(s);
             announceHint(view, statusOf(s));
+            // Measured on the next frame: entering locks the page in the same dispatch, after this view's update, and the
+            // node views drawn anew for the lock (`lockToggled`) may move what this frame would measure.
+            cancelAnimationFrame(this.revealFrame);
+            this.revealFrame = requestAnimationFrame(() => {
+                const now = reviewKey.getState(this.view.state);
+                if (now) {
+                    this.reveal(now);
+                }
+            });
         }
     }
 
@@ -230,6 +239,7 @@ class ReviewView implements PluginView {
             target.removeEventListener(type, listener, capture);
         }
         cancelAnimationFrame(this.frame);
+        cancelAnimationFrame(this.revealFrame);
         this.sizes?.disconnect();
         this.bars.destroy();
         this.mount.classList.remove(REVIEW_CLASS);
