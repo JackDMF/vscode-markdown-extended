@@ -925,22 +925,15 @@ assert.strictEqual(await page.$eval('.ProseMirror .mep-wiki-embed', el => el.clo
         await showDocument('See [the `x` here](u) now.\n', 'See');
         await clickBefore('here', 1);
         await clickBefore('x', 0);
-        // The second click's caret, waited for rather than given a fixed time: right before the code's `x`.
-        await page.waitForFunction(() => {
-            const s = document.getSelection();
-            const node = s?.focusNode;
-            if (!s || !s.isCollapsed || !node || node.nodeType !== Node.TEXT_NODE) {
-                return false;
-            }
-            const text = node.textContent ?? '';
-            if (s.focusOffset < text.length) {
-                return text[s.focusOffset] === 'x';
-            }
-            const walker = document.createTreeWalker(document.querySelector('.ProseMirror') as HTMLElement, NodeFilter.SHOW_TEXT);
-            walker.currentNode = node;
-            return walker.nextNode()?.textContent?.startsWith('x') === true;
-        }, { timeout: 2000, polling: 20 });
-        await delay(100);
+        // The second click's caret as the editor's state has it, not the browser's selection, which is there first: the
+        // caret the page reports (`caret.ts`) stands at the code, on either side of its backtick (the first click's, after `h`, is 14).
+        const caretAt = async () => (await (editor as EditorPage).posted())
+            .filter((m): m is Extract<WebviewMessage, { type: 'caret' }> => m.type === 'caret' && m.baseVersion === version).pop()?.position?.character;
+        const until = Date.now() + 3000;
+        while (![9, 10].includes(await caretAt() ?? -1)) {
+            assert.ok(Date.now() < until, `the caret never reached the code: ${await caretAt()}`);
+            await delay(20);
+        }
         await pressAlt('Enter');
         assert.deepStrictEqual(await barState(), { object: 'link', label: 'Link', verbs: ['open-link', 'edit-link', 'link-attributes', 'inline-attributes', 'remove-link'] });
         assert.strictEqual(await verbLabel('inline-attributes'), 'Attributes of Code…');
