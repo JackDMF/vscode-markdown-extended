@@ -216,6 +216,19 @@ suite('Editor review: themes, widths and contrast (e2e)', () => {
                 await delay(200);
                 await save(`${name}.png`);
 
+                // Removed words keep a space's room after their bracket before the next word (C1): "seeds [in rows] and".
+                const gap = await page.evaluate(() => {
+                    const del = document.querySelector('.ProseMirror .mep-chg-del') as HTMLElement;
+                    const next = del.nextSibling;
+                    if (next === null || next.nodeType !== Node.TEXT_NODE || !(next.textContent ?? '').startsWith('and')) {
+                        return { gap: -1, next: next?.textContent ?? null };
+                    }
+                    const range = document.createRange();
+                    range.setStart(next, 0);
+                    range.setEnd(next, 1);
+                    return { gap: range.getBoundingClientRect().left - del.getBoundingClientRect().right, next: next.textContent };
+                });
+                assert.ok(gap.gap >= 3, `a space after the removed words: ${JSON.stringify(gap)}`);
                 // The row: its note, Hide's words, the arrows.
                 take('row: note', await seen(page, '.mep-row-lock-text', 'color'), 4.5);
                 take('row: Hide changes', await seen(page, '[data-lock-action="hide-changes"] .mep-row-action-label', 'color'), 4.5);
