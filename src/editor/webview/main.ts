@@ -1642,7 +1642,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
         }
         // Under a review its changes were found again: the count in the row follows.
         refreshLock();
-        const boxSaid = sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping));
+        const boxSaid = sayClosedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping), locking && readOnly !== undefined);
         settleParsedSourceBoxes(shown, change => reopenBox(shown, change, before, boxesAt.get(change.editor), resync.mapping),
             editor => parsedRun(before, boxesAt.get(editor), resync.mapping));
         // What the boxes left open stand on, the host holds now: a save from one has landed.
@@ -1749,7 +1749,7 @@ function keepGoneOn(): void {
  * #54); a neutral word where nothing was changed. A box that had the
  * focus gives it to its block, selected, so the keyboard is still in the page.
  */
-function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean): boolean {
+function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedOutside) => boolean, becameReadOnly = false): boolean {
     // A block drawn anew but not changed keeps its box: nothing to say for it.
     const closed = closedByChange.splice(0).filter(change => !reopen(change));
     if (closed.length === 0) {
@@ -1775,11 +1775,13 @@ function sayClosedSourceBoxes(shown: EditorView, reopen: (change: SourceChangedO
     const said = typed[0] ?? closed.find(c => c.changed) ?? closed[0];
     const pos = said.pos();
     const near = pos === undefined ? undefined : shown.nodeDOM(pos);
+    // The page locked by this document (`becameReadOnly`): that is why the box closed, whatever else changed (A1).
+    const why = becameReadOnly ? 'the file became read-only' : `the ${said.what} changed outside the editor`;
     showHint(shown, said.typed !== null
-        ? `Not applied — the ${said.what} changed outside the editor. Your text is on the clipboard.`
+        ? `Not applied — ${why}. Your text is on the clipboard.`
         : said.changed
-            ? `Not applied — the ${said.what} changed outside the editor.`
-            : `Source closed — the ${said.what} changed outside the editor.`,
+            ? `Not applied — ${why}.`
+            : `Source closed — ${why}.`,
     said.changed ? 'refusal' : 'neutral', near instanceof Element ? near : undefined);
     return true;
 }

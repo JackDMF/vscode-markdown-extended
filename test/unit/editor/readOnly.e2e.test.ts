@@ -542,7 +542,38 @@ suite('Editor read-only: the page (e2e)', () => {
         assert.strictEqual(await page.$('.mep-raw-editor'), null, 'no box on a locked page');
         const copied = (await (editor as EditorPage).posted()).filter(m => m.type === 'copyText').map(m => (m as { text: string }).text);
         assert.ok(copied.some(t => t.includes('typed')), `the typing on the clipboard: ${JSON.stringify(copied)}`);
-        assert.match((await hint()).text, /Your text is on the clipboard/);
+        assert.strictEqual((await hint()).text, 'Not applied — the file became read-only. Your text is on the clipboard.', 'said why: the lock, not a change outside (A1)');
+        assert.strictEqual(await edits(), 0, 'nothing written');
+    });
+
+    test('a source box without typing when the page turns read-only: closed, and said why', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(READ_ONLY_DOC, null, 'Old version');
+        const raw = await pointAt(page, 'raw block', 1);
+        await page.mouse.click(raw.x, raw.y, { clickCount: 2 });
+        await page.waitForSelector('.mep-raw-editor', { timeout: 3000 });
+        await show(READ_ONLY_DOC, GIT, 'Old version');
+        await delay(200);
+        assert.strictEqual(await page.$('.mep-raw-editor'), null, 'no box on a locked page');
+        assert.strictEqual((await hint()).text, 'Source closed — the file became read-only.');
+        assert.strictEqual((await (editor as EditorPage).posted()).filter(m => m.type === 'copyText').length, 0, 'the clipboard left alone');
+    });
+
+    test('a properties field holding typed text when the page turns read-only: its typing on the clipboard and said, nothing written', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(WITH_PROPERTIES, null, 'Old version');
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.waitForSelector('.mep-prop-row', { visible: true });
+        await page.click('.mep-prop-row[data-key="title"] input.mep-prop-input');
+        await page.keyboard.press('End');
+        await page.keyboard.type(' typed');
+        await show(WITH_PROPERTIES, GIT, 'Old version');
+        await delay(200);
+        const copied = (await (editor as EditorPage).posted()).filter(m => m.type === 'copyText').map(m => (m as { text: string }).text);
+        assert.deepStrictEqual(copied, ['title: Lesson typed'], 'the field\'s typing, named by its property');
+        assert.strictEqual((await hint()).text, 'Not applied — the file became read-only. Your text is on the clipboard.');
         assert.strictEqual(await edits(), 0, 'nothing written');
     });
 
