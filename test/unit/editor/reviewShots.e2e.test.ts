@@ -226,7 +226,13 @@ suite('Editor review: themes, widths and contrast (e2e)', () => {
                     const range = document.createRange();
                     range.setStart(next, 0);
                     range.setEnd(next, 1);
-                    return { gap: range.getBoundingClientRect().left - del.getBoundingClientRect().right, next: next.textContent };
+                    const word = range.getBoundingClientRect();
+                    // The removed words may break over lines themselves: their last line's box is the one the next word follows.
+                    const lines = del.getClientRects();
+                    const box = lines[lines.length - 1];
+                    // The next word wrapped to the next line: the room is the bracket's margin alone.
+                    const wrapped = word.top >= box.bottom - 2;
+                    return { gap: wrapped ? parseFloat(getComputedStyle(del).marginRight) : word.left - box.right, next: next.textContent, wrapped };
                 });
                 assert.ok(gap.gap >= 3, `a space after the removed words: ${JSON.stringify(gap)}`);
                 // The row: its note, Hide's words, the arrows.
