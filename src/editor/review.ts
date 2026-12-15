@@ -52,6 +52,11 @@ export function reviewKeys(mac: boolean): { next: string; previous: string } {
     return { next: `${alt}+F5`, previous: `Shift+${alt}+F5` };
 }
 
+/** The note where the two sides hold the same text (Q1). */
+export const NO_CHANGES = 'No changes';
+/** The note where only spaces or line breaks differ. */
+export const NO_VISIBLE_CHANGES = 'No visible changes';
+
 /** The note: where the reader is among the changes, or why there are none to step through. */
 function noteOf(review: ReviewSummary): { full: string; short: string; title: string } {
     if (review.count > 0) {
@@ -59,9 +64,9 @@ function noteOf(review: ReviewSummary): { full: string; short: string; title: st
         return { full: `Change ${at} of ${review.count}`, short: `${at}/${review.count}`, title: `Compared with ${review.label}` };
     }
     if (review.invisibleOnly) {
-        return { full: 'No visible changes', short: 'No visible changes', title: 'Only spaces or line breaks differ — the text diff shows them' };
+        return { full: NO_VISIBLE_CHANGES, short: NO_VISIBLE_CHANGES, title: 'Only spaces or line breaks differ — the text diff shows them' };
     }
-    return { full: 'No changes', short: 'No changes', title: 'Both sides hold the same text' };
+    return { full: NO_CHANGES, short: NO_CHANGES, title: 'Both sides hold the same text' };
 }
 
 /**

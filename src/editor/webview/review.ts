@@ -29,6 +29,7 @@
 import { EditorState, Plugin, PluginView } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { Change, Changes, changeTitle } from '../changes';
+import { NO_CHANGES, NO_VISIBLE_CHANGES } from '../review';
 import { plainTip } from '../tips';
 import { BAR_TITLE, ChangeBars } from './changeBars';
 import { rowCeiling } from './clearance';
@@ -60,7 +61,7 @@ export function statusOf(s: ReviewState): string {
     const count = s.changes.list.length;
     const change = s.changes.list[s.current];
     if (change === undefined) {
-        return s.changes.identical ? 'No changes' : s.changes.invisibleOnly ? 'No visible changes' : 'No changes';
+        return s.changes.invisibleOnly ? NO_VISIBLE_CHANGES : NO_CHANGES;
     }
     return `Change ${s.current + 1} of ${count}: ${changeWords(change)}`;
 }
