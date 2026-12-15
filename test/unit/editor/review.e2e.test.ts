@@ -337,6 +337,46 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual(drawn.removedEm, drawn.liveEm);
     });
 
+    test('removed words keep a space\'s room where the earlier text had a space: before punctuation none after, mid-sentence on both sides, at a start none before', async function () {
+        this.timeout(30000);
+        await open(this);
+        const doc = (...paragraphs: string[]) => ['# Gaps', ...paragraphs, ''].join('\n\n');
+        await show(doc('Check the leaves.', 'Sow the seeds and wait.', 'Three is bold.', 'open the gate.'), undefined, 'Gaps');
+        await review(doc('Check the leaves on the left side.', 'Sow the seeds in rows and wait.', 'Three is plain.', 'Now open the gate.'));
+        const gaps = await page.evaluate(() => Array.from(document.querySelectorAll('.ProseMirror .mep-chg-del')).map(del => {
+            const block = del.closest('p') as HTMLElement;
+            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            let before: number | null = null;
+            let after: number | null = null;
+            const lines = del.getClientRects();
+            // The nearest visible character on each side of the bracket.
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                if (del.contains(n)) {
+                    continue;
+                }
+                const isBefore = (del.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+                const text = n.textContent ?? '';
+                for (let i = 0; i < text.length; i++) {
+                    if (text[i].trim() === '') {
+                        continue;
+                    }
+                    const range = document.createRange();
+                    range.setStart(n, i);
+                    range.setEnd(n, i + 1);
+                    const r = range.getBoundingClientRect();
+                    if (isBefore) {
+                        before = lines[0].left - r.right;
+                    } else if (after === null) {
+                        after = r.left - lines[lines.length - 1].right;
+                    }
+                }
+            }
+            const room = (px: number | null) => (px === null ? 'edge' : px < 1.5 ? 'none' : px <= 7 ? 'space' : `${px} px`);
+            return `${room(before)} [${del.textContent}] ${room(after)}`;
+        }));
+        assert.deepStrictEqual(gaps, ['space [on the left side] none', 'space [in rows] space', 'space [plain] space', 'edge [Now] space']);
+    });
+
     test('↑ ↓, Alt+F5 and Shift+Alt+F5 step round, the caret where it was, each step said; focus stays on ↓; the host\'s reviewStep steps', async function () {
         this.timeout(30000);
         await reviewing(this);

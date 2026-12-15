@@ -26,6 +26,7 @@
  * screen, and said. Esc does not leave (D3.4).
  */
 
+import type { Node } from 'prosemirror-model';
 import { EditorState, Plugin, PluginView } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { Change, Changes, changeTitle } from '../changes';
@@ -72,6 +73,41 @@ function isBlockRange(state: EditorState, from: number, to: number): boolean {
     return node !== null && !node.isInline && from + node.nodeSize === to;
 }
 
+/** Whether the character of `doc` from `pos` is a space; `false` at a node's edge and past the document. */
+function spaceAt(doc: Node, pos: number): boolean {
+    return pos >= 0 && pos < doc.content.size && /^\s$/.test(doc.textBetween(pos, pos + 1));
+}
+
+/**
+ * Removed words without the spaces at their ends, and the sides of their
+ * bracket that keep a space's room instead: where the earlier version had a
+ * space there and the text at `change.from` has none — `leaves [on the left
+ * side].`, `seeds [in rows] and`. Words replaced always stand apart from the
+ * new ones after them. Spaces alone are drawn as they are.
+ */
+export function removedGaps(base: Node, doc: Node, change: Change): { from: number; to: number; before: boolean; after: boolean } {
+    const removed = change.removed as { from: number; to: number };
+    let { from, to } = removed;
+    while (from < to && spaceAt(base, from)) {
+        from++;
+    }
+    while (to > from && spaceAt(base, to - 1)) {
+        to--;
+    }
+    if (from === to) {
+        return { from: removed.from, to: removed.to, before: false, after: false };
+    }
+    const $at = doc.resolve(change.from);
+    const first = $at.parentOffset === 0;
+    const last = $at.parentOffset === $at.parent.content.size;
+    return {
+        from,
+        to,
+        before: !first && spaceAt(base, from - 1) && !spaceAt(doc, change.from - 1),
+        after: !last && (change.kind === 'replaced' || spaceAt(base, to)) && !spaceAt(doc, change.from),
+    };
+}
+
 const decorationsOf = new WeakMap<Changes, DecorationSet>();
 
 /** The marks of the review's changes, made once per set of changes (a step changes none of them). */
@@ -87,6 +123,7 @@ function decorations(state: EditorState, s: ReviewState, host: ReviewHost): Deco
         const removed = change.removed;
         if (removed !== undefined) {
             const title = changeTitle(change, 'removed');
+            const gaps = removed.block ? { ...removed, before: false, after: false } : removedGaps(s.base, state.doc, change);
             const make = removed.block
                 ? () => {
                     const node = s.base.nodeAt(removed.from);
@@ -94,14 +131,20 @@ function decorations(state: EditorState, s: ReviewState, host: ReviewHost): Deco
                     el.dataset.chgRemoved = index;
                     return mark(el, index, title);
                 }
-                : () => mark(removedInline(s.base, removed.from, removed.to, host.imageAddress), index, title);
+                : () => {
+                    const el = removedInline(s.base, gaps.from, gaps.to, host.imageAddress);
+                    el.classList.toggle('mep-chg-gap-before', gaps.before);
+                    el.classList.toggle('mep-chg-gap-after', gaps.after);
+                    return mark(el, index, title);
+                };
             out.push(Decoration.widget(change.from, make, {
                 side: -1,
                 marks: [],
                 ignoreSelection: true,
                 // The index in the key: after a document from outside the same removed piece may be another change's
                 // number, and a widget kept by its key would keep the old one (`data-chg`, its bar, the step to it).
-                key: `chg:${s.serial}:${index}:${removed.block ? 'b' : 'i'}:${removed.from}:${removed.to}`,
+                // The gaps too: they follow the text beside the piece.
+                key: `chg:${s.serial}:${index}:${removed.block ? 'b' : 'i'}:${removed.from}:${removed.to}:${gaps.before ? 1 : 0}${gaps.after ? 1 : 0}`,
             }));
         }
         if (change.from === change.to) {

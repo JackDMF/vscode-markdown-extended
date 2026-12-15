@@ -2562,9 +2562,10 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
     color: var(--vscode-descriptionForeground, GrayText);
     text-decoration: none;
     user-select: none;
-    /* Standing where a space of the text was taken with it: a space's room after the bracket, as the mock-up shows (C1). */
-    margin-inline-end: 0.3em;
 }
+/* A space's room on the side where the earlier text had a space the text has not (`removedGaps`): `leaves [on the left side].`, `seeds [in rows] and`. */
+.ProseMirror .mep-chg-gap-before { margin-inline-start: 0.3em; }
+.ProseMirror .mep-chg-gap-after { margin-inline-end: 0.3em; }
 /* The bracket is drawn (borders), not typed: a word joiner keeps it on the line of the first and last word. */
 .ProseMirror .mep-chg-del::before,
 .ProseMirror .mep-chg-del::after {
