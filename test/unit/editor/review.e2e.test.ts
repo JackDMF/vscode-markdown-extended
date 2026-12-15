@@ -476,6 +476,27 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual((await edits()).length, 1);
     });
 
+    test('reviewEnd with nothing shown is answered; a review waiting for the first document is dropped by it', async function () {
+        this.timeout(30000);
+        await open(this);
+        await review();
+        await (editor as EditorPage).send({ type: 'reviewEnd' });
+        await delay(100);
+        assert.deepStrictEqual(await ofType('reviewEnded'), [{ type: 'reviewEnded' }], 'answered before any document');
+        await show();
+        assert.strictEqual((await row()).note, null, 'the waiting review not entered');
+        assert.strictEqual(await page.$('.mep-chg-ins'), null);
+        await (editor as EditorPage).send({ type: 'reviewEnd' });
+        await delay(100);
+        assert.strictEqual((await ofType('reviewEnded')).length, 2, 'answered again, with the page editing');
+        // A review sent before the document still comes once it is shown (a page of its own).
+        await closeEditorPage(this, editor);
+        await open(this);
+        await review();
+        await show();
+        assert.strictEqual((await row()).note, 'Change 1 of 7');
+    });
+
     test('a source box holding text not applied refuses the review under its block: the box and its text kept, reviewEnded { refused }', async function () {
         this.timeout(30000);
         await open(this);

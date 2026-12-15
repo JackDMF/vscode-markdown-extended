@@ -1510,15 +1510,16 @@ function startReview(msg: Extract<HostMessage, { type: 'review' }>): void {
  * Leave the review (**Hide changes**, the palette's `reviewEnd`): the marks
  * gone, the tools back where the document is writable, the caret at the
  * start of the change the reader was at — a removed one's place — and the
- * keyboard in the text (D3.9). `tell`: the host hears `reviewEnded`.
+ * keyboard in the text (D3.9). `tell`: the host hears `reviewEnded`. Whether
+ * there was a review to leave.
  */
-function endReview(tell: boolean): void {
+function endReview(tell: boolean): boolean {
     if (!view) {
-        return;
+        return false;
     }
     const s = reviewKey.getState(view.state);
     if (!s) {
-        return;
+        return false;
     }
     const change = s.changes.list[s.current];
     const tr = view.state.tr.setMeta(reviewKey, { kind: 'end' }).setMeta('addToHistory', false);
@@ -1530,6 +1531,7 @@ function endReview(tell: boolean): void {
     if (tell) {
         post({ type: 'reviewEnded' });
     }
+    return true;
 }
 
 /** A page that has just become locked says so once, in its live region: "Read-only, version from git". */
@@ -2192,7 +2194,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             }
             break;
         case 'reviewEnd':
-            endReview(true);
+            // Answered whatever the page shows: a review still waiting for its document is dropped, and one never shown is over too.
+            reviewWaiting = undefined;
+            if (!endReview(true)) {
+                post({ type: 'reviewEnded' });
+            }
             break;
         case 'reviewStep':
             if (view) {
