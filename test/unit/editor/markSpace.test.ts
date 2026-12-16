@@ -476,6 +476,45 @@ suite('Editor mark space: two lines joined at _x_ and __x__ (#234)', () => {
         }
     });
 
+    test('every selection across a table and the paragraphs around it, deleted: never refused but within one line, and saved as shown', () => {
+        const host = hostEngine();
+        const shown = (doc: Node) => {
+            const out: string[] = [];
+            doc.descendants(node => {
+                out.push(...[...(node.text ?? '')].filter(ch => /\S/.test(ch)).map(ch => `${ch}[${node.marks.map(m => m.type.name + String(m.attrs.markup ?? '')).sort().join('+')}]`));
+            });
+            return out.join(' ');
+        };
+        let deletions = 0;
+        for (const source of [
+            'Vor da\n\n| aa | bb |\n| - | - |\n| eins | zwei |\n| drei | vier |\n\nNach da\n',
+            'Vor _da_ x\n\n| a _b_ c | bb |\n| - | - |\n| eins | a __zw__ ei |\n| d *re* i | vier _ch_ x |\n\nNach __da__ y\n',
+        ]) {
+            const definition = currentInlineDefinition();
+            const state = EditorState.create({ doc: parseDocument(attrsEngineFor(definition), source, {}, definition).doc, plugins: editorPlugins() });
+            const places: number[] = [];
+            for (let pos = 0; pos <= state.doc.content.size; pos++) {
+                if (state.doc.resolve(pos).parent.inlineContent) {
+                    places.push(pos);
+                }
+            }
+            for (const from of places) {
+                for (const to of places.filter(pos => pos > from)) {
+                    const selected = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+                    const what = `${state.doc.textBetween(from, to, '|')} in ${source}`;
+                    const { state: next, transactions } = selected.applyTransaction(selected.tr.deleteSelection());
+                    if (transactions.length === 0) {
+                        assert.ok(source.includes('_') && selected.selection.$from.sameParent(selected.selection.$to), `refused: ${what}`);
+                        continue;
+                    }
+                    assert.strictEqual(shown(parseDocument(host, write(next.doc), {}).doc), shown(next.doc), what);
+                    deletions++;
+                }
+            }
+        }
+        assert.ok(deletions > 2000, String(deletions));
+    });
+
     test('text pasted over the line\'s end is no join: refused where a letter of it stands against the mark', () => {
         const state = at('Ein Wort\n\n_check_ hier.\n', 'check');
         const { head } = state.selection;

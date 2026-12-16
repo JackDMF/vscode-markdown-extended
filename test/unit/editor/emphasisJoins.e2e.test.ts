@@ -204,6 +204,22 @@ suite('Editor emphasis: joined lines and text from outside (e2e)', () => {
         assert.ok((await save()).includes('| ei _check_ da |'));
     });
 
+    test('text dragged over from a paragraph into a table\'s header, deleted: no refusal', async function () {
+        await open(this, 'Vor da\n\n| aa | bb |\n| - | - |\n| eins | zwei |\n| drei | vier |\n');
+        const from = await pointAt(page, 'Vor', 2);
+        const to = await pointAt(page, 'aa', 1);
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        await page.mouse.move(to.x, to.y, { steps: 8 });
+        await page.mouse.up();
+        await delay(100);
+        await page.keyboard.press('Backspace');
+        await delay(50);
+        assert.strictEqual(await hint(), '');
+        const saved = await save();
+        assert.ok(saved.startsWith('Vo') && !saved.includes('da') && saved.includes('| drei | vier |'), saved);
+    });
+
     const SOURCE = 'Ein Wort _check_ hier.\n';
 
     for (const [html, saved] of [
