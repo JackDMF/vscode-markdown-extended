@@ -909,6 +909,32 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         }
     });
 
+    test('an edit after which an address written behind an escape would read a sidebar in is refused', () => {
+        const source = 'SC++http://e.com/$x$ here.\n';
+        const state = read(source);
+        assert.deepStrictEqual(sidebarsIn(source), ['left_sidebar']);
+        assert.strictEqual(noteRefusal(typeAtEnd(state)), null, 'typed elsewhere');
+        const tr = state.tr.insertText(']', posOf(state.doc, 'SC') + 2);
+        assert.strictEqual(noteRefusal(tr), SIDEBAR_GLUED_URL);
+        assert.ok(state.apply(tr).doc === state.doc, 'the filter refuses it');
+    });
+
+    test('a line whose character reference the editor would write out is refused with that cause', () => {
+        // `1\+\+http…`: the escape ends the text before the scheme, and the address once written out reads the sidebar in.
+        for (const [source, before, after] of [
+            ['See 1++h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
+        ] as [string, string[], string[]][]) {
+            const state = read(source);
+            assert.deepStrictEqual(sidebarsIn(source), before, source);
+            const tr = typeAtEnd(state);
+            assert.strictEqual(noteRefusal(tr), SIDEBAR_REWRITTEN_REFERENCE, source);
+            assert.ok(state.apply(tr).doc === state.doc, `${source}: the filter refuses it`);
+            // What it prevents: written anyway, the sidebar is gone or one is made.
+            assert.deepStrictEqual(sidebarsIn(serializeDocument({ doc: tr.doc.type.create(null, topChildren(tr.doc).map(n => touched(n))), eol: '\n', tail: '' }, { defaultWrap: 90 })), after, `${source}: the change`);
+            assert.strictEqual(markRefusal(select(state, 'x'), editorSchema.marks.strong, '**'), SIDEBAR_REWRITTEN_REFERENCE, `${source}: bold is disabled with it`);
+        }
+    });
+
     test('a link the save could only write bare so that it reads otherwise is written <url>: the line stays editable', () => {
         // The `.` once written out would take the address apart, and its `$x$` would read as a sidebar.
         const source = 'x&#46;http://e.com/$x$\n';
@@ -988,11 +1014,44 @@ suite('Editor notes: what the save writes again is what is read back', () => {
         }
     });
 
+    // The other textblock holds an address behind an escape (`1\+\+http…`) that, written out, takes the sidebar after it in.
+    const rewritten: [string, string, string[], string[]][] = [
+        ['a list, a sidebar lost', '- edit me\n- See 1++h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
+        ['a quote, a sidebar lost', '> edit me\n>\n> See 1++h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
+        ['a table, a sidebar lost', '| a | b |\n| - | - |\n| edit me | See 1++h&#116;tp://e.com/$x$ here. |\n', ['left_sidebar'], []],
+    ];
+
+    test('an edit is refused where the save would write another item, paragraph or cell of its block so that it reads otherwise', () => {
+        for (const [label, source, before, after] of rewritten) {
+            const state = read(source);
+            assert.deepStrictEqual(sidebarsIn(source), before, label);
+            const tr = state.tr.insertText('Z', posOf(state.doc, 'edit'));
+            const other = textblockOf(state.doc, 'e.com');
+            assert.deepStrictEqual(noteRefusal(tr), sidebarRewrittenBeside(other.block, other.textblock, true), label);
+            assert.ok(state.apply(tr).doc === state.doc, `${label}: the filter refuses it`);
+            // What it prevents: the fidelity plugin clears the block's `src`, and the save writes the other textblock out.
+            const unfiltered = EditorState.create({ doc: state.doc, plugins: [fidelityPlugin()] }).apply(tr);
+            assert.deepStrictEqual(sidebarsIn(text(unfiltered)), after, `${label}: the change`);
+        }
+    });
+
     test('the refusal beside an edit names the block and the textblock, and the reference only where that textblock spells one', () => {
-        const state = read('| a | b |\n| - | - |\n| edit me | See $x$ here. |\n');
-        const { textblock, block } = textblockOf(state.doc, 'See');
-        assert.strictEqual(saidText(sidebarRewrittenBeside(block, textblock, true)), `This table can't be changed here: row 1 of it wouldn't keep its sidebar — it spells a character as &#…;. Fix row 1 once with "Show in text editor".`);
-        assert.strictEqual(saidText(sidebarRewrittenBeside(block, textblock, false)), `This table can't be changed here: row 1 of it wouldn't keep its sidebar. Fix row 1 once with "Show in text editor".`);
+        const state = read('| a | b |\n| - | - |\n| edit me | See 1++h&#116;tp://e.com/$x$ here. |\n');
+        const reason = saidText(noteRefusal(state.tr.insertText('Z', posOf(state.doc, 'edit'))) ?? 'none');
+        assert.strictEqual(reason, `This table can't be changed here: row 1 of it wouldn't keep its sidebar — it spells a character as &#…;. Fix row 1 once with "Show in text editor".`);
+        // `&amp;` stands in the first item; the second reads otherwise for another cause (`\/` written out as `/`).
+        const source = '- Tom &amp; Jerry\n- See 1++http:\\/\\/e.com/$x$ here.\n';
+        assert.deepStrictEqual(sidebarsIn(source), ['left_sidebar']);
+        const list = read(source);
+        assert.strictEqual(noteRefusal(list.tr.insertText('Z', posOf(list.doc, 'here'))), SIDEBAR_REWRITTEN, 'its own text holds no reference');
+        const other = textblockOf(list.doc, 'e.com');
+        assert.deepStrictEqual(noteRefusal(list.tr.insertText('Z', posOf(list.doc, 'Tom'))), sidebarRewrittenBeside(other.block, other.textblock, false), 'beside it, neither');
+    });
+
+    test('a line whose source an earlier edit has cleared is refused without naming a cause it can no longer see', () => {
+        const state = read('See 1++h&#116;tp://e.com/$x$ here.\n');
+        const cleared = EditorState.create({ doc: state.doc.type.create(null, topChildren(state.doc).map(n => touched(n))), plugins: editorPlugins() });
+        assert.strictEqual(noteRefusal(cleared.tr.insertText('Z', posOf(cleared.doc, 'here'))), SIDEBAR_REWRITTEN);
     });
 
     test('a heading and a cell are read as their own writers write them, each marker followed through their last touches', () => {
@@ -1035,6 +1094,8 @@ suite('Editor notes: what the save writes again is what is read back', () => {
 
 suite('Editor notes: the check reads the plan the fidelity plugin applies', () => {
     const SPELLED = 'See h&#116;tp://e.com/$x$ here';
+    /** Behind an escape, where the address written out takes the sidebar in. */
+    const LOST = 'See 1++h&#116;tp://e.com/$x$ here';
     const read = (source: string) => EditorState.create({ doc: parseDocument(hostEngine(), source, {}).doc, plugins: editorPlugins() });
     /** A drag-copy of the whole top-level block at `from`, dropped at `at`: its slice carries the same node object. */
     const copyBlock = (state: EditorState, from: number, at: number) => {
@@ -1042,6 +1103,23 @@ suite('Editor notes: the check reads the plan the fidelity plugin applies', () =
         assert.ok(slice.content.firstChild === state.doc.nodeAt(from));
         return state.tr.replaceRange(at, at, slice);
     };
+
+    test('a copy of a heading carrying an id is written without it, by rule, and refused where it would then lose its sidebar', () => {
+        const source = `## ${LOST} {#t}\n\nEnd.\n`;
+        const state = read(source);
+        const tr = copyBlock(state, 0, state.doc.content.size);
+        assert.strictEqual(noteRefusal(tr), SIDEBAR_REWRITTEN_REFERENCE);
+        assert.strictEqual(state.applyTransaction(tr).transactions.length, 0, 'the filter drops it');
+    });
+
+    test('a copy dropped before its original is the copy: refused for the copy, and the original is not rewritten', () => {
+        const source = `Intro.\n\n## ${LOST} {#t}\n\nBody.\n`;
+        const state = read(source);
+        const tr = copyBlock(state, state.doc.child(0).nodeSize, 0);
+        assert.strictEqual(noteRefusal(tr), SIDEBAR_REWRITTEN_REFERENCE);
+        // The plan rewrites the copy at the start, and not the original.
+        assert.deepStrictEqual(writtenEdit(tr).rewritten.map(b => [b.offset, b.copyOf]), [[0, state.doc.child(0).nodeSize]]);
+    });
 
     test('a copy of a heading carrying an id is written without it, by rule, and keeps its sidebar', () => {
         const source = `## ${SPELLED} {#t}\n\nEnd.\n`;
