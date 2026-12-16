@@ -1,11 +1,12 @@
 import * as assert from 'assert';
+import * as childProcess from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { InsertBlockResult, VisualEditorApi } from '../../../src/editor/host/activeEditor';
 import { buildEditorEngine } from '../../../src/editor/host/engineHost';
-import { baseLabel, diffTabFor, readBase, reviewColumn, showChanges } from '../../../src/editor/host/review';
+import { GitApiView, GitChangeView, baseLabel, diffTabFor, gitApi, isWorkingTreeBase, stagedIn, readBase, reviewColumn, showChanges } from '../../../src/editor/host/review';
 import { VisualEditorSession } from '../../../src/editor/host/session';
 import { TabGroupsView, VISUAL_EDITOR_VIEW_TYPE, visualEditorColumns } from '../../../src/editor/host/viewType';
 import type { HostMessage, WebviewMessage } from '../../../src/editor/protocol';
@@ -58,6 +59,12 @@ suite('Editor review entry: the diff a command is run for', () => {
     });
 });
 
+/** The git extension's API as far as the label reads it: one repository, `staged` its index changes. */
+function fakeGit(staged: Partial<GitChangeView & { uri: vscode.Uri }>[], root = '/garden'): GitApiView {
+    const changes = staged.map(c => ({ uri: c.uri as vscode.Uri, originalUri: c.originalUri, renameUri: c.renameUri }));
+    return { getRepository: uri => (uri.path.startsWith(`${root}/`) ? { state: { indexChanges: changes } } : null) };
+}
+
 suite('Editor review entry: the earlier version', () => {
     test('a version from git by its file and ref, a commit by 8 of its hash', () => {
         const hash = '0123456789abcdef0123456789abcdef01234567';
@@ -69,6 +76,19 @@ suite('Editor review entry: the earlier version', () => {
         }
         assert.strictEqual(baseLabel(git('HEAD', '/c:/Garden/My lesson.md'), 'x'), 'My lesson.md (HEAD)', 'a Windows path');
         assert.strictEqual(baseLabel(vscode.Uri.from({ scheme: 'git', path: '/garden/lesson.md', query: 'odd' }), 'x'), 'lesson.md', 'a query that is not the git extension\'s');
+    });
+
+    test('the working tree\'s base: HEAD while nothing of the file is staged, the index when something is, the index when that is not known', () => {
+        assert.strictEqual(baseLabel(git('~'), 'x', false), 'lesson.md (HEAD)');
+        assert.strictEqual(baseLabel(git('~'), 'x', true), 'lesson.md (Index)');
+        assert.strictEqual(baseLabel(git('~'), 'x', undefined), 'lesson.md (Index)', 'the index is the text compared, staged or not');
+        // Other refs do not look at it.
+        assert.strictEqual(baseLabel(git('HEAD'), 'x', true), 'lesson.md (HEAD)');
+        assert.strictEqual(baseLabel(git(''), 'x', false), 'lesson.md (Index)', 'a staged diff\'s right side is the index');
+        assert.strictEqual(baseLabel(git('main'), 'x', false), 'lesson.md (main)');
+        assert.strictEqual(baseLabel(FILE.with({ scheme: 'showModifications' }), 'x', false), 'Saved version');
+        assert.strictEqual(baseLabel(OTHER, 'other.md ↔ lesson.md', false), 'other.md');
+        assert.deepStrictEqual([git('~'), git(''), git('HEAD'), OTHER].map(isWorkingTreeBase), [true, false, false, false]);
     });
 
     test('Compare with Saved is the saved version; any other the left part of the tab\'s label, or the label', () => {
@@ -297,6 +317,97 @@ suite('Editor review entry: in the real editor', () => {
             session.dispose();
             page.dispose();
             rebuilt.dispose();
+        }
+    });
+});
+
+suite('Editor review entry: is the file staged', () => {
+    test('nothing staged, this file staged, another file staged', () => {
+        assert.strictEqual(stagedIn(fakeGit([]), FILE), false);
+        assert.strictEqual(stagedIn(fakeGit([{ uri: FILE }]), FILE), true);
+        assert.strictEqual(stagedIn(fakeGit([{ uri: OTHER }]), FILE), false);
+    });
+
+    test('a file renamed in the index, by either name; an added one', () => {
+        const moved = vscode.Uri.file('/garden/moved.md');
+        assert.strictEqual(stagedIn(fakeGit([{ uri: moved, originalUri: FILE, renameUri: moved }]), moved), true, 'new name');
+        assert.strictEqual(stagedIn(fakeGit([{ uri: moved, originalUri: FILE, renameUri: moved }]), FILE), true, 'old name');
+        assert.strictEqual(stagedIn(fakeGit([{ uri: FILE, originalUri: FILE }]), FILE), true, 'added');
+        assert.strictEqual(stagedIn(fakeGit([{ uri: moved, originalUri: OTHER }]), FILE), false);
+    });
+
+    test('no extension, no repository for the file, one that throws: not known', () => {
+        assert.strictEqual(stagedIn(undefined, FILE), undefined);
+        assert.strictEqual(stagedIn(fakeGit([{ uri: FILE }], '/elsewhere'), FILE), undefined, 'not scanned, or not in one');
+        assert.strictEqual(stagedIn({ getRepository: () => { throw new Error('Git model not found'); } }, FILE), undefined);
+        assert.strictEqual(stagedIn({ getRepository: () => ({ state: undefined as never }) }, FILE), undefined, 'no state yet');
+    });
+
+    test('paths: case where the file system has none, a link in the way, a submodule\'s own repository', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mep-staged-'));
+        try {
+            fs.mkdirSync(path.join(dir, 'Real'));
+            fs.writeFileSync(path.join(dir, 'Real', 'Lesson.md'), 'x');
+            fs.symlinkSync(path.join(dir, 'Real'), path.join(dir, 'link'));
+            const real = vscode.Uri.file(path.join(dir, 'Real', 'Lesson.md'));
+            const viaLink = vscode.Uri.file(path.join(dir, 'link', 'Lesson.md'));
+            const root = real.path.slice(0, real.path.lastIndexOf('/Real'));
+            // The repository names the real path, the workspace folder the link.
+            const api = (files: vscode.Uri[]): GitApiView => ({ getRepository: () => ({ state: { indexChanges: files.map(uri => ({ uri })) } }) });
+            assert.strictEqual(stagedIn(api([real]), viaLink), true, 'symlinked workspace folder');
+            assert.strictEqual(stagedIn(api([viaLink]), real), true);
+            if (process.platform !== 'linux') {
+                assert.strictEqual(stagedIn(api([vscode.Uri.file(real.fsPath.toUpperCase())]), real), true, 'a case-insensitive file system');
+            }
+            // Two repositories (multi-root, a submodule): the one `getRepository` returns for the file decides.
+            const inner = { state: { indexChanges: [{ uri: real }] } };
+            const outer = { state: { indexChanges: [] as GitChangeView[] } };
+            const both: GitApiView = { getRepository: uri => (uri.path.startsWith(`${root}/Real/`) ? inner : outer) };
+            assert.strictEqual(stagedIn(both, real), true);
+            assert.strictEqual(stagedIn(both, vscode.Uri.file(`${root}/Other/b.md`)), false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('the API: the git extension of this host, or none at all, without a long wait', async function () {
+        this.timeout(10000);
+        const started = Date.now();
+        const api = await gitApi(300);
+        assert.ok(Date.now() - started < 3000);
+        assert.ok(api === undefined || typeof api.getRepository === 'function');
+        // A host where it is not to be had in time.
+        assert.strictEqual(await gitApi(0).then(() => 'answered'), 'answered');
+    });
+
+    test('the real git extension: a file staged in a repository it opened, another not; read from `state.indexChanges`', async function () {
+        this.timeout(30000);
+        const api = await gitApi(5000);
+        if (api === undefined) {
+            return this.skip();
+        }
+        const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mep-git-')));
+        const git = (...args: string[]) => childProcess.execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+        try {
+            git('init', '-q');
+            git('config', 'user.email', 'a@example.invalid');
+            git('config', 'user.name', 'a');
+            fs.writeFileSync(path.join(dir, 'staged.md'), 'one\n');
+            fs.writeFileSync(path.join(dir, 'plain.md'), 'one\n');
+            git('add', '-A');
+            git('commit', '-qm', 'one');
+            fs.writeFileSync(path.join(dir, 'staged.md'), 'two\n');
+            fs.writeFileSync(path.join(dir, 'plain.md'), 'two\n');
+            git('add', 'staged.md');
+            const opened = api as unknown as { openRepository(root: vscode.Uri): Promise<unknown> };
+            await opened.openRepository(vscode.Uri.file(dir));
+            const repository = api.getRepository(vscode.Uri.file(path.join(dir, 'staged.md')));
+            assert.ok(repository, 'the repository is open');
+            await (repository as unknown as { status(): Promise<void> }).status();
+            assert.strictEqual(stagedIn(api, vscode.Uri.file(path.join(dir, 'staged.md'))), true);
+            assert.strictEqual(stagedIn(api, vscode.Uri.file(path.join(dir, 'plain.md'))), false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
         }
     });
 });
