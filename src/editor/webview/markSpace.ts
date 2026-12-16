@@ -463,7 +463,8 @@ function idleSpace(before: EditorState, transactions: readonly Transaction[], st
         return null;
     }
     const lineStart = pending.space === pending.to && ($space.nodeBefore === null || $space.nodeBefore.type === editorSchema.nodes.hard_break);
-    const emptied = from === to && !transactions.some(tr => tr.getMeta('composition') !== undefined);
+    // At a join nothing is typed yet: what changes there, the block's type or the mark, deletes no text.
+    const emptied = pending.from < pending.to && from === to && !transactions.some(tr => tr.getMeta('composition') !== undefined);
     return lineStart || emptied ? space : null;
 }
 

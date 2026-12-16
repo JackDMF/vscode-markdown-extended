@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
-import { deleteSelection, joinBackward, joinForward, splitBlock } from 'prosemirror-commands';
+import { deleteSelection, joinBackward, joinForward, setBlockType, splitBlock } from 'prosemirror-commands';
 import { closeHistory, redo, undo } from 'prosemirror-history';
 import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
@@ -474,6 +474,24 @@ suite('Editor mark space: two lines joined at _x_ and __x__ (#234)', () => {
             assert.deepStrictEqual(write(joined.doc).trim().split('\n').slice(2), rows);
             assert.strictEqual(write(run(joined, undo).doc), table);
         }
+    });
+
+    test('the space at a join stays where the block or the mark is changed right after it: no text was typed there to be deleted', () => {
+        const joined = backspace('Ein Wort\n\n_check_ hier.\n', 'check');
+        const from = joined.selection.head + 1;
+        const to = from + 'check'.length;
+        const em = S.marks.em;
+        for (const [name, change, saved] of [
+            ['a code block', (tr: Transaction) => tr.setBlockType(from, from, S.nodes.code_block), '```\nEin Wort check hier.\n```\n'],
+            ['a heading', (tr: Transaction) => tr.setBlockType(from, from, S.nodes.heading, { level: 2 }), '## Ein Wort _check_ hier.\n'],
+            ['the mark removed', (tr: Transaction) => tr.removeMark(from, to, em), 'Ein Wort check hier.\n'],
+            ['another delimiter', (tr: Transaction) => tr.addMark(from, to, em.create({ markup: '*' })), 'Ein Wort *check* hier.\n'],
+            ['another mark', (tr: Transaction) => tr.removeMark(from, to, em).addMark(from, to, S.marks.mark.create()), 'Ein Wort ==check== hier.\n'],
+        ] as const) {
+            assert.strictEqual(write(joined.applyTransaction(change(joined.tr)).state.doc), saved, name);
+        }
+        const asCode = join(joined, setBlockType(S.nodes.code_block) as typeof undo);
+        assert.strictEqual(asCode.doc.textContent, 'Ein Wort check hier.', 'by the menu\'s command');
     });
 
     test('every selection across a table and the paragraphs around it, deleted: never refused but within one line, and saved as shown', () => {

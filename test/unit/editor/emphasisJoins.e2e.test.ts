@@ -220,6 +220,17 @@ suite('Editor emphasis: joined lines and text from outside (e2e)', () => {
         assert.ok(saved.startsWith('Vo') && !saved.includes('da') && saved.includes('| drei | vier |'), saved);
     });
 
+    test('Block type → Code block right after a join: the space between the words stays', async function () {
+        await open(this, LINES);
+        await clickText(page, 'check', 0);
+        await page.keyboard.press('Backspace');
+        await page.click('.mep-toolbar .mep-menu-face[data-menu="block-type"]');
+        await page.waitForSelector('.mep-menu[data-menu="block-type"]:not([hidden])');
+        await page.click('.mep-menu[data-menu="block-type"] [data-action="code-block"]');
+        await delay(100);
+        assert.ok((await save()).includes('Ein Wort check hier.'));
+    });
+
     const SOURCE = 'Ein Wort _check_ hier.\n';
 
     for (const [html, saved] of [
