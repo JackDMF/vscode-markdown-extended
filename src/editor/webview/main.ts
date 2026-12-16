@@ -43,6 +43,7 @@ import { BoxText, EditorPort, HeadingView, InjectedBlockView, InlineAtomView, Ra
 import { PropertiesView } from './properties';
 import { lensPlugin, lensVerbsAt, setLensesTransaction } from './lenses';
 import { linkClickPlugin } from './links';
+import { settled } from './markSpace';
 import { objectToolbarPlugin } from './objectToolbar';
 import { HistoryCommands, editorPlugins } from './plugins';
 import { sortFootnotesCommand } from './footnotes';
@@ -152,6 +153,14 @@ function serialize(doc: Node): string {
 }
 
 /**
+ * The text of the page as it is written: with the spaces beside emphasised
+ * words it still owes, as while a composition runs (`markSpace.ts`).
+ */
+function pageText(shown: EditorView): string {
+    return serialize(settled(shown.state).doc);
+}
+
+/**
  * The caret, reported to the host as a source position (`caret.ts`): behind
  * the pending edit, so the host reads it against the text it holds.
  */
@@ -164,12 +173,13 @@ const caretReporter = new CaretReporter({
         if (!view || !current) {
             return undefined;
         }
-        const map = pageMap(view.state.doc);
+        const { doc, selection } = settled(view.state);
+        const map = pageMap(doc);
         // A source box or a property's field is not a place in the text: no caret while one has the focus.
         if (inControl()) {
             return { text: map.text, caret: null };
         }
-        return { text: map.text, caret: caretOf(view.state.selection, map), selection: selectionOf(view.state.selection, map) };
+        return { text: map.text, caret: caretOf(selection, map), selection: selectionOf(selection, map) };
     },
     post,
 });
@@ -201,7 +211,7 @@ function flush(save = false, reparse = false, insert?: InsertedBlocks): boolean 
         return false;
     }
     reparse = reparse || reparseWanted;
-    const text = serialize(view.state.doc);
+    const text = pageText(view);
     const changes = text !== hostText;
     const posted = changes || save || reparse;
     if (changes) {
@@ -431,7 +441,7 @@ function askActions(node: Node): void {
     if (!view || !current) {
         return;
     }
-    if (editTimer !== undefined || committingForSave || serialize(view.state.doc) !== hostText) {
+    if (editTimer !== undefined || committingForSave || pageText(view) !== hostText) {
         deferredActions.add(node);
         return;
     }
@@ -711,14 +721,14 @@ function insertBlock(msg: Extract<HostMessage, { type: 'insertBlock' }>): void {
     const before = view.state.doc;
     const selectionBefore = view.state.selection.getBookmark();
     // The text without the blocks, as the edit below would carry it: what the host writes should they not stand alone.
-    const withoutBlocks = serialize(before);
+    const withoutBlocks = pageText(view);
     const inserted = insertBlockTransaction(view.state, msg.src, current.eol);
     if (inserted !== null) {
         // Out of the history until the host's parse shows the blocks standing alone (`takeIntoHistory`): a refused
         // insertion leaves no step behind for Ctrl+Z.
         view.dispatch(inserted.tr.setMeta('addToHistory', false));
     }
-    const withBlocks = serialize(view.state.doc);
+    const withBlocks = pageText(view);
     const without = minimalReplacement(withBlocks, withoutBlocks);
     if (inserted === null || view.state.doc === before || without === null) {
         flush();
@@ -726,7 +736,8 @@ function insertBlock(msg: Extract<HostMessage, { type: 'insertBlock' }>): void {
         return;
     }
     const at = before.resolve(inserted.pos).index(0);
-    const now = view.state.doc;
+    // As written, and so as the host's parse will have it.
+    const now = settled(view.state).doc;
     insertedBlock = {
         requestId: msg.requestId,
         start: inserted.pos,
@@ -743,7 +754,7 @@ function insertBlock(msg: Extract<HostMessage, { type: 'insertBlock' }>): void {
     };
     flush(false, true, {
         requestId: msg.requestId,
-        page: view.state.doc.toJSON() as Record<string, unknown>,
+        page: now.toJSON() as Record<string, unknown>,
         index: view.state.doc.resolve(inserted.pos).index(0),
         without,
     });
@@ -1136,7 +1147,7 @@ const nodeViews: Record<string, NodeViewConstructor> = {
 const sourceContext = () => ({
     eol: current?.eol ?? '\n',
     defaultWrap: current?.defaultWrap ?? 90,
-    documentText: view ? serialize(view.state.doc) : '',
+    documentText: view ? pageText(view) : '',
 });
 
 /** VS Code's `editor.acceptSuggestionOnEnter` for Markdown, as the host last posted it (`completionSettings`); its default until then. */
@@ -1194,7 +1205,7 @@ function showDiagnostics(version: number, items: Extract<HostMessage, { type: 'd
     if (!view || !current || version !== current.version) {
         return;
     }
-    if (editTimer !== undefined || committingForSave || serialize(view.state.doc) !== hostText) {
+    if (editTimer !== undefined || committingForSave || pageText(view) !== hostText) {
         return;
     }
     view.dispatch(setDiagnosticsTransaction(view.state, pageMap(view.state.doc), items));
@@ -1264,7 +1275,7 @@ function takeHistory(kind: HistoryKind): boolean {
             }
             return true;
         }
-        const text = serialize(shown.state.doc);
+        const text = pageText(shown);
         hostText = text;
         post({ type: 'history', kind, steps: plan.steps, baseVersion: current.version, ...baseSeq(), text });
         caretReporter.editSent(true);
@@ -1288,7 +1299,7 @@ const plugins = [
     readOnlyPlugin(currentLock),
     // First, before the editor's keymaps: while its list is open, Enter, Tab and the arrows are the list's.
     completionPlugin(languagePort),
-    ...editorPlugins(undefined, historyCommands),
+    ...editorPlugins(undefined, historyCommands, () => currentLock() !== null),
     pendingRangePlugin(),
     linkClickPlugin(href => port.openLink(href)),
     toolbarPlugin({
@@ -1579,7 +1590,7 @@ interface DocumentCause {
 const TYPING_LOST = 'Your last typing wasn\'t kept — the file changed outside the editor at the same moment.';
 
 function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: number, includes: boolean, inline: InlineEngineDefinition, readOnly?: ReadOnly, why: DocumentCause = {}, seq?: number): void {
-    const waiting = editTimer !== undefined && view !== undefined && current !== undefined ? serialize(view.state.doc) : undefined;
+    const waiting = editTimer !== undefined && view !== undefined && current !== undefined ? pageText(view) : undefined;
     // The text the host held for the page before this document: one other than this is a change the page did not make.
     const sent = hostText;
     // Whatever the page draws while it takes this document in (a field or a box it closed, an insertion it refused) says more than "changed outside".
@@ -1590,7 +1601,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const answersInsert = selectionBeforeRefused !== undefined && why.editDropped !== true;
     // Typed since the insertion the host refused went (waiting in the delay, or sent and dropped behind it): its
     // answer is the text without the blocks, as the host held it before that typing.
-    const typedSinceRefused = answersInsert && view !== undefined && serialize(view.state.doc) !== (selectionBeforeRefused as RefusedInsertion).sent;
+    const typedSinceRefused = answersInsert && view !== undefined && pageText(view) !== (selectionBeforeRefused as RefusedInsertion).sent;
     // An insertion on its way: what the host dropped with it is another extension's block, not the person's typing.
     const inserting = insertedBlock !== undefined;
     actionEpoch++;
@@ -1608,7 +1619,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     const incoming = serialize(doc);
     // Gone on: the page holds another text, or it sent one since (typed, sent, then deleted back to this one), which
     // the host wrote over the echo's base — taken in, the page would show this text and the file keep the other.
-    if (why.echo === true && view !== undefined && currentLock() === null && (serialize(view.state.doc) !== incoming || hostText !== incoming)) {
+    if (why.echo === true && view !== undefined && currentLock() === null && (pageText(view) !== incoming || hostText !== incoming)) {
         keepGoneOn();
         return;
     }
@@ -1626,7 +1637,7 @@ function showDocument(json: ParsedDocumentJSON, version: number, defaultWrap: nu
     reparseWanted = false;
     askedParseOf = undefined;
     // Whether the host's text differs from what the page shows: a reparse or a save's echo of the same text leaves a refusal standing.
-    const changesText = view !== undefined && incoming !== serialize(view.state.doc);
+    const changesText = view !== undefined && incoming !== pageText(view);
     // Whether it differs from what the page sent: another writer, VS Code's undo or redo, a write the page asked for.
     const outside = view !== undefined && sent !== undefined && incoming !== sent && !answersInsert;
     // Typing in no document: waiting in the delay as the change came, or sent and not written (`editDropped`), or

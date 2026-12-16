@@ -694,8 +694,9 @@ suite('Editor notes: a seam the file already holds is never refused, only one th
                 if (needle === ')' && (mark === 'strong' || mark === 'em')) {
                     // `**)**$note$`, `*)*$note$`: the closing delimiter follows punctuation and precedes `$`,
                     // so the parser reads no emphasis — the save would show the delimiters as text.
-                    // Refused, as the comparison of the save's text with the model finds.
-                    assert.strictEqual(markRefusal(state, type, markup), causeReason({ kind: 'text', noun: '' }), `${mark} over ${needle}`);
+                    // Refused, as the comparison of the save's text with the model finds: the mark is named lost (#226).
+                    const noun = mark === 'strong' ? 'bold text' : 'italic text';
+                    assert.strictEqual(markRefusal(state, type, markup), causeReason({ kind: 'lost', noun }), `${mark} over ${needle}`);
                     continue;
                 }
                 assert.strictEqual(markRefusal(state, type, markup), null, `${mark} over ${needle}: not disabled`);

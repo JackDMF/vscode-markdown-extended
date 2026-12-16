@@ -885,6 +885,16 @@ each its own look — underlining `_b_`, say, while `*a*` stays italic. The edit
 delimiter you wrote and draws it as the preview does; choosing emphasis on italic text
 swaps `*` for `_` rather than nesting one inside the other.
 
+Markdown reads `_b_` and `__d__` only where no letter or digit touches them. A letter typed
+right before one, at the caret or over a selection, therefore gets a space after it
+(`n _b_`): type on before that space, and press Space to go past it. Text typed right after
+one joins it, as with every mark; with its formatting turned off first, the text gets a
+space before it (`_b_ n`). At the start of a line, where no text is before it, text typed
+takes the mark. An edit that would glue a letter to one — a paste, a deleted space, the mark
+put on part of a word — is refused, saying so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand
+inside a word. A web address that ends `_b_` or `__d__` is written in angle brackets
+(`_see <https://example.com/a>_`), since the closing `_` would be read as part of it.
+
 **Insert → Table makes a table in place**: a header row (`Column 1` … `Column 3`, the first
 one's text selected, so typing names the column) and two empty rows.
 

@@ -8,7 +8,7 @@ import {
     serializeDocument,
     fidelityPlugin,
 } from '../../../src/editor';
-import { OrderedInlineState, UNREAD_EMOJI_SAVED, onUnreadEmojiSaved, serializeNode, unreadEmoji } from '../../../src/editor/serialize';
+import { OrderedInlineState, UNREAD_EMOJI_SAVED, literalNotReadBack, onUnreadEmojiSaved, serializeNode, unreadEmoji } from '../../../src/editor/serialize';
 import { MarkdownSerializerState } from 'prosemirror-markdown';
 import { Node } from 'prosemirror-model';
 import { Command, EditorState, TextSelection } from 'prosemirror-state';
@@ -347,11 +347,12 @@ suite('Editor serializer for changed blocks', () => {
         assert.strictEqual(written, '````md\n```js\nx\n```\n````\n');
     });
 
-    test('emphasis keeps _ and * as written, and falls back to * where _ would be glued to a word', () => {
+    test('emphasis keeps _ and * as written, even where _ is glued to a word: two colours, so the edit is refused instead (#226)', () => {
         assert.strictEqual(assertStable('*a* _b_ **c** __d__\n'), '*a* _b_ **c** __d__\n');
         const em = schema.marks.em.create({ markup: '_' });
-        const doc = schema.topNodeType.create(null, [schema.nodes.paragraph.create(null, [text('glued'), text('emph', em), text(' end')])]);
-        assert.strictEqual(serialize({ doc, eol: '\n', tail: '' }), 'glued*emph* end\n');
+        const p = schema.nodes.paragraph.create(null, [text('glued'), text('emph', em), text(' end')]);
+        assert.strictEqual(serialize({ doc: schema.topNodeType.create(null, [p]), eol: '\n', tail: '' }), 'glued_emph_ end\n');
+        assert.deepStrictEqual(literalNotReadBack(p)?.cause, { kind: 'lost', noun: 'emphasis' });
     });
 
     test('emphasis keeps _ next to a _: only a letter or digit glues it to a word', () => {

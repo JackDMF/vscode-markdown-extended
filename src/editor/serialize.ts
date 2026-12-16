@@ -3,7 +3,7 @@ import { MarkdownSerializer, MarkdownSerializerState } from 'prosemirror-markdow
 import { Mark, Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import type { Mapping } from 'prosemirror-transform';
-import { ALPHANUMERIC, INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, opensInsideWords, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
+import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, opensInsideWords, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
 import { AttrPair, NOTE_SYNTAX_CHARS, fenceHolder, joinAttrs, parseAttrsLiteral, sameAttrs } from './attrs';
 import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
 import { Environment, Token } from '../@types/markdown-it';
@@ -376,41 +376,18 @@ function markSpan(mark: Mark, parent: Node, index: number): [number, number] {
 }
 
 /**
- * Whether the text node at `index` touches the span with a letter or digit. A
- * neighbour carrying the same kind of mark (the other delimiter style) is
- * separated from the span by its own delimiter, so it does not count.
+ * The delimiter the source wrote, `*`/`**` where it wrote none. The four are
+ * four elements (`markdown-it-ib`: `<i>`, `<em>`, `<b>`, `<strong>`), which a
+ * stylesheet draws as four colours, so the delimiter is content and is never
+ * swapped for another (#226). A URL that would take a `_` run's closer is
+ * written `<…>` (`addressBeforeCloser`). Where an edit glued a `_` run to a
+ * letter, the parser no longer reads it as emphasis: the save's
+ * comparison (`readsBackAsShown`, which tells the delimiters apart,
+ * `readMarkKey`) finds the emphasis lost and the edit is refused, rather than
+ * written as `*` in another colour.
  */
-function gluedAt(mark: Mark, parent: Node, index: number, side: 'before' | 'after'): boolean {
-    if (index < 0 || index >= parent.childCount) {
-        return false;
-    }
-    const node = parent.child(index);
-    if (!node.isText || node.marks.some(m => m.type === mark.type)) {
-        return false;
-    }
-    const ch = side === 'before' ? (node.text ?? '').slice(-1) : (node.text ?? '').slice(0, 1);
-    return ALPHANUMERIC.test(ch);
-}
-
-/**
- * `*`/`**` unless the source wrote `_`/`__` (`markdown-it-ib` renders the two
- * differently, so the delimiter is content). `_` cannot open or close inside a
- * word, so an edit that glued the span to a letter falls back to `*` — for both
- * ends, decided over the whole span, so they always match.
- */
-function emphasisDelimiter(mark: Mark, parent: Node, index: number, opening: boolean, star: string): string {
-    const markup = String(mark.attrs.markup || star);
-    if (opensInsideWords(markup)) {
-        return star;
-    }
-    const at = opening ? index : Math.max(0, index - 1);
-    const [from, to] = markSpan(mark, parent, Math.min(at, parent.childCount - 1));
-    // A literal after the closing delimiter stands between it and a letter after the run.
-    const glued = gluedAt(mark, parent, from - 1, 'before') || (markLiteralOf(mark) === null && gluedAt(mark, parent, to, 'after'));
-    // linkify takes a trailing `_` into a URL (`https://x/a_`), never a `*`.
-    const last = parent.child(to - 1);
-    const endsInUrl = last.isText && /(?:[A-Za-z][\w+.-]*:\/\/|www\.)\S*$|[^\s@]+@[^\s@]+$/.test(last.text ?? '');
-    return glued || endsInUrl ? star : markup;
+function emphasisDelimiter(mark: Mark, star: string): string {
+    return String(mark.attrs.markup || star);
 }
 
 /** The destination as markdown-it read it, with non-ASCII percent escapes (which it added) decoded back to what the author wrote. */
@@ -704,14 +681,14 @@ const marks: ConstructorParameters<typeof MarkdownSerializer>[1] = {
         mixable: true,
     },
     em: {
-        open: (_state, mark, parent, index) => emphasisDelimiter(mark, parent, index, true, '*'),
-        close: (_state, mark, parent, index) => withMarkLiteral(mark, emphasisDelimiter(mark, parent, index, false, '*')),
+        open: (_state, mark) => emphasisDelimiter(mark, '*'),
+        close: (_state, mark) => withMarkLiteral(mark, emphasisDelimiter(mark, '*')),
         mixable: true,
         expelEnclosingWhitespace: true,
     },
     strong: {
-        open: (_state, mark, parent, index) => emphasisDelimiter(mark, parent, index, true, '**'),
-        close: (_state, mark, parent, index) => withMarkLiteral(mark, emphasisDelimiter(mark, parent, index, false, '**')),
+        open: (_state, mark) => emphasisDelimiter(mark, '**'),
+        close: (_state, mark) => withMarkLiteral(mark, emphasisDelimiter(mark, '**')),
         mixable: true,
         expelEnclosingWhitespace: true,
     },
@@ -1211,12 +1188,23 @@ function withText(node: Node, text: string): Node {
     return (node as Node & { withText(text: string): Node }).withText(text);
 }
 
+/**
+ * What a mark is, as the parser must give it back: its type, and for emphasis
+ * its delimiter — `*x*`, `_x_`, `**x**` and `__x__` are four elements a
+ * stylesheet draws in four colours (`EMPHASIS_TAGS`), so `_x_` read back as
+ * `*x*` is another mark, not the same one written otherwise (#226).
+ */
+function markKind(mark: Mark): string {
+    const { name } = mark.type;
+    return name === 'em' || name === 'strong' ? `${name}${String(mark.attrs.markup ?? '')}` : name;
+}
+
 /** Whether to write a textblock in the library's order, by the model and its two texts (`libraryOrderFor`); the oldest is dropped first. */
 const orderVerdictCache = new Map<string, boolean>();
 
 /**
  * The inline content of `parent` as the parser can give it back: each run of
- * text by its mark types, adjacent text under the same marks one run, an
+ * text by its marks' kinds (`markKind`), adjacent text under the same marks one run, an
  * inline node by its type, marks and content. Req Explorer's decoration is
  * not written, and a hard break's marks are dropped at a run's end, so
  * neither counts.
@@ -1233,7 +1221,7 @@ function inlineModel(parent: Node): string {
         marksOfText = null;
     };
     parent.forEach(child => {
-        const marks = `[${child.marks.filter(m => m.type.name !== 'req_ref').map(m => m.type.name).join(',')}]`;
+        const marks = `[${child.marks.filter(m => m.type.name !== 'req_ref').map(markKind).join(',')}]`;
         if (child.isText) {
             if (marks !== marksOfText) {
                 flush();
@@ -1347,6 +1335,31 @@ function afterFootnoteLabel(st: StateInternals, parent: Node, index: number): bo
     return before?.type.name === 'footnote_ref' && before.attrs.label !== null && st.out.endsWith(`]${HOLD_CLOSE}`);
 }
 
+/**
+ * The web address that ends `text`, child `index` of `parent`, where the engine
+ * would read the closing `_` written right after it into the address
+ * (`_see https://x/a_` is an address ending in `_`, and no emphasis): it is
+ * written `<https://x/a>` then, which ends where its `>` does. `null` where the
+ * text ends no `_` or `__` run, where the engine reads the address as it is,
+ * and where its place takes no `<…>` form (`linkForm`).
+ */
+function addressBeforeCloser(st: StateInternals, text: string, node: Node, parent: Node, index: number): string | null {
+    const next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
+    const closes = node.marks.some(m => (m.type.name === 'em' || m.type.name === 'strong')
+        && !opensInsideWords(String(m.attrs.markup ?? '*')) && !(next !== null && m.isInSet(next.marks)));
+    if (!closes || st.inAutolink || node.marks.some(m => m.type.name === 'link')) {
+        return null;
+    }
+    const address = /(?:^|[^a-z0-9.+-])([a-z][a-z0-9.+-]*:\/\/[^\s<>]+)$/i.exec(text)?.[1];
+    if (address === undefined || !autoLinksRead(`${address}_`).some(l => l.text.length > address.length)) {
+        return null;
+    }
+    const { notePart: part, noteMarker, inTableCell } = st;
+    const taken = (part !== undefined && PART_TERMINATORS[part] !== null) || (noteMarker !== undefined && address.includes(noteMarker))
+        || (inTableCell === true && /[|`]/.test(address));
+    return taken ? null : address;
+}
+
 /** The inline node serializers, shared by the block serializer and the inline-only one. */
 const inlineNodes: NodeSerializers = {
     text(state, node, parent, index) {
@@ -1359,6 +1372,13 @@ const inlineNodes: NodeSerializers = {
         // A `[^x]` written as text whose label the document does not define stays as written (Q2): escaped,
         // a definition written later would no longer find it. Read back as the text it is (`readItems`).
         const literals = st.inAutolink ? [] : undefinedLiterals(text, node, parent);
+        const address = literals.length === 0 ? addressBeforeCloser(st, text, node, parent, index) : null;
+        if (address !== null) {
+            const before = text.slice(0, -address.length);
+            state.text(st.notePart === undefined ? before : partText(st.notePart, state.esc(before, false)), st.notePart === undefined);
+            state.text(`${HOLD_OPEN}<${address}>${HOLD_CLOSE}`, false);
+            return;
+        }
         if (st.notePart === undefined || st.inAutolink) {
             if (literals.length === 0) {
                 state.text(text, !st.inAutolink);
@@ -3998,14 +4018,13 @@ interface ReadTarget {
 }
 
 /**
- * A mark as the comparison tells it from another: its type and its literal, by
- * the attributes it gives. Not emphasis' delimiter, which the writer chooses
- * where the parser needs it (`_x_` followed by a letter is written `*x*`), nor
- * a link's address and title, which are compared apart (`targetDiffers`).
+ * A mark as the comparison tells it from another: its kind (`markKind`) and
+ * its literal, by the attributes it gives. Not a link's address and title,
+ * which are compared apart (`targetDiffers`).
  */
 function readMarkKey(mark: Mark): string {
     const literal = typeof mark.attrs.literal === 'string' ? attrsKey(literalPairs(mark.attrs.literal)) : '';
-    return `${mark.type.name}${literal}`;
+    return `${markKind(mark)}${literal}`;
 }
 
 /**
@@ -4017,9 +4036,14 @@ function weighedMarks(marks: readonly Mark[]): Mark[] {
     return marks.filter(m => m.type.name !== 'req_ref');
 }
 
-/** `marks` without a bare address linkify reads, where `other` holds no link there: a link is the parser's to find, and the writer's to write `[url](url)`. */
-function withoutLinkify(marks: readonly Mark[], other: readonly Mark[]): readonly Mark[] {
-    return other.some(m => m.type.name === 'link') ? marks : marks.filter(m => !(m.type.name === 'link' && m.attrs.markup === 'linkify'));
+/**
+ * `marks` without a bare address linkify reads, where `other` holds no link there: a link is the parser's to find, and
+ * the writer's to write `[url](url)`. Of the marks `read` back, also without an address in `<…>`: the writer puts one so
+ * where a closing `_` follows it (`addressBeforeCloser`), and any other `<` of the text is escaped.
+ */
+function withoutLinkify(marks: readonly Mark[], other: readonly Mark[], read = false): readonly Mark[] {
+    return other.some(m => m.type.name === 'link') ? marks
+        : marks.filter(m => !(m.type.name === 'link' && (m.attrs.markup === 'linkify' || (read && m.attrs.markup === 'autolink'))));
 }
 
 /**
@@ -4135,10 +4159,11 @@ function pairsDiffer(pairs: readonly [Node, Node][]): { cause: ReadCause; at: No
             const w = want[i];
             const g = got[i];
             if (w === undefined || g === undefined || w.key !== g.key) {
-                return { cause: { kind: 'text', noun: '' }, at };
+                const left = markLeftAsText(want, got, i);
+                return { cause: left === undefined ? { kind: 'text', noun: '' } : { kind: 'lost', noun: markNoun(left) }, at };
             }
             const wantMarks = withoutLinkify(w.marks, g.marks);
-            const gotMarks = withoutLinkify(g.marks, w.marks);
+            const gotMarks = withoutLinkify(g.marks, w.marks, true);
             const wantKeys = wantMarks.map(m => readMarkKey(m)).sort();
             const gotKeys = gotMarks.map(m => readMarkKey(m)).sort();
             if (wantKeys.join('+') === gotKeys.join('+')) {
@@ -4158,6 +4183,34 @@ function pairsDiffer(pairs: readonly [Node, Node][]): { cause: ReadCause; at: No
         }
     }
     return null;
+}
+
+/** An item of a parse that is a delimiter character the parser left as text: emphasis', strikethrough's, a highlight's, a superscript's. */
+const DELIMITER_ITEM = /\|[*_~=^]$/;
+
+/**
+ * The first mark of `want` that the parse (`got`) did not read, where from item
+ * `from` on `got` holds `want`'s items in order with only delimiter characters
+ * between them (`DELIMITER_ITEM`): the delimiters were left as text, so the
+ * mark is lost, not other text made — `X_check_` is the letters of `check`
+ * with a `_` before and after, and no emphasis (#226). `undefined` where other
+ * text differs.
+ */
+function markLeftAsText(want: readonly ReadItem[], got: readonly ReadItem[], from: number): Mark | undefined {
+    let lost: Mark | undefined;
+    let j = from;
+    for (let i = from; i < want.length; i++) {
+        while (j < got.length && got[j].key !== want[i].key && DELIMITER_ITEM.test(got[j].key)) {
+            j++;
+        }
+        if (j >= got.length || got[j].key !== want[i].key) {
+            return undefined;
+        }
+        const read = got[j].marks.map(m => readMarkKey(m));
+        lost ??= want[i].marks.find(m => !read.includes(readMarkKey(m)));
+        j++;
+    }
+    return got.slice(j).every(g => DELIMITER_ITEM.test(g.key)) ? lost : undefined;
 }
 
 /** What a block the parse reads instead of a textblock the page shows is called in a reason (`blockDiffers`). */

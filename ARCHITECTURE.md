@@ -696,10 +696,13 @@ compared with the model's, character by character — the same characters that a
 white space, the same atoms, each with the same marks and literals. Only what is known
 to be harmless is not compared: white space (the writer moves it out of a run, the parser
 trims a line), a hard break's marks (the writer drops them), Req Explorer's decoration
-(not written), a bare address linkify reads on one side only (the writer writes
-`[url](url)` where it must) and emphasis' delimiter (the writer writes `*x*` where `_x_`
-would not be read, as before a letter). A link's address and an image's path are compared
-as the engine reads a destination (`normalizeLink`), their title by its text
+(not written) and an address the parser alone reads as a link (a bare one linkify finds, and
+the `<…>` the writer puts round one that ends a `_` run, whose closer linkify would take:
+`addressBeforeCloser`; a link of the model is written `[url](url)` where it must).
+Emphasis' delimiter is compared (`markKind`, #226): `*x*`, `_x_`, `**x**` and `__x__` are
+four elements in four colours, so the writer always writes the one the source has, and an
+edit after which `_x_` would not be read, as before a letter, is refused. A link's address
+and an image's path are compared as the engine reads a destination (`normalizeLink`), their title by its text
 (`targetDiffers`): the writer percent-encodes what a destination cannot hold raw (a space,
 `<`, a backslash), escapes the `&` of a character reference, and writes a title's line
 break as `&#10;`, so either reads back; where it would not, the cause is `address` or
@@ -1784,6 +1787,20 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
 - **`webview/plugins.ts`** — `Enter` inside a heading with a requirement id or attribute
   suffix starts a paragraph instead of a second heading; the fidelity rule is the guard
   behind it.
+- **`webview/markSpace.ts`** — text *typed* right beside a `_x_` or `__x__` run gets a space
+  (`n _x_`), where the filter's own check (`noteRefusal`) refuses the edit without one and
+  lets it through with one (#226); every other such edit stays refused. It goes in with the
+  text, in one step. The space is pending, in the plugin's state, while the caret is in the
+  text typed beside it: a typed space goes past it, and it goes again where that text is
+  deleted or a line is broken before it. A composition is never changed while it runs: the
+  space is *owed*, a place kept in the plugin's state through every transaction until it is
+  in or the parser no longer needs it. The filter lets an edit through where its document
+  stands with the owed spaces in (`owes`), and everything the page writes or compares has
+  them (`settled`, `pageText` in `webview/main.ts`), so the file never holds the glued text.
+  They go into the page right after the first moment no composition runs and the page is not
+  locked (`Settling`): after `compositionend`, after a key that is no input method's, after
+  the review or a read-only lock ends — in the composition's own history step while that is
+  the last change, else outside the history, so no undo takes a space alone.
 - **`webview/resync.ts`** — takes the host's document in place, so the page's own
   history and the host's attributes both survive.
 - **`serialize.ts`** — emits `src` where it is set, and a stable rule-based form for

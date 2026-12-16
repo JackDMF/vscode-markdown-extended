@@ -489,22 +489,33 @@ function repairAnchors(state: EditorState, transactions: readonly Transaction[],
 }
 
 /**
+ * Text typed right beside an emphasised run, which gets a space where the
+ * parser needs one to read the run (`markSpace.ts`): `type` puts `text` in at the
+ * selection so, and says whether it did; `owes` says whether the document `tr` makes
+ * stands with the spaces it is owed put in, and so is let through.
+ */
+export interface TypedBesideMark {
+    type(view: EditorView, text: string): boolean;
+    owes(tr: Transaction, state: EditorState): boolean;
+}
+
+/**
  * The plugin that keeps the caret out of the places between a note's parts,
  * inserts typed text itself inside and next to a note (the DOM has no caret
  * position of its own after a note's span, or in an empty part, and the
  * browser would put the text into the neighbouring span), and pastes into a
  * part as text — a slice of paragraphs would split the note in two.
  */
-export function notesPlugin(embedInput: Plugin): Plugin {
+export function notesPlugin(embedInput: Plugin, besideMark: TypedBesideMark): Plugin {
     let editorView: EditorView | null = null;
     return new Plugin({
         // The one edit the serializer cannot write back is refused here,
         // whatever made it — a key, the toolbar, a paste, typing into a code
         // span — with the reason shown beside the caret (`noteRefusal`); and
         // so is a wiki embed made code, superscript or subscript (`unwritableEmbed`).
-        filterTransaction(tr) {
+        filterTransaction(tr, state) {
             const reason = noteRefusal(tr);
-            if (reason !== null) {
+            if (reason !== null && !besideMark.owes(tr, state)) {
                 if (editorView) {
                     showHint(editorView, reason, 'refusal');
                 }
@@ -540,11 +551,11 @@ export function notesPlugin(embedInput: Plugin): Plugin {
                     }
                     if (e.inputType === 'insertText' && typeof e.data === 'string') {
                         e.preventDefault();
-                        // The embed input rule first (a `]]` closing `![[name]]`), and no
-                        // other: a block rule (three backticks, `# `, `- `) would turn the line holding the note into a block.
+                        // The embed input rule first (a `]]` closing `![[name]]`), then the
+                        // space beside an emphasised run, and no other: a block rule (three backticks, `# `, `- `) would turn the line holding the note into a block.
                         const { from, to } = view.state.selection;
                         const text = e.data;
-                        if (!runWikiEmbedInput(embedInput, view, from, to, text)) {
+                        if (!runWikiEmbedInput(embedInput, view, from, to, text) && !besideMark.type(view, text)) {
                             view.dispatch(view.state.tr.insertText(text).scrollIntoView());
                         }
                         return true;
