@@ -2,6 +2,7 @@ import { DOMOutputSpec, DOMParser, Fragment, Mark, Node, NodeSpec, Schema, TagPa
 import { tableNodes } from 'prosemirror-tables';
 import { ADMONITION_TYPES, NOTE_SYNTAX, plainWikiEmbed } from '../syntax/markers';
 import { withoutTextBraceEnd } from '../syntax/attrsLiteral';
+import type { AddressSource } from './addresses';
 import { domAttrsOf } from './attrs';
 import { languageOf } from './fences';
 import { deleteKeyName, isMacPlatform } from './keys';
@@ -258,6 +259,34 @@ const NOTE_REF_ATTR = 'data-mep-note-ref';
 
 /** Where a link's own title is kept in the editor's DOM, its `title` showing the href instead. */
 const LINK_TITLE_ATTR = 'data-mep-title';
+
+/** On an address the parser read as a link by itself, in the editor's DOM: the mark's `markup`, and what the file writes where that is not the text (`AddressSource`). */
+const LINK_MARKUP_ATTR = 'data-mep-markup';
+const LINK_WRITTEN_ATTR = 'data-mep-written';
+
+/**
+ * What a pasted link is: an address — its text is the one it leads to, as a
+ * copy from the editor says it wrote it, bare otherwise — is written as one
+ * again; any other link, half an address's text among them, is `[text](href)`.
+ */
+function pastedAddress(dom: HTMLElement): { markup: string | null; source: AddressSource | null } {
+    const shown = dom.textContent ?? '';
+    const href = dom.getAttribute('href') ?? '';
+    const written = dom.getAttribute(LINK_WRITTEN_ATTR);
+    const reads = (address: string) => {
+        try {
+            return address === shown || decodeURI(address) === shown;
+        } catch {
+            return false;
+        }
+    };
+    const isAddress = written !== null ? reads(written) : !/\s/.test(shown) && (reads(href) || href === `mailto:${shown}`);
+    if (!isAddress || !/^(?:[a-z][a-z0-9+.-]*:|\/\/)\S/i.test(href)) {
+        return { markup: null, source: null };
+    }
+    const markup = dom.getAttribute(LINK_MARKUP_ATTR) === 'autolink' ? 'autolink' : 'linkify';
+    return { markup, source: written === null ? null : { shown, written } };
+}
 
 /** A wiki embed's tooltip: what it is, and the two ways to its text and the one way back. */
 function wikiEmbedTitle(): string {
@@ -982,6 +1011,8 @@ export const editorSchema = new Schema({
                 title: { default: null as string | null },
                 /** `linkify` for a bare URL, `autolink` for `<…>`, `null` for `[text](href)`. */
                 markup: { default: null as string | null },
+                /** What the file writes for the address a `linkify` or `autolink` link shows, where the two differ (`addresses.ts`). */
+                source: { default: null as AddressSource | null },
                 ...markLiteral,
             },
             parseDOM: [{
@@ -991,6 +1022,7 @@ export const editorSchema = new Schema({
                 getAttrs: (dom: HTMLElement) => ({
                     href: dom.getAttribute('href'),
                     title: dom.hasAttribute(LINK_TITLE_ATTR) ? dom.getAttribute(LINK_TITLE_ATTR) || null : dom.getAttribute('title'),
+                    ...pastedAddress(dom),
                     literal: literalOfDOM(dom),
                 }),
             }],
@@ -1000,7 +1032,11 @@ export const editorSchema = new Schema({
                 // Hovering says where a Ctrl+click goes (README, "Links"). A
                 // literal's attributes follow the href, as the engine renders
                 // them; none of them is an href or a title (`READ_BACK`).
-                const own = { href, title: title ? `${title}\n${href}` : href, [LINK_TITLE_ATTR]: title ?? '' };
+                const { markup, source } = mark.attrs as { markup: string | null; source: AddressSource | null };
+                const own = {
+                    href, title: title ? `${title}\n${href}` : href, [LINK_TITLE_ATTR]: title ?? '',
+                    ...(markup === null ? {} : { [LINK_MARKUP_ATTR]: markup }), ...(source === null ? {} : { [LINK_WRITTEN_ATTR]: source.written }),
+                };
                 return ['a', mark.attrs.literal ? { ...own, ...literalDOM(mark), ...own } : own];
             },
         },

@@ -455,9 +455,9 @@ suite('Editor serializer for changed blocks', () => {
         assert.deepStrictEqual(read('a@b.com:)').length, 1);
         assert.deepStrictEqual(read('see <http://a.b> and http://a.b ok'), [['http://a.b', 'http://a.b', 5], ['http://a.b', 'http://a.b', 21]]);
         assert.deepStrictEqual(read('[http://x.com](http://x.com)'), [], 'an inline link is not one by itself');
-        // Not placed where that is not certain: the text stands elsewhere too, or the parser normalised it.
+        // Not placed where that is not certain: the text stands elsewhere too. One the parser shows otherwise is found as it is written (#231).
         assert.deepStrictEqual(read('thttp://x.com and http://x.com:)'), [['http://x.com', 'http://x.com', null]]);
-        assert.deepStrictEqual(read('see http://x.com/%41 ok'), [['http://x.com/A', 'http://x.com/%41', null]]);
+        assert.deepStrictEqual(read('see http://x.com/%41 ok'), [['http://x.com/%41', 'http://x.com/%41', 4]]);
     });
 
     /** A paragraph of `before`, a bare link to `href` and `after`: a link the page read with linkify, and text an edit put beside it. */
@@ -471,19 +471,19 @@ suite('Editor serializer for changed blocks', () => {
         return tokens.flatMap((t, i) => (t.type === 'link_open' ? [`${t.attrGet('href')} ${tokens[i + 1].content}`] : []));
     };
 
-    test('a bare link an edit glued to a letter is written [url](url): the host keeps its address, and the letter is text', () => {
+    test('a bare link an edit glued to a letter is written <url>: the host keeps its address, and the letter is text', () => {
         for (const [before, after, saved] of [
-            ['see ', 'b ok', 'see [http://x.com](http://x.com)b ok\n'],
-            ['see a', ' ok', 'see a[http://x.com](http://x.com) ok\n'],
+            ['see ', 'b ok', 'see <http://x.com>b ok\n'],
+            ['see a', ' ok', 'see a<http://x.com> ok\n'],
         ] as const) {
             const out = serialize({ doc: besideLink('http://x.com', after, before), eol: '\n', tail: '' });
             assert.strictEqual(out, saved);
             assert.deepStrictEqual(linksIn(out), ['http://x.com http://x.com'], out);
             assert.strictEqual(topChildren(parseDocument(md, out).doc)[0].textContent, `${before}http://x.com${after}`, out);
         }
-        // Written as a link's text, a shortcut in the address is no link's: it is escaped as in any text.
+        // A shortcut in the address is the address': no emoji, and nothing escaped.
         const smiley = serialize({ doc: besideLink('http://x.com/:)', 'b ok'), eol: '\n', tail: '' });
-        assert.strictEqual(smiley, 'see [http://x.com/\\:)](http://x.com/:\\))b ok\n');
+        assert.strictEqual(smiley, 'see <http://x.com/:)>b ok\n');
         assert.ok(!inlineTokens(smiley).some(t => t.type === 'emoji'), smiley);
         assert.strictEqual(topChildren(parseDocument(md, smiley).doc)[0].textContent, 'see http://x.com/:)b ok', smiley);
         // Beside a space or punctuation linkify ends the link where the page has it: it stays bare.
@@ -500,12 +500,12 @@ suite('Editor serializer for changed blocks', () => {
         }
     });
 
-    test('a bare link the node after it would run into is written [url](url), whatever that node is', () => {
+    test('a bare link the node after it would run into is written <url>, whatever that node is', () => {
         const em = schema.marks.em.create();
         const link = schema.marks.link.create({ href: 'http://x.com/p', markup: 'linkify' });
         const emphasised = schema.topNodeType.create(null, [schema.nodes.paragraph.create(null, [text('see '), text('http://x.com/p', link), text('.'), text('b', em), text(' ok')])]);
         const out = serialize({ doc: emphasised, eol: '\n', tail: '' });
-        assert.strictEqual(out, 'see [http://x.com/p](http://x.com/p).*b* ok\n');
+        assert.strictEqual(out, 'see <http://x.com/p>.*b* ok\n');
         assert.deepStrictEqual(linksIn(out), ['http://x.com/p http://x.com/p']);
         const image = schema.nodes.image.create({ src: 'b.png', alt: 'a' });
         const pictured = serialize({ doc: schema.topNodeType.create(null, [schema.nodes.paragraph.create(null, [text('see '), text('http://x.com/p', link), image, text(' ok')])]), eol: '\n', tail: '' });
@@ -518,8 +518,8 @@ suite('Editor serializer for changed blocks', () => {
             text('see '), text('http://e.com', schema.marks.link.create({ href: 'https://e.com', markup: 'linkify' })), text(' ok'),
         ])]), eol: '\n', tail: '' });
         assert.strictEqual(out, 'see [http://e.com](https://e.com) ok\n');
-        // The page reads `%41` as `A` in a link's text; written bare, that text would be the address.
-        assert.strictEqual(assertStable('see http://x.com/%41 ok\n'), 'see [http://x.com/A](http://x.com/%41) ok\n');
+        // The page reads `%41` as `A` in a link's text; the address is written as the file has it (#231).
+        assert.strictEqual(assertStable('see http://x.com/%41 ok\n'), 'see http://x.com/%41 ok\n');
     });
 
     test('a shortcut is escaped by the links of the textblock as written: a node before it that writes no delimiter makes no URL', () => {
@@ -570,8 +570,7 @@ suite('Editor serializer for changed blocks', () => {
 
     test('a shortcut beside a link whose text the parser normalises, or whose text stands elsewhere too, reads back as text, the address kept', () => {
         assert.strictEqual(misread(savePlain('thttp://x.com and http://x.com:)'), 'thttp://x.com and http://x.com:)'), null);
-        // The page reads `%41` as `A` in the link's text (on master too), so a second save writes that link
-        // `[…](…)` to keep its address: not compared here, the save of what was typed is.
+        // The page reads `%41` as `A` in the link's text, so what it shows is not what was typed: `misread` would compare the two.
         for (const typed of ['see :)http://x.com/%41 ok', 'see http://x.com/%41/:)/x ok']) {
             const saved = savePlain(typed);
             const hrefs = (tokens: { type: string; attrGet(name: string): string | null }[]) => tokens.filter(t => t.type === 'link_open').map(t => t.attrGet('href'));
@@ -581,9 +580,9 @@ suite('Editor serializer for changed blocks', () => {
         }
     });
 
-    test('a shortcut typed after a bare link with a path is no part of its address: the link is written [url](url), the shortcut escaped', () => {
+    test('a shortcut typed after a bare link with a path is no part of its address: the link is written <url>, the shortcut escaped', () => {
         const out = serialize({ doc: besideLink('http://x.com/p', ':) ok'), eol: '\n', tail: '' });
-        assert.strictEqual(out, 'see [http://x.com/p](http://x.com/p)\\:) ok\n');
+        assert.strictEqual(out, 'see <http://x.com/p>\\:) ok\n');
         assert.deepStrictEqual(linksIn(out), ['http://x.com/p http://x.com/p']);
         assert.ok(!inlineTokens(out).some(t => t.type === 'emoji'), out);
         assert.strictEqual(topChildren(parseDocument(md, out).doc)[0].textContent, 'see http://x.com/p:) ok');
@@ -600,37 +599,18 @@ suite('Editor serializer for changed blocks', () => {
         }
     });
 
-    /**
-     * After a URL with a path linkify takes almost every character in; `<`,
-     * `>`, `]`, `)` and whitespace end it. Typed right after one, these two
-     * shortcuts are read as an emoji however the save writes them: the
-     * backslash that would break one is taken into the URL (a known limit; the
-     * paragraph reopens as a source block). `>:(` after one is escaped at its
-     * `:`, which linkify leaves out, and reads back.
-     */
-    const PATH_RESIDUE = ['</3', '<3'];
-    /**
-     * Read as no emoji after a URL with a path, but an escape the save writes
-     * in them for another syntax — `]`, `*`, the sidebars' `@` and `$` — is
-     * taken into the URL: other escapes after a path URL, a separate follow-up.
-     */
-    const OTHER_ESCAPE_RESIDUE = [']:(', ']:-(', ']:)', ']:-)', ':*', ':-*', ':@', ':-@', ':$', ':-$'];
-
     test('every shortcut of the table beside a URL typed in prose reads back as the text shown, and the URL as the link linkify reads', () => {
         // The host's linkify ends a text token at a URL's edges, where the plugin
         // looks at no neighbour: a letter beside the shortcut does not keep it text there.
         const aliases = Object.values(emojiShortcuts as Record<string, string[]>).flat();
         const contexts = ['visit http://x.comA now', 'http://x.comA', 'see http://x.com/pA ok', 'see http://x.com/p-A ok', 'https://x.de/a?b=1A',
             'http://x.com:80A', 'x Ahttp://x.com', 'Ahttp://x.com', 'Aftp://x.org', 'ftp://x.orgA', 'mailto:aA'];
-        const pathContexts = ['see http://x.com/pA ok', 'see http://x.com/p-A ok', 'https://x.de/a?b=1A'];
         const failures = aliases.flatMap(alias => contexts.map(context => {
             const shown = context.replace('A', () => alias);
             const wrong = misread(savePlain(shown), shown);
-            return wrong === null ? [] : [{ shown, wrong }];
+            return wrong === null ? [] : [wrong];
         })).flat();
-        const residue = [...PATH_RESIDUE, ...OTHER_ESCAPE_RESIDUE].flatMap(alias => pathContexts.map(context => context.replace('A', () => alias)));
-        assert.deepStrictEqual(failures.filter(f => !residue.includes(f.shown)).map(f => f.wrong), [], 'outside the residue');
-        assert.deepStrictEqual(residue.filter(r => !failures.some(f => f.shown === r)), [], 'the residue, as stated, still misread');
+        assert.deepStrictEqual(failures, []);
     });
 
     test('every shortcut of the table typed right after a bare link reads back as the text shown, the link kept', () => {

@@ -117,7 +117,7 @@ export function sameObject(a: EditorObject | null, b: EditorObject | null): bool
     // Two runs starting at one place are one object only when they are runs of one mark, written
     // alike: code inside bold starts where the bold does (`**`foo`bar**`), and is another.
     // The delimiter only where it names the mark (`**` Bold, `__` Strong): a link whose address changed,
-    // a bare one now written `[url](url)`, is the same link.
+    // a bare one now written otherwise, is the same link.
     return !('mark' in a) || !('mark' in b) || (a.mark.type === b.mark.type
         && (holderOfCarrier(a.mark.type.name)?.markups === undefined || a.mark.attrs.markup === b.mark.attrs.markup));
 }
@@ -596,7 +596,7 @@ export function changeLinkTransaction(state: EditorState, link: Extract<EditorOb
     if (next === '' || next === link.mark.attrs.href) {
         return null;
     }
-    const mark = editorSchema.marks.link.create({ ...link.mark.attrs, href: next, markup: null });
+    const mark = editorSchema.marks.link.create({ ...link.mark.attrs, href: next, markup: null, source: null });
     return state.tr.removeMark(link.from, link.to, link.mark).addMark(link.from, link.to, mark).scrollIntoView();
 }
 

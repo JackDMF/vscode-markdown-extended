@@ -4,6 +4,7 @@
 import { MarkdownParser } from 'prosemirror-markdown';
 import { Attrs, Fragment, Node } from 'prosemirror-model';
 import { Environment, MarkdownIt, Options, Token } from '../@types/markdown-it';
+import { addressSourceOf } from './addresses';
 import {
     BlockAttrs,
     InjectionMark,
@@ -573,6 +574,7 @@ export function parseDocument(md: MarkdownIt, text: string, givenEnv: Environmen
                     href: attr(t, 'href') ?? '',
                     title: attr(t, 'title'),
                     markup: t.markup === 'linkify' || t.markup === 'autolink' ? t.markup : null,
+                    source: addressSourceOf(t),
                     literal: inlineLiteral.get(tok) ?? null,
                 };
             },

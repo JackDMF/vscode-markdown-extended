@@ -1,5 +1,6 @@
 import frontMatter from 'markdown-it-front-matter';
 import { MarkdownIt } from '../@types/markdown-it';
+import { useAddressSources } from './addresses';
 import { DefinedPlugin, baseEngine, recordInlineDefinition } from './inlineEngine';
 import { useFootnotesInPlace } from './footnoteEngine';
 
@@ -70,6 +71,8 @@ function sameRules(a: readonly unknown[], b: readonly unknown[]): boolean {
  * embeds" in ARCHITECTURE.md), and `EMOJI_PLACES_OPTION`, under which each
  * emoji token records where it stands (`markdownItEmoji.ts`), which nothing
  * renders. Text read from tokens goes through `tokenText`, which reads both alike.
+ * Each address the parser reads as a link by itself also records how the source
+ * spells it (`addresses.ts`), which nothing renders.
  * And the footnote plugin keeps definitions where they are written in a parse
  * whose environment asks for it (`FOOTNOTES_IN_PLACE`, `footnoteEngine.ts`),
  * which only the editor's own parses do.
@@ -118,6 +121,8 @@ export function createEditorEngine(options: EditorEngineOptions): MarkdownIt {
     for (const extend of options.extend ?? []) {
         md = extend(md) || md;
     }
+    // How the source spells each address, for the editor's parse (`addresses.ts`); last, past every rule that reads text.
+    useAddressSources(md);
     recordInlineDefinition(md, options, used);
     return md;
 }

@@ -892,8 +892,11 @@ one joins it, as with every mark; with its formatting turned off first, the text
 space before it (`_b_ n`). At the start of a line, where no text is before it, text typed
 takes the mark. An edit that would glue a letter to one — a paste, a deleted space, the mark
 put on part of a word — is refused, saying so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand
-inside a word. A web address that ends `_b_` or `__d__` is written in angle brackets
-(`_see <https://example.com/a>_`), since the closing `_` would be read as part of it.
+inside a word.
+
+**A web address is saved as you type it.** Only where what follows would be read as part of
+it — a closing `_`, `~~` or `==`, a sidebar — is it written in angle brackets
+(`==see <https://example.com/a>==`), which Markdown reads as the same link.
 
 **Insert → Table makes a table in place**: a header row (`Column 1` … `Column 3`, the first
 one's text selected, so typing names the column) and two empty rows.
@@ -1218,18 +1221,14 @@ below), and an edit after which a sidebar or a `{…}` would not read back where
 or text would read as a sidebar, a `{…}` or a formula it does not show — is refused with the
 reason.
 So a sidebar may not touch a letter or digit before it (or a left one a digit after it): put
-a space there. Nor may a bare web address before a sidebar read its marker into the address
-(`http://e.com/$x$` is one address): `See (http://e.com)$x$` and
-`**See (http://e.com)**$x$` are sidebars and editable, while deleting that `)`, or typing
-one into `See http://e.com/($x$` that closes the address's bracket, is refused. With
-`markdown.preview.linkify` off nothing reads an address, and nothing is refused for one. A
+a space there. A bare web address right before a sidebar would read its marker into the
+address (`http://e.com/$x$` is one address), so there it is written in angle brackets
+(`<http://e.com/>$x$`). A
 formatting button, **Remove link, keep text**, **Remove attributes, keep text**, **Delete image**,
 **Delete note** or **Remove sidebar, keep text** whose result would do that is
 disabled, with the reason in its tooltip. A sidebar the file already holds is never in the
-way of editing its paragraph, with one exception: where the line spells a character as a
-character reference the editor would write out as the character, and the sidebar would then
-read differently (`See h&#116;tp://e.com/$x$`: written out, the address takes the sidebar
-in), every edit of that paragraph is refused, and so is every edit elsewhere in the list,
+way of editing its paragraph; should one not read back as the editor would write its line,
+every edit of that paragraph is refused, and so is every edit elsewhere in the list,
 quote or table it stands in, which the save writes whole; the hint says which — edit that
 line once in the text editor. The check cannot see other extensions' markdown-it plugins,
 which run in the preview but not in the Visual Editor's page: one that reads `$` or `@`

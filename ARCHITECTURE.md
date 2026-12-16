@@ -469,17 +469,33 @@ the registry's emoji plugin for the emoji the file holds, which are atoms (below
 page's engine, reading the textblock as written, never computed (`judged`,
 `readAutoLinks`): a shortcut inside a link is left, one at its edge is escaped though a
 letter stands beside it, and a backslash there is kept only where the engine still reads
-the same links, text and address, with it (`http://x.com\:)`; after a path linkify would
-take it in, so a typed `http://x.com/p<3` stays as typed). The parser gives no offsets,
+the same links, text and address, with it (`http://x.com\:)`). The parser gives no offsets,
 so a link is placed only where its text stands as often as such links were read, places
 inside a link already placed not counted; otherwise every place its text or address stands
-is taken for it. A bare link mark is written bare only where the engine reads a link of
-the node's text and address where it was written; otherwise `[url](url)`, again until
-every bare one reads back, and so is one beside a shortcut whose backslash linkify would
-take in. So a letter an edit glues to it, a shortcut after a path, a sidebar's marker or
-the node after it stays outside the link, and the delimiters of emphasis around it are
-judged as written (`**http://x.com**s`). Each judgement reads a textblock a bounded number
-of times: past a few links whose place is uncertain, such a link is written `[url](url)`.
+is taken for it.
+
+**Writing an address (#231).** A backslash is a character of an address, so an escape in or
+right after one makes it another: `https://x.de/a_` typed on the way to `a_b` was written
+`a\_`, read back as other text, and the keystroke refused. An address — a link the parser
+read by itself, or one in typed text (`typedAddresses`, found by linkify-it itself, `addressesIn`)
+— is therefore written as it stands, and judged with the textblock it stands in (`judged`):
+where the engine does not read it there with its text and address, it is written with the
+brackets, `!` or `*` after it unescaped (`open`: `\[see https://x.de/a]`, `unescapedRun`),
+else `<…>`, else a link `[url](url)` and typed text as text — again until every bare one
+reads back. So the delimiters around it, a letter glued to it, a shortcut after a path, a
+sidebar's marker and the node after it are judged as written (`**http://x.com**s`,
+`==<https://x.de/a>==`). A `scheme://` left in text from which the engine reads an address with
+what follows it (`==https://==`, a `|` in one in a table cell) is written `https:\//`
+(`split`). `//…`, mail addresses and `www.…`, read once emphasis has taken its delimiters,
+are judged after the others. Each judgement reads a textblock a bounded number of times:
+past a few addresses whose place is uncertain, such a one is written `<…>`.
+
+The parser shows an address made readable (`a%20b` as `a b`) and keeps no spelling, so the
+editor's engines record it (`useAddressSources` in `addresses.ts`: `normalizeLinkText` hands
+the address on with the text, taken off again right after the rules that call it). The link
+mark carries it as `source` where it is not the text; the writer (`spelledOut`) and the
+comparison (`readItems`) take the address as written, so its bytes stay.
+
 A sidebar's or a note part's text is judged within the textblock that holds it. The render
 takes each text's escapes from the trial by the order of the `esc` calls, checked by the
 text; a text the trial does not find where it wrote it — a part whose markers the writer
@@ -697,8 +713,8 @@ white space, the same atoms, each with the same marks and literals. Only what is
 to be harmless is not compared: white space (the writer moves it out of a run, the parser
 trims a line), a hard break's marks (the writer drops them), Req Explorer's decoration
 (not written) and an address the parser alone reads as a link (a bare one linkify finds, and
-the `<…>` the writer puts round one that ends a `_` run, whose closer linkify would take:
-`addressBeforeCloser`; a link of the model is written `[url](url)` where it must).
+the `<…>` the writer puts round one that would not read back bare: `judged`); an address is
+compared as the file spells it (`textAsWritten`).
 Emphasis' delimiter is compared (`markKind`, #226): `*x*`, `_x_`, `**x**` and `__x__` are
 four elements in four colours, so the writer always writes the one the source has, and an
 edit after which `_x_` would not be read, as before a letter, is refused. A link's address

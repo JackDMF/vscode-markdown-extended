@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/naming-convention -- the serializer tables are keyed by the schema's node names, which ProseMirror spells in snake_case */
 import { MarkdownSerializer, MarkdownSerializerState } from 'prosemirror-markdown';
-import { Mark, Node } from 'prosemirror-model';
+import { Fragment, Mark, Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import type { Mapping } from 'prosemirror-transform';
-import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, opensInsideWords, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
+import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
+import { ADDRESS_PRETEST, TypedAddress, addressMarkOf, addressesIn, textAsWritten } from './addresses';
 import { AttrPair, NOTE_SYNTAX_CHARS, fenceHolder, joinAttrs, parseAttrsLiteral, sameAttrs } from './attrs';
 import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
 import { Environment, Token } from '../@types/markdown-it';
@@ -60,14 +61,40 @@ function keptTrailingSpace(node: Node, options: SerializeOptions): string {
     return / +$/.exec(node.lastChild.text ?? '')?.[0] ?? '';
 }
 
-/** A bare link a trial wrote: the node, and where its text starts in the trial's text, with its text and address. */
+/**
+ * How an address is written where it does not read back bare with the text
+ * after it escaped: still bare, the character after it without its backslash,
+ * which would be read into it (`open`: `[see https://x.de/a]`, `unescapedRun`);
+ * in `<…>`; as `[text](href)` (a link's), or with the text around it, escaped
+ * as any text (`text`, a typed one's). `split`: a `scheme://` in text, kept from
+ * being read as an address with what is written after it (`https:\//`).
+ */
+type AddressForm = 'open' | 'angle' | 'inline' | 'text' | 'split';
+
+/**
+ * An address a trial wrote bare — a link read with linkify, or one in text
+ * (`typedAddresses`): the textblock and the address's place in it
+ * (`AddressForms`), where it starts in the trial's text, its text and
+ * address, and how it is written if it does not read back so.
+ */
 interface BareLink {
     parent: Node;
-    index: number;
+    place: string;
     start: number;
     text: string;
     href: string;
+    otherwise: AddressForm;
 }
+
+/** A `scheme://` a trial wrote in text: no address there (`https://` with nothing typed after it yet), or one its place takes no form of (a `|` in it, in a table cell). */
+interface HollowAddress {
+    parent: Node;
+    place: string;
+    scheme: string;
+}
+
+/** The addresses not written bare, by the textblock that holds them and their place in it: a link's child index, a typed one's with its number in that text (`3:0`). */
+type AddressForms = Map<Node, Map<string, AddressForm>>;
 
 /** A text a trial's `esc` wrote holding a shortcut: as escaped but for its shortcuts, and where it starts in the trial's text. */
 interface EscapedText {
@@ -97,10 +124,12 @@ interface StateInternals {
     inTightList: boolean | undefined;
     /** Which form the link being written takes; this module's own field. */
     linkForm?: LinkForm;
-    /** The links read with linkify written `[…](…)`, by parent and child index, as a bare one would not read back (`OrderedInlineState.judged`); this module's own field. */
-    inlineLinks?: Map<Node, Set<number>>;
-    /** Where a trial wrote each bare link, in its output (`OrderedInlineState.trial`); this module's own field. */
+    /** The addresses that would not read back bare, and how each is written instead (`OrderedInlineState.judged`); this module's own field. */
+    addressForms?: AddressForms;
+    /** Where a trial wrote each bare address, in its output (`OrderedInlineState.trial`); this module's own field. */
     bareLinks?: BareLink[];
+    /** What a trial wrote that is no address yet (`OrderedInlineState.trial`); this module's own field. */
+    hollowAddresses?: HollowAddress[];
     /** Where a trial's `esc` wrote each text holding a shortcut, in its output, which it writes with no shortcut escaped (`OrderedInlineState.trial`); this module's own field. */
     escapedTexts?: EscapedText[];
     /** The shortcut escapes of the textblock being written (`OrderedInlineState.judged`); this module's own field. */
@@ -379,8 +408,8 @@ function markSpan(mark: Mark, parent: Node, index: number): [number, number] {
  * The delimiter the source wrote, `*`/`**` where it wrote none. The four are
  * four elements (`markdown-it-ib`: `<i>`, `<em>`, `<b>`, `<strong>`), which a
  * stylesheet draws as four colours, so the delimiter is content and is never
- * swapped for another (#226). A URL that would take a `_` run's closer is
- * written `<…>` (`addressBeforeCloser`). Where an edit glued a `_` run to a
+ * swapped for another (#226). A URL that would take a run's closer is
+ * written `<…>` (`judged`). Where an edit glued a `_` run to a
  * letter, the parser no longer reads it as emphasis: the save's
  * comparison (`readsBackAsShown`, which tells the delimiters apart,
  * `readMarkKey`) finds the emphasis lost and the edit is refused, rather than
@@ -467,8 +496,8 @@ const CHARACTER_REFERENCE_START = /&(?=#?[A-Za-z0-9]+;)/g;
  * How a link is written: a bare URL stays bare and an `<…>` autolink stays one,
  * as long as the link is still one unmarked text node that can be written that
  * way — a bare one only where the page's engine reads the textblock as
- * written with that link where it stands (`OrderedInlineState.judged`);
- * otherwise `[text](destination)`.
+ * written with that link where it stands (`OrderedInlineState.judged`), else
+ * in `<…>`; otherwise `[text](destination)`.
  */
 function linkForm(state: MarkdownSerializerState, mark: Mark, parent: Node, index: number): LinkForm {
     const node = parent.child(index);
@@ -492,23 +521,137 @@ function linkForm(state: MarkdownSerializerState, mark: Mark, parent: Node, inde
     const href = mark.attrs.href as string;
     // A bare address has no closing character a literal could follow: a link with one is written `[…](…){…}`.
     if (markup === 'linkify' && text !== '' && !/\s/.test(text) && markLiteralOf(mark) === null) {
-        return internals(state).inlineLinks?.get(parent)?.has(index) ? 'inline' : 'bare';
+        const form = internals(state).addressForms?.get(parent)?.get(String(index));
+        return form === undefined || form === 'open' ? 'bare' : form as LinkForm;
     }
-    if (markup === 'autolink' && (text === href || `mailto:${text}` === href) && !/[\s<>]/.test(text)) {
-        return 'angle';
-    }
-    return 'inline';
+    return markup === 'autolink' && readsInAngles(text, href) ? 'angle' : 'inline';
 }
 
-/** Whether `parent` holds a link read with linkify, which `linkForm` may write bare. */
+/** Whether the parser reads `<text>` as the address `text` leading to `href`. */
+function readsInAngles(text: string, href: string): boolean {
+    if (!/^[^\s<>]+$/.test(text)) {
+        return false;
+    }
+    const read = autoLinksRead(`<${text}>`);
+    return read.length === 1 && !read[0].bare && read[0].text === text && read[0].href === href;
+}
+
+/**
+ * How the address at `place` of `parent` is written where it does not read
+ * back as it is now: `open` where it was written with the text `after` it
+ * escaped, then `<…>`, else `last`.
+ */
+function formInstead(st: StateInternals, parent: Node, place: string, after: string, text: string, href: string, last: AddressForm): AddressForm {
+    const open = st.addressForms?.get(parent)?.get(place) === undefined && unescapedRun(parent, after) > 0;
+    return open ? 'open' : readsInAngles(text, href) ? 'angle' : last;
+}
+
+/**
+ * How many characters `text`, which follows an address in `parent`, may begin
+ * with unescaped: brackets, `!`s or `*`s, which linkify ends an address at,
+ * while a backslash before them would belong to it. None where `parent` holds
+ * an element they delimit, whose ends they could be read as; every other one
+ * of them in its text is escaped.
+ */
+function unescapedRun(parent: Node, text: string): number {
+    const run = /^(?:\[(?!\[)|[\]!*])+/.exec(text)?.[0] ?? '';
+    if (run === '') {
+        return 0;
+    }
+    let taken = false;
+    parent.descendants(node => {
+        taken ||= (run.includes('!') && node.type.name === 'marginal_note') || node.marks.some(m => {
+            const bracketed = m.type.name === 'attr_span' || m.type.name === 'kbd' || (m.type.name === 'link' && m.attrs.markup === null);
+            return (bracketed && /[[\]]/.test(run)) || (run.includes('*') && String(m.attrs.markup).startsWith('*'));
+        });
+        return !taken;
+    });
+    return taken ? 0 : run.length;
+}
+
+/** The text right after child `index` of `parent` under the same marks but a link: what stands against it in the file. */
+function textAfter(parent: Node, index: number): string {
+    const node = parent.child(index);
+    const next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
+    const marks = node.marks.filter(m => m.type.name !== 'link');
+    return next !== null && next.isText && Mark.sameSet(next.marks, marks) ? next.text ?? '' : '';
+}
+
+/** Whether `parent` holds an address that may be written bare: a link read with linkify (`linkForm`), or one in its text (`typedAddresses`). */
 function holdsBareCandidate(parent: Node): boolean {
     let found = false;
     parent.descendants(node => {
-        found ||= node.isText && node.marks.some(m => m.type.name === 'link' && m.attrs.markup === 'linkify');
+        found ||= node.isText && (node.marks.some(m => m.type.name === 'link' && m.attrs.markup === 'linkify') || typedAddresses(node, node.text ?? '').length > 0);
         return !found;
     });
     return found;
 }
+
+/** Characters the writer may put a backslash before: an address the core rule reads (`//…`, a mail address) that holds none is written the same as any text. */
+const MAY_ESCAPE = /[\\`*~_[\]<&$^]|==|\+\+|!!/;
+
+/**
+ * The addresses in `text`, the text of `node` — typed or pasted, no link yet —
+ * that are written as they stand: a backslash is a character of an address, so
+ * none may be escaped (`https://x.de/a\_` is another one), and what is written
+ * next to one must not be read into it (`judged`). None in a link's text, nor
+ * in code, superscript and subscript, where the parser reads no address; and
+ * none that holds a character its place cannot (`st`: a note's part, a table
+ * cell), which is written as any text is.
+ */
+function typedAddresses(node: Node, text: string, st?: StateInternals): readonly TypedAddress[] {
+    if (!ADDRESS_PRETEST.test(text) || node.marks.some(m => ADDRESS_FREE_MARKS.has(m.type.name))) {
+        return [];
+    }
+    const found = remembered(typedCache, text, t => addressesIn(engine(), t)).filter(a => a.early || MAY_ESCAPE.test(text.slice(a.from, a.to)));
+    const terminator = st?.notePart === undefined ? null : PART_TERMINATORS[st.notePart];
+    return st === undefined ? found : found.filter(a => {
+        const address = text.slice(a.from, a.to);
+        return !(terminator !== null && address.includes(terminator.raw)) && !(st.noteMarker !== undefined && address.includes(st.noteMarker))
+            && !(st.inTableCell === true && /[|`]/.test(address));
+    });
+}
+
+/** The marks whose text the parser reads no address in. */
+const ADDRESS_FREE_MARKS: ReadonlySet<string> = new Set(['link', 'code', 'sup', 'sub']);
+
+/** A `scheme://` in text that is not written as an address. */
+const HOLLOW_ADDRESS = /(?<![a-z0-9.+-])[a-z][a-z0-9.+-]*:\/\//gi;
+
+/** Of each `scheme://` a trial wrote in text (`hollow`), those the engine read an address from (`read`) that is none of the `bare` ones written. */
+function madeAddresses(read: readonly ReadAutoLink[], bare: readonly BareLink[], hollow: readonly HollowAddress[]): HollowAddress[] {
+    if (hollow.length === 0) {
+        return [];
+    }
+    const written = new Set(bare.map(b => linksKey([b])));
+    const made = read.filter(l => l.bare && !written.has(linksKey([l])));
+    // By the end of it: an escape before the scheme ends the text it is read from (`C\+\+http://…`).
+    return hollow.filter(h => made.some(l => h.scheme.endsWith(l.text.slice(0, l.text.indexOf('//') + 2)) && l.text.includes('://')));
+}
+
+/**
+ * `textblock` with each address link the file spells otherwise than it shows
+ * (`AddressSource`) holding the address as written, so that every step of the
+ * writing reads one text; itself where it holds none. One for one textblock:
+ * what is planned for it is kept by it (`AddressForms`).
+ */
+function spelledOut(textblock: Node): Node {
+    let known = spelledOutCache.get(textblock);
+    if (known === undefined) {
+        const children: Node[] = [];
+        let differs = false;
+        textblock.forEach(child => {
+            const written = child.isText && addressMarkOf(child.marks) !== null ? textAsWritten(child) : null;
+            differs ||= written !== null && written !== child.text;
+            children.push(written === null || written === child.text ? child : withText(child, written));
+        });
+        known = differs ? textblock.copy(Fragment.fromArray(children)) : textblock;
+        spelledOutCache.set(textblock, known);
+    }
+    return known;
+}
+
+const spelledOutCache = new WeakMap<Node, Node>();
 
 /** How many links of a text whose place is not certain a judgement reads again one by one (`misreadBareLinks`); past them, such a link is written `[…](…)`. */
 const BLANKED_READS = 8;
@@ -709,7 +852,9 @@ const marks: ConstructorParameters<typeof MarkdownSerializer>[1] = {
             // Written unescaped: a backslash inside a URL is part of the URL.
             st.inAutolink = true;
             if (form === 'bare') {
-                st.bareLinks?.push({ parent, index, start: st.out.length, text: parent.child(index).text ?? '', href: mark.attrs.href as string });
+                const text = parent.child(index).text ?? '';
+                const href = mark.attrs.href as string;
+                st.bareLinks?.push({ parent, place: String(index), start: st.out.length, text, href, otherwise: formInstead(st, parent, String(index), textAfter(parent, index), text, href, 'inline') });
             }
             return form === 'angle' ? HOLD_OPEN + '<' : HOLD_OPEN;
         },
@@ -905,19 +1050,21 @@ export class OrderedInlineState extends LibraryState {
 
     /**
      * `parent` written as `renderInline` writes it, judged first where it
-     * holds a link read with linkify or a shortcut (`judged`): which links are
-     * written `[…](…)`, and where a shortcut takes a backslash. A textblock
+     * holds an address or a shortcut (`judged`): which addresses are not
+     * written bare, and where a shortcut takes a backslash. A textblock
      * written inside another — a note's part — is judged with it, in the
-     * text of the textblock that holds it.
+     * text of the textblock that holds it. A link whose text is its address
+     * made readable is written as the file spells it (`spelledOut`).
      */
-    renderInline(parent: Node, fromBlockStart = true): void {
+    renderInline(textblock: Node, fromBlockStart = true): void {
+        const parent = spelledOut(textblock);
         const st = internals(this);
-        const outerLinks = st.inlineLinks;
+        const outerForms = st.addressForms;
         const outerPlan = st.shortcutPlan;
         const outermost = st.escapedTexts === undefined && st.shortcutPlan === undefined;
         if (outermost && (holdsBareCandidate(parent) || SHORTCUT_PRETEST.test(parent.textContent))) {
-            const judged = this.judged(parent, fromBlockStart, outerLinks);
-            st.inlineLinks = judged.inline;
+            const judged = this.judged(parent, fromBlockStart, outerForms);
+            st.addressForms = judged.forms;
             st.shortcutPlan = { next: 0, entries: judged.escapes };
         }
         try {
@@ -927,49 +1074,60 @@ export class OrderedInlineState extends LibraryState {
                 this.renderOrdered(parent, fromBlockStart);
             }
         } finally {
-            st.inlineLinks = outerLinks;
+            st.addressForms = outerForms;
             st.shortcutPlan = outerPlan;
         }
     }
 
     /**
-     * How `parent` is written where links read with linkify or shortcuts
-     * stand in it, read by the parser rather than predicted: it is written on
-     * a state of its own (`trial`), with no shortcut escaped, and the page's
-     * engine reads that text whole (`autoLinksRead`).
+     * How `parent` is written where addresses or shortcuts stand in it, read
+     * by the parser rather than predicted: it is written on a state of its own
+     * (`trial`), every address bare and with no shortcut escaped, and the
+     * page's engine reads that text whole (`autoLinksRead`).
      *
-     * A bare link the engine does not read where it was written, with the
-     * node's text and address, is written `[…](…)` (`inlineLinks`); again
-     * until every bare one reads back. So the delimiters of the marks around
-     * a link and the node after it, whatever it is, are judged as written
-     * (`**http://x.com**s`, `http://x.com/p.*b*`, `http://x.comb`). `outer`'s
-     * links stay as they are.
+     * An address the engine does not read where it was written, with its text
+     * and address, is written with the character after it bare (`open`), else
+     * `<…>`, or where that is none either as a link
+     * `[…](…)` and in text as text (`addressForms`); again until every bare one
+     * reads back. So the delimiters of the marks around an address and what
+     * stands after it, whatever it is, are judged as written
+     * (`==http://x.com/a==`, `http://x.com/p.*b*`, `http://x.com/a_` typed on). A
+     * `scheme://` in text from which the engine reads an address with what is
+     * written next (`==https://==`) is `split`. `outer`'s
+     * addresses stay as they are.
      *
      * Then the shortcuts (`plannedEscapes`), by the links of that same text.
      */
-    private judged(parent: Node, fromBlockStart: boolean, outer: Map<Node, Set<number>> | undefined): { inline: Map<Node, Set<number>>; escapes: ShortcutPlan['entries'] } {
+    private judged(parent: Node, fromBlockStart: boolean, outer: AddressForms | undefined): { forms: AddressForms; escapes: ShortcutPlan['entries'] } {
         const st = internals(this);
-        const inline = new Map(outer ?? []);
-        st.inlineLinks = inline;
+        const forms: AddressForms = new Map([...(outer ?? [])].map(([holder, places]) => [holder, new Map(places)]));
+        st.addressForms = forms;
+        const write = (holder: Node, place: string, form: AddressForm) => {
+            forms.set(holder, (forms.get(holder) ?? new Map<string, AddressForm>()).set(place, form));
+        };
         for (;;) {
             const bare: BareLink[] = [];
             const texts: EscapedText[] = [];
+            const hollow: HollowAddress[] = [];
             // The order depends on the links' forms, which change the text the orders write.
-            const text = this.trial(parent, fromBlockStart, !this.libraryOrderFor(parent, fromBlockStart), bare, texts);
+            const text = this.trial(parent, fromBlockStart, !this.libraryOrderFor(parent, fromBlockStart), bare, texts, hollow);
             const read = autoLinksRead(text);
+            const made = madeAddresses(read, bare, hollow);
+            made.forEach(h => write(h.parent, h.place, 'split'));
             let misread = misreadBareLinks(text, read, bare);
-            if (misread.length === 0) {
-                // A shortcut whose backslash linkify would take into a bare link beside it (`/p\<3`): that
-                // link is written `[…](…)`, which ends it, and the shortcut is escaped.
+            if (misread.length === 0 && made.length === 0) {
+                // A shortcut whose backslash linkify would take into a bare address beside it (`/p\<3`): that
+                // address is written `<…>`, which ends it, and the shortcut is escaped.
                 const { plan, dropped } = plannedEscapes(text, read, texts);
                 misread = bare.filter(b => dropped.some(d => d.start === b.start + b.text.length || d.end === b.start));
                 if (misread.length === 0) {
-                    return { inline, escapes: plan };
+                    return { forms, escapes: plan };
                 }
             }
-            for (const { parent: holder, index } of misread) {
-                inline.set(holder, new Set([...(inline.get(holder) ?? []), index]));
-            }
+            // A closing delimiter one of them took leaves its run open for a `_` in an address read after the
+            // inline rules (`//…`, `www.…`): those are judged once the others stand.
+            const early = misread.filter(b => b.text.includes('://'));
+            (early.length > 0 || made.length > 0 ? early : misread).forEach(b => write(b.parent, b.place, b.otherwise));
         }
     }
 
@@ -1021,17 +1179,19 @@ export class OrderedInlineState extends LibraryState {
      * `parent` written on a state of its own, in the order of the runs or the
      * library's, hold markers removed. Given `bare` and `texts`, it is written
      * with no shortcut escaped, and says where in that text it wrote each
-     * bare link and each text holding a shortcut.
+     * bare address and each text holding a shortcut, and in `hollow` what is
+     * no address yet.
      */
-    private trial(parent: Node, fromBlockStart: boolean, ordered: boolean, bare?: BareLink[], texts?: EscapedText[]): string {
+    private trial(parent: Node, fromBlockStart: boolean, ordered: boolean, bare?: BareLink[], texts?: EscapedText[], hollow?: HollowAddress[]): string {
         const st = internals(this);
         const state = new OrderedInlineState(st.nodes, st.marks, this.options);
         const into = internals(state);
         into.inAutolink = st.inAutolink;
         into.inTightList = st.inTightList;
         into.linkForm = st.linkForm;
-        into.inlineLinks = st.inlineLinks;
+        into.addressForms = st.addressForms;
         into.bareLinks = bare;
+        into.hollowAddresses = hollow;
         into.escapedTexts = texts;
         into.notePart = st.notePart;
         into.noteMarker = st.noteMarker;
@@ -1206,8 +1366,8 @@ const orderVerdictCache = new Map<string, boolean>();
  * The inline content of `parent` as the parser can give it back: each run of
  * text by its marks' kinds (`markKind`), adjacent text under the same marks one run, an
  * inline node by its type, marks and content. Req Explorer's decoration is
- * not written, and a hard break's marks are dropped at a run's end, so
- * neither counts.
+ * not written, a hard break's marks are dropped at a run's end, and an address
+ * typed is a link only to the parser, so none of them counts.
  */
 function inlineModel(parent: Node): string {
     const parts: string[] = [];
@@ -1221,13 +1381,14 @@ function inlineModel(parent: Node): string {
         marksOfText = null;
     };
     parent.forEach(child => {
-        const marks = `[${child.marks.filter(m => m.type.name !== 'req_ref').map(markKind).join(',')}]`;
+        const address = addressMarkOf(child.marks);
+        const marks = `[${child.marks.filter(m => m.type.name !== 'req_ref' && m !== address).map(markKind).join(',')}]`;
         if (child.isText) {
             if (marks !== marksOfText) {
                 flush();
                 marksOfText = marks;
             }
-            text += child.text;
+            text += textAsWritten(child);
             return;
         }
         flush();
@@ -1287,9 +1448,9 @@ const LITERAL_REFERENCE = /\[\^([^\]\s]+)\]/g;
  * before `(`, `[` or `{`, or before more of the line than this text holds
  * (review 1 M1); none in code, superscript or subscript, whose text is written as it is anyway, and none
  * in a textblock holding another caret, which it would pair with as a
- * superscript. `[]` where it holds none.
+ * superscript. `[]` where it holds none. `after`: the character after `text`, where it is a part of the node's.
  */
-function undefinedLiterals(text: string, node: Node, parent: Node): { text: string; literal: boolean }[] {
+function undefinedLiterals(text: string, node: Node, parent: Node, after = ''): { text: string; literal: boolean }[] {
     if (!footnoteLabelsKnown || !text.includes('[^') || node.marks.some(m => m.type.spec.code === true || m.type.name === 'sup' || m.type.name === 'sub')) {
         return [];
     }
@@ -1306,7 +1467,7 @@ function undefinedLiterals(text: string, node: Node, parent: Node): { text: stri
         const at = m.index ?? 0;
         // Right before `(`, `[` or `{` it would read as a link, a reference link or attributes: escaped, as before Q2 —
         // so at a text's end too, unless the textblock ends there (review 1 M1, Daniel).
-        const next = text.charAt(at + m[0].length);
+        const next = text.charAt(at + m[0].length) || after;
         if (next === '' ? parent.lastChild !== node : '([{'.includes(next)) {
             continue;
         }
@@ -1336,28 +1497,131 @@ function afterFootnoteLabel(st: StateInternals, parent: Node, index: number): bo
 }
 
 /**
- * The web address that ends `text`, child `index` of `parent`, where the engine
- * would read the closing `_` written right after it into the address
- * (`_see https://x/a_` is an address ending in `_`, and no emphasis): it is
- * written `<https://x/a>` then, which ends where its `>` does. `null` where the
- * text ends no `_` or `__` run, where the engine reads the address as it is,
- * and where its place takes no `<…>` form (`linkForm`).
+ * `text`, the text of `node` or a part of it, written escaped. `after`: the
+ * character that follows it in the node, if any.
  */
-function addressBeforeCloser(st: StateInternals, text: string, node: Node, parent: Node, index: number): string | null {
+function writePlainText(state: MarkdownSerializerState, text: string, node: Node, parent: Node, after: string): void {
+    const st = internals(state);
+    // A `[^x]` written as text whose label the document does not define stays as written (Q2): escaped,
+    // a definition written later would no longer find it. Read back as the text it is (`readItems`).
+    const literals = undefinedLiterals(text, node, parent, after);
+    if (st.notePart === undefined) {
+        if (literals.length === 0) {
+            state.text(text);
+            return;
+        }
+        for (const part of literals) {
+            state.text(part.text, !part.literal);
+        }
+        return;
+    }
+    // Superscript and subscript in a sidebar keep the backslash escape:
+    // their plugins read no character reference, the sidebar rule reads
+    // an escaped marker as no end, and the plugins unescape it.
+    const sidebarRaw = (st.notePart === 'left' || st.notePart === 'right') && node.marks.some(m => m.type.name === 'sup' || m.type.name === 'sub');
+    const escaped = literals.length === 0 ? state.esc(text, false) : literals.map(part => (part.literal ? part.text : state.esc(part.text, false))).join('');
+    // Never at a line start: the note's opening marker is before it.
+    state.text(sidebarRaw ? escaped : partText(st.notePart, escaped), false);
+}
+
+/**
+ * The address `a` of `text` as it is, bare or in `<…>`: held, so that no line
+ * breaks at it and nothing escapes a character of it.
+ */
+function writeAddress(state: MarkdownSerializerState, text: string, a: TypedAddress, form: 'bare' | 'angle', parent: Node, place: string): void {
+    const st = internals(state);
+    const address = text.slice(a.from, a.to);
+    state.write();
+    if (form === 'bare') {
+        st.bareLinks?.push({ parent, place, start: st.out.length, text: address, href: a.href, otherwise: formInstead(st, parent, place, text.slice(a.to), address, a.href, 'text') });
+    }
+    state.text(form === 'bare' ? HOLD_OPEN + address + HOLD_CLOSE : `${HOLD_OPEN}<${address}>${HOLD_CLOSE}`, false);
+}
+
+/**
+ * `text`, child `index` of `parent`, with the addresses in it as they are
+ * (`typedAddresses`) and the text between them escaped.
+ */
+function writeText(state: MarkdownSerializerState, text: string, node: Node, parent: Node, index: number): void {
+    const st = internals(state);
+    const forms = st.addressForms?.get(parent);
+    const addressFree = node.marks.some(m => ADDRESS_FREE_MARKS.has(m.type.name));
+    let last = 0;
+    const raw = (to: number) => {
+        state.text(text.slice(last, to), false);
+        st.atBlockStart = false;
+        last = to;
+    };
+    const escaped = (to: number) => {
+        if (to > last) {
+            writePlainText(state, text.slice(last, to), node, parent, text.charAt(to));
+            // A line's first characters are written.
+            st.atBlockStart = false;
+        }
+        last = to;
+    };
+    const plain = (to: number) => {
+        const from = last;
+        for (const hollow of addressFree ? [] : text.slice(from, to).matchAll(HOLLOW_ADDRESS)) {
+            const slashes = from + hollow.index + hollow[0].length - 2;
+            const place = `${index}:@${slashes}`;
+            if (forms?.get(place) === 'split') {
+                // `https:\//`: the inline rule finds no `://` there, and what follows is no address' start.
+                escaped(slashes);
+                state.text('\\/', false);
+                last++;
+            } else {
+                st.hollowAddresses?.push({ parent, place, scheme: hollow[0] });
+            }
+        }
+        escaped(to);
+    };
+    // After an address that ends at this character, and would take a backslash before it (`open`).
+    const openRun = () => unescapedRun(parent, text.slice(last));
+    if (index > 0 && forms?.get(String(index - 1)) === 'open') {
+        raw(openRun());
+    }
+    const [opens, closes] = highlightEdges(st, text, node, parent, index);
+    if (opens && last === 0) {
+        state.text('\\=', false);
+        last = 1;
+    }
+    typedAddresses(node, text, st).forEach((a, k) => {
+        const place = `${index}:${k}`;
+        const form = forms?.get(place) ?? 'bare';
+        if (form !== 'text') {
+            plain(a.from);
+            writeAddress(state, text, a, form === 'angle' ? 'angle' : 'bare', parent, place);
+            st.atBlockStart = false;
+            last = a.to;
+            if (form === 'open') {
+                raw(last + openRun());
+            }
+        }
+    });
+    if (closes && last < text.length) {
+        plain(text.length - 1);
+        state.text('\\=', false);
+        return;
+    }
+    plain(text.length);
+}
+
+/**
+ * Whether `text`, about to be written, begins and ends with a single `=` right
+ * inside a highlight's `==` (`==a===`): three in a row are read as another
+ * `==`, so it is escaped (`==a\===`), while one elsewhere in a text stands for
+ * itself. The highlight closes first where no mark that ends with it began after it.
+ */
+function highlightEdges(st: StateInternals, text: string, node: Node, parent: Node, index: number): [boolean, boolean] {
+    const opens = /^=(?!=)/.test(text) && st.out.endsWith(INLINE_MARKERS.mark);
+    const highlight = text.length > 1 && /(?<!=)=$/.test(text) ? node.marks.find(m => m.type.name === 'mark') : undefined;
     const next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
-    const closes = node.marks.some(m => (m.type.name === 'em' || m.type.name === 'strong')
-        && !opensInsideWords(String(m.attrs.markup ?? '*')) && !(next !== null && m.isInSet(next.marks)));
-    if (!closes || st.inAutolink || node.marks.some(m => m.type.name === 'link')) {
-        return null;
+    if (highlight === undefined || (next !== null && highlight.isInSet(next.marks))) {
+        return [opens, false];
     }
-    const address = /(?:^|[^a-z0-9.+-])([a-z][a-z0-9.+-]*:\/\/[^\s<>]+)$/i.exec(text)?.[1];
-    if (address === undefined || !autoLinksRead(`${address}_`).some(l => l.text.length > address.length)) {
-        return null;
-    }
-    const { notePart: part, noteMarker, inTableCell } = st;
-    const taken = (part !== undefined && PART_TERMINATORS[part] !== null) || (noteMarker !== undefined && address.includes(noteMarker))
-        || (inTableCell === true && /[|`]/.test(address));
-    return taken ? null : address;
+    const [from] = markSpan(highlight, parent, index);
+    return [opens, !node.marks.some(m => !(next !== null && m.isInSet(next.marks)) && markSpan(m, parent, index)[0] > from)];
 }
 
 /** The inline node serializers, shared by the block serializer and the inline-only one. */
@@ -1369,33 +1633,12 @@ const inlineNodes: NodeSerializers = {
             // `[^x](u)` is a link to the engine, whose link rule runs before the footnote's.
             state.write('\\');
         }
-        // A `[^x]` written as text whose label the document does not define stays as written (Q2): escaped,
-        // a definition written later would no longer find it. Read back as the text it is (`readItems`).
-        const literals = st.inAutolink ? [] : undefinedLiterals(text, node, parent);
-        const address = literals.length === 0 ? addressBeforeCloser(st, text, node, parent, index) : null;
-        if (address !== null) {
-            const before = text.slice(0, -address.length);
-            state.text(st.notePart === undefined ? before : partText(st.notePart, state.esc(before, false)), st.notePart === undefined);
-            state.text(`${HOLD_OPEN}<${address}>${HOLD_CLOSE}`, false);
+        if (st.inAutolink) {
+            // An address, bare or in `<…>`: a backslash would be a character of it.
+            state.text(text, false);
             return;
         }
-        if (st.notePart === undefined || st.inAutolink) {
-            if (literals.length === 0) {
-                state.text(text, !st.inAutolink);
-                return;
-            }
-            for (const part of literals) {
-                state.text(part.text, !part.literal);
-            }
-            return;
-        }
-        // Superscript and subscript in a sidebar keep the backslash escape:
-        // their plugins read no character reference, the sidebar rule reads
-        // an escaped marker as no end, and the plugins unescape it.
-        const sidebarRaw = (st.notePart === 'left' || st.notePart === 'right') && node.marks.some(m => m.type.name === 'sup' || m.type.name === 'sub');
-        const escaped = literals.length === 0 ? state.esc(text, false) : literals.map(part => (part.literal ? part.text : state.esc(part.text, false))).join('');
-        // Never at a line start: the note's opening marker is before it.
-        state.text(sidebarRaw ? escaped : partText(st.notePart, escaped), false);
+        writeText(state, text, node, parent, index);
     },
     wiki_embed(state, node) {
         const st = internals(state);
@@ -1924,6 +2167,8 @@ const readCache = new Map<string, ReadSidebar[]>();
 const READ_CACHE_SIZE = 512;
 /** The links the engine read by themselves in a text (`autoLinksRead`), by the text; as many as `readCache`. */
 const autoLinkCache = new Map<string, ReadAutoLink[]>();
+/** The addresses in a text as the engine's linkify-it finds them (`addressesIn`), by the text; as many as `readCache`. */
+const typedCache = new Map<string, TypedAddress[]>();
 /**
  * Read textblocks with the engine `definition` describes — the host's, posted
  * with each document (`inlineEngineDefinition`): its linkify and typographer
@@ -1943,6 +2188,7 @@ export function setInlineEngine(definition: InlineEngineDefinition): void {
     }
     readCache.clear();
     autoLinkCache.clear();
+    typedCache.clear();
     escapeCache.clear();
     cellCache = new WeakMap();
     writtenCache = new WeakMap();
@@ -4038,8 +4284,8 @@ function weighedMarks(marks: readonly Mark[]): Mark[] {
 
 /**
  * `marks` without a bare address linkify reads, where `other` holds no link there: a link is the parser's to find, and
- * the writer's to write `[url](url)`. Of the marks `read` back, also without an address in `<…>`: the writer puts one so
- * where a closing `_` follows it (`addressBeforeCloser`), and any other `<` of the text is escaped.
+ * the writer's to write `[url](url)`. Of the marks `read` back, also without an address in `<…>`: the writer puts a typed
+ * one so where it would not read back bare (`judged`), and any other `<` of the text is escaped.
  */
 function withoutLinkify(marks: readonly Mark[], other: readonly Mark[], read = false): readonly Mark[] {
     return other.some(m => m.type.name === 'link') ? marks
@@ -4066,7 +4312,8 @@ function readItems(textblock: Node): ReadItem[] {
         parent.forEach(child => {
             const marks = weighedMarks(child.marks);
             if (child.isText) {
-                for (const ch of child.text ?? '') {
+                // An address as the file spells it: what the save writes, and what was typed (#231).
+                for (const ch of textAsWritten(child)) {
                     if (/\S/.test(ch)) {
                         out.push({ key: `${path}|${ch}`, marks });
                     }
