@@ -3,7 +3,7 @@ import { MarkdownSerializer, MarkdownSerializerState } from 'prosemirror-markdow
 import { Mark, Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import type { Mapping } from 'prosemirror-transform';
-import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
+import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, opensInsideWords, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
 import { AttrPair, NOTE_SYNTAX_CHARS, fenceHolder, joinAttrs, parseAttrsLiteral, sameAttrs } from './attrs';
 import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
 import { Environment, Token } from '../@types/markdown-it';
@@ -379,8 +379,9 @@ function markSpan(mark: Mark, parent: Node, index: number): [number, number] {
  * The delimiter the source wrote, `*`/`**` where it wrote none. The four are
  * four elements (`markdown-it-ib`: `<i>`, `<em>`, `<b>`, `<strong>`), which a
  * stylesheet draws as four colours, so the delimiter is content and is never
- * swapped for another (#226). Where an edit glued a `_` run to a letter, or a
- * URL took its closer, the parser no longer reads it as emphasis: the save's
+ * swapped for another (#226). A URL that would take a `_` run's closer is
+ * written `<…>` (`addressBeforeCloser`). Where an edit glued a `_` run to a
+ * letter, the parser no longer reads it as emphasis: the save's
  * comparison (`readsBackAsShown`, which tells the delimiters apart,
  * `readMarkKey`) finds the emphasis lost and the edit is refused, rather than
  * written as `*` in another colour.
@@ -1334,6 +1335,31 @@ function afterFootnoteLabel(st: StateInternals, parent: Node, index: number): bo
     return before?.type.name === 'footnote_ref' && before.attrs.label !== null && st.out.endsWith(`]${HOLD_CLOSE}`);
 }
 
+/**
+ * The web address that ends `text`, child `index` of `parent`, where the engine
+ * would read the closing `_` written right after it into the address
+ * (`_see https://x/a_` is an address ending in `_`, and no emphasis): it is
+ * written `<https://x/a>` then, which ends where its `>` does. `null` where the
+ * text ends no `_` or `__` run, where the engine reads the address as it is,
+ * and where its place takes no `<…>` form (`linkForm`).
+ */
+function addressBeforeCloser(st: StateInternals, text: string, node: Node, parent: Node, index: number): string | null {
+    const next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
+    const closes = node.marks.some(m => (m.type.name === 'em' || m.type.name === 'strong')
+        && !opensInsideWords(String(m.attrs.markup ?? '*')) && !(next !== null && m.isInSet(next.marks)));
+    if (!closes || st.inAutolink || node.marks.some(m => m.type.name === 'link')) {
+        return null;
+    }
+    const address = /(?:^|[^a-z0-9.+-])([a-z][a-z0-9.+-]*:\/\/[^\s<>]+)$/i.exec(text)?.[1];
+    if (address === undefined || !autoLinksRead(`${address}_`).some(l => l.text.length > address.length)) {
+        return null;
+    }
+    const { notePart: part, noteMarker, inTableCell } = st;
+    const taken = (part !== undefined && PART_TERMINATORS[part] !== null) || (noteMarker !== undefined && address.includes(noteMarker))
+        || (inTableCell === true && /[|`]/.test(address));
+    return taken ? null : address;
+}
+
 /** The inline node serializers, shared by the block serializer and the inline-only one. */
 const inlineNodes: NodeSerializers = {
     text(state, node, parent, index) {
@@ -1346,6 +1372,13 @@ const inlineNodes: NodeSerializers = {
         // A `[^x]` written as text whose label the document does not define stays as written (Q2): escaped,
         // a definition written later would no longer find it. Read back as the text it is (`readItems`).
         const literals = st.inAutolink ? [] : undefinedLiterals(text, node, parent);
+        const address = literals.length === 0 ? addressBeforeCloser(st, text, node, parent, index) : null;
+        if (address !== null) {
+            const before = text.slice(0, -address.length);
+            state.text(st.notePart === undefined ? before : partText(st.notePart, state.esc(before, false)), st.notePart === undefined);
+            state.text(`${HOLD_OPEN}<${address}>${HOLD_CLOSE}`, false);
+            return;
+        }
         if (st.notePart === undefined || st.inAutolink) {
             if (literals.length === 0) {
                 state.text(text, !st.inAutolink);
@@ -4003,9 +4036,14 @@ function weighedMarks(marks: readonly Mark[]): Mark[] {
     return marks.filter(m => m.type.name !== 'req_ref');
 }
 
-/** `marks` without a bare address linkify reads, where `other` holds no link there: a link is the parser's to find, and the writer's to write `[url](url)`. */
-function withoutLinkify(marks: readonly Mark[], other: readonly Mark[]): readonly Mark[] {
-    return other.some(m => m.type.name === 'link') ? marks : marks.filter(m => !(m.type.name === 'link' && m.attrs.markup === 'linkify'));
+/**
+ * `marks` without a bare address linkify reads, where `other` holds no link there: a link is the parser's to find, and
+ * the writer's to write `[url](url)`. Of the marks `read` back, also without an address in `<…>`: the writer puts one so
+ * where a closing `_` follows it (`addressBeforeCloser`), and any other `<` of the text is escaped.
+ */
+function withoutLinkify(marks: readonly Mark[], other: readonly Mark[], read = false): readonly Mark[] {
+    return other.some(m => m.type.name === 'link') ? marks
+        : marks.filter(m => !(m.type.name === 'link' && (m.attrs.markup === 'linkify' || (read && m.attrs.markup === 'autolink'))));
 }
 
 /**
@@ -4125,7 +4163,7 @@ function pairsDiffer(pairs: readonly [Node, Node][]): { cause: ReadCause; at: No
                 return { cause: left === undefined ? { kind: 'text', noun: '' } : { kind: 'lost', noun: markNoun(left) }, at };
             }
             const wantMarks = withoutLinkify(w.marks, g.marks);
-            const gotMarks = withoutLinkify(g.marks, w.marks);
+            const gotMarks = withoutLinkify(g.marks, w.marks, true);
             const wantKeys = wantMarks.map(m => readMarkKey(m)).sort();
             const gotKeys = gotMarks.map(m => readMarkKey(m)).sort();
             if (wantKeys.join('+') === gotKeys.join('+')) {

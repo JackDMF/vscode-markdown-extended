@@ -148,11 +148,50 @@ suite('Editor emphasis delimiters: a mark keeps its delimiter, its colour (#226)
         }
     });
 
-    test('a URL that takes a green run\'s closing `_` is refused, not written as `*`', () => {
-        const p = paragraph(t('Siehe '), t('dort https://example.com/a', S.marks.em.create({ markup: '_' })), t(' hier.'));
-        const written = writeParagraph(p);
-        assert.strictEqual(written, 'Siehe _dort https://example.com/a_ hier.\n');
-        assert.deepStrictEqual(literalNotReadBack(p)?.cause, { kind: 'lost', noun: 'emphasis' });
+    for (const [name, content, wanted] of [
+        ['green', [t('dort https://example.com/a', S.marks.em.create({ markup: '_' })), t(' hier.')], '_dort <https://example.com/a>_ hier.'],
+        ['blue, a full stop after it', [t('dort https://example.com/a', S.marks.strong.create({ markup: '__' })), t('.')], '__dort <https://example.com/a>__.'],
+        ['blue in yellow', [t('dort https://example.com/a', S.marks.em.create({ markup: '*' }), S.marks.strong.create({ markup: '__' })), t(' hier.')], '*__dort <https://example.com/a>__* hier.'],
+        ['with a `_` in the address', [t('dort https://example.com/a_b', S.marks.em.create({ markup: '_' })), t(' hier.')], '_dort <https://example.com/a_b>_ hier.'],
+        // Not where the engine ends the address itself, nor where another delimiter or a word follows.
+        ['in brackets', [t('(https://example.com/a)', S.marks.em.create({ markup: '_' })), t(' hier.')], '_(https://example.com/a)_ hier.'],
+        ['a host alone', [t('dort https://example.com', S.marks.em.create({ markup: '_' })), t(' hier.')], '_dort https://example.com_ hier.'],
+        ['a word after it', [t('dort https://example.com/a hier', S.marks.em.create({ markup: '_' })), t('.')], '_dort https://example.com/a hier_.'],
+        ['yellow', [t('dort https://example.com/a', S.marks.em.create({ markup: '*' })), t(' hier.')], '*dort https://example.com/a* hier.'],
+        ['no mark', [t('dort https://example.com/a hier.')], 'dort https://example.com/a hier.'],
+    ] as const) {
+        test(`a URL at a run's end (${name}): ${wanted}, read back as shown`, () => {
+            const p = paragraph(t('Siehe '), ...content);
+            const written = writeParagraph(p);
+            assert.strictEqual(written, `Siehe ${wanted}\n`);
+            assert.ok(literalNotReadBack(p) === null, written);
+            assert.strictEqual(kinds(readBack(written)).replace(/\+link|link\+?/g, ''), kinds(p), written);
+            // Read from the file, then changed elsewhere in the paragraph, its address is written as it was.
+            const state = stateOf(written);
+            assert.strictEqual(saved(state, state.tr.insertText('X', 1)), `X${written}`);
+        });
+    }
+
+    test('an address typed at the end of a green or blue word: every character is taken', () => {
+        for (const d of ['_', '__']) {
+            let state = stateOf(`Ein ${d}check${d} hier.\n`);
+            let at = posOf(state.doc, 'check') + 5;
+            const lines: string[] = [];
+            for (const ch of ' https://x.de/a b') {
+                const tr = state.tr.insertText(ch, at++);
+                assert.strictEqual(noteRefusal(tr), null, ch);
+                state = state.apply(tr);
+                lines.push(write(state.doc));
+            }
+            assert.deepStrictEqual(lines.slice(-3), [`Ein ${d}check <https://x.de/a>${d} hier.\n`, `Ein ${d}check <https://x.de/a>${d} hier.\n`, `Ein ${d}check https://x.de/a b${d} hier.\n`]);
+        }
+    });
+
+    test('a URL a place takes in no other form is refused, not written as `*`', () => {
+        const p = S.nodes.table_cell.create(null, [t('dort https://example.com/a|b', S.marks.em.create({ markup: '_' }))]);
+        const table = touched(S.nodes.table.create(null, [S.nodes.table_row.create(null, [S.nodes.table_header.create(null, [t('a')])]), S.nodes.table_row.create(null, [p])]));
+        assert.ok(write(S.nodes.doc.create(null, [table])).includes('_dort https://example.com/a'), 'still `_`');
+        assert.ok(literalNotReadBack(table) !== null);
     });
 
     for (const kind of SIX) {
