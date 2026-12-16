@@ -537,6 +537,15 @@ class MoreContainer<Id extends string> {
     }
 }
 
+/**
+ * The hover and description of a lock's note that has one of its own (the
+ * review's `Compared with …`): with the whole note in front of it while the
+ * note shows its short form (`Change 2 of 7 · Compared with …`).
+ */
+function lockNoteTitle(full: string, title: string, short: boolean): string {
+    return short ? `${full} · ${title}` : title;
+}
+
 class ToolbarView implements PluginView {
     private readonly mount: HTMLElement;
     private readonly row: HTMLElement;
@@ -939,7 +948,7 @@ class ToolbarView implements PluginView {
         const text = note.firstElementChild as HTMLElement;
         this.row.classList.remove(LOCK_INROW_CLASS, ROW_TIGHT_CLASS);
         note.hidden = true;
-        describeAs(this.row, forms?.full ?? null);
+        describeAs(this.row, forms?.title ?? forms?.full ?? null);
         if (forms === null) {
             note.classList.remove(LOCK_FLASH_CLASS);
             clearTimeout(this.flashTimer);
@@ -973,10 +982,20 @@ class ToolbarView implements PluginView {
             this.row.classList.remove(ROW_TIGHT_CLASS);
             this.row.classList.add(LOCK_INROW_CLASS);
             this.exportIconOnly(false);
-            if (overflows(note)) {
+            this.lockActionsShort(false);
+            // Below a width the lock names (the review's 600 px, as the find bar's count), its short form whatever fits.
+            const width = this.reportedWidths.get(this.row) ?? this.row.clientWidth;
+            if (overflows(note) || width < (page?.shortBelow ?? 0)) {
                 text.textContent = forms.short;
-                // Cut even in its short form: Export's icon, before the reason loses a letter.
-                this.exportIconOnly(overflows(note));
+                // `2/7` alone says less than the row's words: its description and hover lead with the whole note (B1).
+                if (forms.title !== undefined && forms.short !== forms.full) {
+                    describeAs(this.row, lockNoteTitle(forms.full, forms.title, true));
+                }
+            }
+            if (overflows(note) || overflows(this.row)) {
+                // Cut even in its short form: the buttons' short words (`Hide`), then Export's icon, before the reason loses a letter.
+                this.lockActionsShort(true);
+                this.exportIconOnly(overflows(note) || overflows(this.row));
             }
         };
         let moved: RowControl[] = page === null ? fitTools() : [];
@@ -1158,7 +1177,7 @@ class ToolbarView implements PluginView {
     private rowLockForms(): LockForms | null {
         const page = this.pageLock();
         if (page !== null) {
-            return { full: page.full, short: page.short, press: page.refusal };
+            return { full: page.full, short: page.short, press: page.refusal, ...(page.title === undefined ? {} : { title: page.title }) };
         }
         return this.lockRole === null ? null : lockForms(this.lockRole);
     }
@@ -1183,7 +1202,7 @@ class ToolbarView implements PluginView {
         }
         this.lockActionsFor = key;
         const buttons = (page?.actions ?? []).slice(0, 3).map(action => {
-            const button = div('mep-tool mep-row-action');
+            const button = div(`mep-tool mep-row-action${action.iconOnly === true ? ' mep-row-action-icon' : ''}`);
             button.dataset.lockAction = action.id;
             button.setAttribute('role', 'button');
             button.tabIndex = 0;
@@ -1194,8 +1213,19 @@ class ToolbarView implements PluginView {
                 icon.append(...lensLabelNodes(`$(${action.icon})`));
                 button.append(icon);
             }
-            button.append(action.label);
-            this.tips.attach(button, () => plainTip(action.title));
+            if (action.iconOnly === true) {
+                // ↑ ↓: the codicon alone, its words its accessible name, its hover the title with the key.
+                button.setAttribute('aria-label', action.label);
+            } else {
+                const label = span('mep-row-action-label');
+                label.textContent = action.label;
+                if (action.short !== undefined) {
+                    label.dataset.full = action.label;
+                    label.dataset.short = action.short;
+                }
+                button.append(label);
+            }
+            this.tips.attach(button, () => plainTip(action.title), 'below', action.iconOnly !== true);
             const press = (e: Event) => {
                 e.preventDefault();
                 this.host.lockAction?.(action.id);
@@ -1210,6 +1240,22 @@ class ToolbarView implements PluginView {
         });
         this.lockActions.replaceChildren(...buttons);
         this.lockActions.hidden = buttons.length === 0;
+    }
+
+    /**
+     * The lock's buttons in their short words (`PageLockAction.short`, the
+     * review's `Hide`) — `short` true — or their own. A button with a short
+     * form whose `shortBelow` the row is narrower than shows it always, as the
+     * find bar's widths do; the full words are its hover.
+     */
+    private lockActionsShort(short: boolean): void {
+        const width = this.reportedWidths.get(this.row) ?? this.row.clientWidth;
+        const actions = this.pageLock()?.actions ?? [];
+        for (const label of Array.from(this.lockActions.querySelectorAll<HTMLElement>('.mep-row-action-label[data-short]'))) {
+            const id = (label.parentElement as HTMLElement).dataset.lockAction;
+            const below = actions.find(a => a.id === id)?.shortBelow ?? 0;
+            label.textContent = (short || width < below ? label.dataset.short : label.dataset.full) ?? '';
+        }
     }
 
     /** A refused tool was pressed while the row is locked: its reason is pointed at for a moment, not a silent nothing. */
@@ -1280,7 +1326,11 @@ class ToolbarView implements PluginView {
         this.lockNote.hidden = true;
         this.lockNote.append(span('mep-row-lock-text'));
         this.tips.attach(this.lockNote, () => {
-            const full = this.rowLockForms()?.full ?? null;
+            const forms = this.rowLockForms();
+            if (forms?.title !== undefined) {
+                return plainTip(lockNoteTitle(forms.full, forms.title, this.lockNote.textContent !== forms.full));
+            }
+            const full = forms?.full ?? null;
             return full === null || this.lockNote.textContent === full ? null : plainTip(full);
         });
         // The row's right end: what is about the document as a whole, not the

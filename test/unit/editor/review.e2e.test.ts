@@ -1,0 +1,726 @@
+import * as assert from 'assert';
+import * as puppeteer from 'puppeteer';
+import { buildEditorEngine } from '../../../src/editor/host/engineHost';
+import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
+import { parseDocument, parsedDocumentToJSON } from '../../../src/editor/parse';
+import type { WebviewMessage } from '../../../src/editor/protocol';
+import { readOnlyLock } from '../../../src/editor/readOnly';
+import type { ReadOnly } from '../../../src/editor/readOnly';
+import { REVIEW_REFUSAL, REVIEW_UNREADABLE } from '../../../src/editor/review';
+import { EditorPage, EXTENSION_ID, MOD, PM_MULTI_CLICK_MS, closeEditorPage, clickText, delay, editCommand, hoverTip, openEditorPage, pointAt, settle, shot } from './pageHarness';
+
+/** The earlier version: a paragraph, a lock, a paragraph to be removed, a note, a source block, a last line. */
+export const BASE = [
+    '# Garden notes',
+    '',
+    'Water the plants every morning and *check* the leaves on the left side.',
+    '',
+    'The shed needs a new lock before the winter.',
+    '',
+    '_This whole paragraph goes away_ with its words.',
+    '',
+    'A note[^1] stays here.',
+    '',
+    '<div>raw block one</div>',
+    '',
+    'Last line stays.',
+    '',
+    '[^1]: The note text.',
+    '',
+].join('\n');
+
+/**
+ * The page's text, seven changes against `BASE` (`diffDocs`): 1 words added
+ * ("in the big pots"), 2 `*check*` → `_check_`, 3 words removed ("on the left
+ * side"), 4 the `_This whole paragraph_` paragraph removed, 5 a paragraph
+ * added, 6 the source block changed, 7 words added in bold ("and grows").
+ */
+export const CURRENT = [
+    '# Garden notes',
+    '',
+    'Water the plants in the big pots every morning and _check_ the leaves.',
+    '',
+    'The shed needs a new lock before the winter.',
+    '',
+    'A note[^1] stays here.',
+    '',
+    'Fresh lines arrive below it.',
+    '',
+    '<div>raw block two</div>',
+    '',
+    'Last line stays and **grows**.',
+    '',
+    '[^1]: The note text.',
+    '',
+].join('\n');
+
+export const LABEL = 'garden.md (HEAD)';
+
+const GIT: ReadOnly = { reason: 'git', openFile: true };
+
+/** The status a step says: `Change 2 of 7: Formatting changed — was Italic (*), now Emphasis (_)`. */
+const FORMATTING = 'Formatting changed — was Italic (*), now Emphasis (_)';
+
+/**
+ * The review mode in the page (1B, cut 2), in the real bundle, driven as the
+ * host will drive it: a `document`, then `review` with the earlier version.
+ * The marks and bars, what of them never reaches the document, stepping,
+ * leaving, the states around entering, the row in three widths. Each case on
+ * a page of its own.
+ */
+suite('Editor review: the page (e2e)', () => {
+    let editor: EditorPage | undefined;
+    let page: puppeteer.Page;
+    let version = 0;
+    let md: Awaited<ReturnType<typeof buildEditorEngine>> | undefined;
+
+    const open = async (hook: Mocha.Context, width = 1200, height = 800) => {
+        editor = await openEditorPage({ width, height, styles: ['markdown-extended.css'] });
+        if (!editor) {
+            hook.skip();
+        }
+        page = (editor as EditorPage).page;
+        version = 0;
+    };
+
+    const json = async (text: string) => {
+        md ??= await buildEditorEngine(EXTENSION_ID, () => undefined);
+        return parsedDocumentToJSON(parseDocument(md, text, {}));
+    };
+
+    /** The host's document of `text`, read-only where `readOnly` says so. */
+    const show = async (text = CURRENT, readOnly?: ReadOnly, marker = 'Garden notes') => {
+        version++;
+        await (editor as EditorPage).send({ type: 'document', json: await json(text), version, defaultWrap: 90, includes: false, inline: DEFAULT_INLINE_ENGINE, readOnly });
+        await page.waitForFunction(m => document.querySelector('.ProseMirror')?.textContent?.includes(m), {}, marker);
+        await delay(150);
+    };
+
+    /** The host's `review` against `base`. */
+    const review = async (base = BASE, label = LABEL) => {
+        await (editor as EditorPage).send({ type: 'review', base: await json(base), label });
+        await delay(200);
+    };
+
+    /** The page as `show` then `review` leave it, `width` wide. */
+    const reviewing = async (hook: Mocha.Context, width = 1200, height = 800) => {
+        await open(hook, width, height);
+        await show();
+        await review();
+    };
+
+    const posted = async (): Promise<WebviewMessage[]> => (editor as EditorPage).posted();
+    const ofType = async <T extends WebviewMessage['type']>(type: T) => (await posted()).filter((m): m is Extract<WebviewMessage, { type: T }> => m.type === type);
+    const edits = async () => ofType('edit');
+    const text = () => page.$eval('.ProseMirror', el => el.textContent ?? '');
+    const hint = () => page.$eval('.mep-hint', el => ({ text: el.textContent ?? '', shown: !(el as HTMLElement).hidden, tone: (el as HTMLElement).dataset.tone ?? '' }));
+    const hideHint = () => page.evaluate(() => {
+        const el = document.querySelector('.mep-hint') as HTMLElement | null;
+        if (el) {
+            el.hidden = true;
+        }
+    });
+    const live = async () => {
+        await delay(80);
+        return page.$eval('.mep-editor > .mep-live', el => el.textContent ?? '');
+    };
+    /** The text of the block the caret is in, `|` the caret. */
+    const caret = () => page.evaluate(() => {
+        const s = window.getSelection();
+        const node = s?.focusNode;
+        if (!s || !node) {
+            return '';
+        }
+        const el = node.nodeType === 1 ? node as Element : node.parentElement;
+        const block = el?.closest('p, h1, h2, li') ?? el;
+        if (!block) {
+            return '';
+        }
+        const range = document.createRange();
+        range.setStart(block, 0);
+        range.setEnd(node, s.focusOffset);
+        const before = range.toString();
+        return `${before}|${(block.textContent ?? '').slice(before.length)}`;
+    });
+    const key = async (k: puppeteer.KeyInput, ...mods: puppeteer.KeyInput[]) => {
+        for (const m of mods) {
+            await page.keyboard.down(m);
+        }
+        await page.keyboard.press(k);
+        for (const m of [...mods].reverse()) {
+            await page.keyboard.up(m);
+        }
+        await delay(120);
+    };
+
+    /** The formatting row as a person sees it: the note, the lock's buttons (an icon's by its name), the tools, Export. */
+    const row = () => page.$eval('.mep-toolbar', bar => {
+        const visible = (el: Element | null) => el !== null && (el as HTMLElement).offsetParent !== null && el.getBoundingClientRect().width > 0;
+        const note = bar.querySelector('.mep-row-lock-text');
+        const rowBox = bar.getBoundingClientRect();
+        return {
+            note: visible(note) ? note?.textContent ?? '' : null,
+            actions: Array.from(bar.querySelectorAll('.mep-row-lock-actions [data-lock-action]')).filter(visible)
+                .map(el => el.classList.contains('mep-row-action-icon') ? `[${el.getAttribute('aria-label')}]` : el.textContent),
+            groups: Array.from(bar.querySelectorAll(':scope > .mep-row-group')).filter(visible).length,
+            description: bar.getAttribute('aria-description'),
+            overflow: Array.from(bar.querySelectorAll(':scope > *')).filter(visible).some(el => el.getBoundingClientRect().right > rowBox.right + 0.5),
+            noteCut: note !== null && (note as HTMLElement).scrollWidth > (note as HTMLElement).clientWidth + 1,
+        };
+    });
+    const press = async (id: string) => {
+        await page.click(`[data-lock-action="${id}"]`);
+        await delay(150);
+    };
+
+    teardown(async function () {
+        await closeEditorPage(this, editor);
+        editor = undefined;
+    });
+
+    test('the marks: words added underlined, the format change dotted, removed words and the removed paragraph drawn muted, the source block framed', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        const marks = await page.evaluate(() => {
+            const all = (sel: string) => Array.from(document.querySelectorAll(sel));
+            const style = (el: Element) => getComputedStyle(el);
+            return {
+                review: document.querySelector('.mep-review .ProseMirror') !== null,
+                // One change across a mark's edge is drawn in pieces (`and ` + `grows`): joined by its index.
+                ins: Object.values(all('.ProseMirror .mep-chg-ins').reduce<Record<string, string>>((acc, el) => {
+                    const i = (el as HTMLElement).dataset.chg ?? '';
+                    acc[i] = (acc[i] ?? '') + (el.textContent ?? '');
+                    return acc;
+                }, {})),
+                insLine: [...new Set(all('.ProseMirror .mep-chg-ins').map(el => `${style(el).textDecorationLine} ${style(el).textDecorationStyle}`))],
+                fmt: all('.ProseMirror .mep-chg-fmt').map(el => `${el.textContent} ${style(el).textDecorationStyle}`),
+                del: all('.ProseMirror .mep-chg-del').map(el => ({ text: el.textContent, line: style(el).textDecorationLine, editable: (el.closest('[contenteditable="false"]') !== null), hidden: el.closest('[aria-hidden="true"]') !== null })),
+                removed: all('.ProseMirror .mep-chg-removed').map(el => ({ text: el.textContent, chip: el.querySelector('.mep-chg-chip') !== null })),
+                added: all('.ProseMirror .mep-chg-added').map(el => el.textContent),
+                source: all('.ProseMirror .mep-chg-frame.mep-chg-source').map(el => el.textContent?.trim()),
+                described: all('.ProseMirror [data-chg][aria-description]').map(el => el.getAttribute('aria-description')),
+            };
+        });
+        assert.ok(marks.review, 'the mount carries mep-review');
+        assert.deepStrictEqual(marks.ins, ['in the big pots', 'and grows']);
+        assert.deepStrictEqual(marks.insLine, ['underline solid']);
+        assert.deepStrictEqual(marks.fmt, ['check dotted']);
+        assert.strictEqual(marks.del.length, 1);
+        assert.strictEqual(marks.del[0].text?.trim(), 'on the left side');
+        assert.strictEqual(marks.del[0].line, 'none', 'not struck through');
+        assert.ok(marks.del[0].editable && marks.del[0].hidden, 'a widget: not editable, hidden from a screen reader');
+        assert.deepStrictEqual(marks.removed, [{ text: 'This whole paragraph goes away with its words.', chip: true }]);
+        assert.deepStrictEqual(marks.added, ['Fresh lines arrive below it.']);
+        assert.strictEqual(marks.source.length, 1, 'the source block framed');
+        assert.ok(marks.described.includes(FORMATTING), `each mark says its words: ${JSON.stringify(marks.described)}`);
+        assert.deepStrictEqual((await row()).note, 'Change 1 of 7');
+    });
+
+    test('what was removed is no part of the document: not copied, not found, not written; nothing posted while shown', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await page.evaluate(() => {
+            const w = window as unknown as { clipped: string[] };
+            w.clipped = [];
+            document.addEventListener('copy', e => w.clipped.push((e as ClipboardEvent).clipboardData?.getData('text/plain') ?? ''));
+        });
+        await clickText(page, 'The shed', 2);
+        await key('a', MOD);
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('c', editCommand('c'));
+        await page.keyboard.up(MOD);
+        await delay(150);
+        const clipped = await page.evaluate(() => (window as unknown as { clipped: string[] }).clipped);
+        assert.ok(clipped.length > 0 && clipped.some(c => c.includes('in the big pots')), `copied: ${JSON.stringify(clipped)}`);
+        assert.ok(!clipped.some(c => c.includes('left side') || c.includes('goes away') || c.includes('raw block one')), `nothing removed copied: ${JSON.stringify(clipped)}`);
+        // Find: a word only in removed text has no hits; the count is the current text's.
+        await key('f', MOD);
+        await page.waitForSelector('.mep-find-input', { visible: true });
+        for (const [needle, count] of [['left side', /^No results$/], ['goes away', /^No results$/], ['stays', / of 2$/]] as const) {
+            await page.$eval('.mep-find-input', el => (el as HTMLInputElement).select());
+            await page.keyboard.type(needle);
+            await delay(200);
+            const shown = await page.$$eval('.mep-find-count > *', els => els.filter(e => getComputedStyle(e).display !== 'none').map(e => e.textContent).join(''));
+            assert.match(shown, count, `find "${needle}"`);
+        }
+        await settle();
+        assert.deepStrictEqual(await edits(), [], 'no edit posted while the changes are shown');
+        // Written: after Hide, one letter typed sends the text — without a removed word in it.
+        await key('Escape');
+        await press('hide-changes');
+        await page.keyboard.type('Z');
+        await settle();
+        const sent = await edits();
+        assert.strictEqual(sent.length, 1);
+        assert.ok(!/left side|goes away|raw block one/.test(sent[0].text), `the file holds the current text only: ${sent[0].text}`);
+        assert.ok(sent[0].text.includes('Fresh lines arrive below it.'));
+    });
+
+    test('the bars: one per changed block inside the column\'s left edge, removed dashed, the current one 5 px and moving with the steps', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        const bars = () => page.evaluate(() => Array.from(document.querySelectorAll('.mep-chg-layer > .mep-chg-bar')).map(el => {
+            const r = el.getBoundingClientRect();
+            const line = getComputedStyle(el, '::before');
+            return {
+                kind: ['added', 'modified', 'removed'].find(k => el.classList.contains(`mep-chg-bar-${k}`)),
+                current: el.classList.contains('mep-chg-bar-current'),
+                line: line.width,
+                dashed: line.backgroundImage.startsWith('repeating-linear-gradient'),
+                top: Math.round(r.top),
+                left: Math.round(r.left),
+                height: Math.round(r.height),
+            };
+        }).sort((a, b) => a.top - b.top));
+        const drawn = await bars();
+        // A paragraph that stays, with words added, removed or formatted, is changed; one gone is removed; one new is added (as VS Code's gutter).
+        assert.deepStrictEqual(drawn.map(b => b.kind), ['modified', 'removed', 'added', 'modified', 'modified']);
+        assert.deepStrictEqual(drawn.map(b => b.current), [true, false, false, false, false]);
+        assert.deepStrictEqual(drawn.map(b => b.line), ['5px', '3px', '3px', '3px', '3px']);
+        assert.deepStrictEqual(drawn.map(b => b.dashed), [false, true, false, false, false]);
+        assert.ok(drawn.every(b => b.height > 8), `each as tall as its block: ${JSON.stringify(drawn)}`);
+        // Inside the column, left of its text: the text moved in by the strip.
+        const textLeft = await page.$eval('.ProseMirror p', el => el.getBoundingClientRect().left);
+        assert.ok(drawn.every(b => b.left + 12 <= textLeft + 0.5 && b.left >= textLeft - 13), `in the 12 px strip before the text at ${textLeft}: ${JSON.stringify(drawn.map(b => b.left))}`);
+        // Change 4, the removed paragraph: its bar is the current one.
+        for (let i = 0; i < 3; i++) {
+            await press('next-change');
+        }
+        assert.deepStrictEqual((await bars()).map(b => b.current), [false, true, false, false, false]);
+        // A narrower window: the bars measured again beside their blocks.
+        await page.setViewport({ width: 700, height: 800 });
+        await delay(300);
+        const narrow = await bars();
+        const narrowLeft = await page.$eval('.ProseMirror p', el => el.getBoundingClientRect().left);
+        assert.strictEqual(narrow.length, 5);
+        assert.ok(narrow.every(b => b.left + 12 <= narrowLeft + 0.5), `still before the text: ${JSON.stringify(narrow)}`);
+        // Find's bar opening moves the column down: the bars go with it.
+        await key('f', MOD);
+        await page.waitForSelector('.mep-find-input', { visible: true });
+        await delay(300);
+        const paragraphTop = await page.$eval('.ProseMirror p', el => Math.round(el.getBoundingClientRect().top));
+        const withFind = await bars();
+        assert.ok(Math.abs(withFind[0].top - paragraphTop) <= 2, `the first bar beside its paragraph: ${withFind[0].top} and ${paragraphTop}`);
+        await key('Escape');
+        // Hide: no bar, no strip.
+        await press('hide-changes');
+        assert.strictEqual(await page.$$eval('.mep-chg-bar', els => els.length), 0);
+        assert.strictEqual(await page.$('.mep-review'), null);
+    });
+
+    test('the removed paragraph keeps its highlight\'s colour; a note in removed words reads "reference (note text)" inline', async function () {
+        this.timeout(30000);
+        await open(this);
+        await page.addStyleTag({ content: '.ProseMirror em { background-color: rgb(10, 120, 60); }' });
+        const base = ['# Notes', '', 'Read the line ++page 4|a short remark++ once more today.', '', 'First _kept_ words.', '', '_Gone_ with the old words.', '', 'Second line.', ''].join('\n');
+        const current = ['# Notes', '', 'Read the line once more today.', '', 'First _kept_ words.', '', 'Second line.', ''].join('\n');
+        await show(current, undefined, 'Read the line');
+        await review(base);
+        const drawn = await page.evaluate(() => {
+            const note = document.querySelector('.ProseMirror .mep-chg-del .mep-chg-note') as HTMLElement | null;
+            const removedEm = document.querySelector('.ProseMirror .mep-chg-removed em');
+            const liveEm = Array.from(document.querySelectorAll('.ProseMirror em')).find(el => el.closest('.mep-chg-removed') === null);
+            return {
+                note: note?.textContent ?? null,
+                noteFloat: note ? getComputedStyle(note).float : null,
+                noteInline: note ? getComputedStyle(note).display : null,
+                marginNotes: document.querySelectorAll('.ProseMirror .mep-chg-del .sidenote, .ProseMirror .mep-chg-del [class*="sidenote"]').length,
+                removedEm: removedEm ? getComputedStyle(removedEm).backgroundColor : null,
+                liveEm: liveEm ? getComputedStyle(liveEm).backgroundColor : null,
+            };
+        });
+        assert.strictEqual(drawn.note, 'page 4 (a short remark)');
+        assert.strictEqual(drawn.noteFloat, 'none');
+        assert.strictEqual(drawn.noteInline, 'inline');
+        assert.strictEqual(drawn.marginNotes, 0, 'never the classes a stylesheet puts in the margin');
+        assert.strictEqual(drawn.removedEm, 'rgb(10, 120, 60)');
+        assert.strictEqual(drawn.removedEm, drawn.liveEm);
+    });
+
+    test('removed words keep a space\'s room where the earlier text had a space: before punctuation none after, mid-sentence on both sides, at a start none before', async function () {
+        this.timeout(30000);
+        await open(this);
+        const doc = (...paragraphs: string[]) => ['# Gaps', ...paragraphs, ''].join('\n\n');
+        await show(doc('Check the leaves.', 'Sow the seeds and wait.', 'Three is bold.', 'open the gate.'), undefined, 'Gaps');
+        await review(doc('Check the leaves on the left side.', 'Sow the seeds in rows and wait.', 'Three is plain.', 'Now open the gate.'));
+        await shot(page, 'review-gaps.png');
+        const gaps = await page.evaluate(() => Array.from(document.querySelectorAll('.ProseMirror .mep-chg-del')).map(del => {
+            const block = del.closest('p') as HTMLElement;
+            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            let before: number | null = null;
+            let after: number | null = null;
+            const lines = del.getClientRects();
+            // The nearest visible character on each side of the bracket.
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                if (del.contains(n)) {
+                    continue;
+                }
+                const isBefore = (del.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+                const text = n.textContent ?? '';
+                for (let i = 0; i < text.length; i++) {
+                    if (text[i].trim() === '') {
+                        continue;
+                    }
+                    const range = document.createRange();
+                    range.setStart(n, i);
+                    range.setEnd(n, i + 1);
+                    const r = range.getBoundingClientRect();
+                    if (isBefore) {
+                        before = lines[0].left - r.right;
+                    } else if (after === null) {
+                        after = r.left - lines[lines.length - 1].right;
+                    }
+                }
+            }
+            const room = (px: number | null) => (px === null ? 'edge' : px < 1.5 ? 'none' : px <= 7 ? 'space' : `${px} px`);
+            return `${room(before)} [${del.textContent}] ${room(after)}`;
+        }));
+        assert.deepStrictEqual(gaps, ['space [on the left side] none', 'space [in rows] space', 'space [plain] space', 'edge [Now] space']);
+    });
+
+    test('↑ ↓, Alt+F5 and Shift+Alt+F5 step round, the caret where it was, each step said; focus stays on ↓; the host\'s reviewStep steps', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        assert.deepStrictEqual((await row()).actions, ['[Previous Change]', '[Next Change]', 'Hide changes']);
+        assert.strictEqual(await live(), 'Change 1 of 7: Added');
+        await clickText(page, 'The shed', 2);
+        const before = await caret();
+        await press('next-change');
+        assert.strictEqual((await row()).note, 'Change 2 of 7');
+        assert.strictEqual(await live(), `Change 2 of 7: ${FORMATTING}`);
+        assert.strictEqual(await caret(), before, 'the caret does not move');
+        await clickText(page, 'The shed', 2);
+        await key('F5', 'Alt');
+        assert.strictEqual((await row()).note, 'Change 3 of 7');
+        await key('F5', 'Shift', 'Alt');
+        await key('F5', 'Shift', 'Alt');
+        await key('F5', 'Shift', 'Alt');
+        assert.strictEqual((await row()).note, 'Change 7 of 7', 'round from the first to the last');
+        await key('F5', 'Alt');
+        assert.strictEqual((await row()).note, 'Change 1 of 7', 'and from the last to the first');
+        assert.strictEqual(await caret(), before);
+        // The keyboard on ↓: Enter and Space step, and the focus stays there.
+        await page.focus('[data-lock-action="next-change"]');
+        await key('Enter');
+        await key(' ' as puppeteer.KeyInput);
+        await key('Enter');
+        assert.strictEqual((await row()).note, 'Change 4 of 7');
+        assert.strictEqual(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.lockAction), 'next-change');
+        await (editor as EditorPage).send({ type: 'reviewStep', direction: -1 });
+        await delay(150);
+        assert.strictEqual((await row()).note, 'Change 3 of 7');
+        await settle();
+        assert.deepStrictEqual(await edits(), []);
+    });
+
+    test('Esc does not leave; the find bar\'s Esc closes the bar and the changes stay', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await clickText(page, 'The shed', 2);
+        await key('Escape');
+        assert.strictEqual((await row()).note, 'Change 1 of 7');
+        await key('f', MOD);
+        await page.waitForSelector('.mep-find-input', { visible: true });
+        await page.keyboard.type('shed');
+        await key('Escape');
+        assert.strictEqual(await page.$eval('.mep-find', el => (el as HTMLElement).hidden || getComputedStyle(el).display === 'none').catch(() => true), true, 'the bar closed');
+        assert.strictEqual((await row()).note, 'Change 1 of 7');
+        assert.ok(await page.$('.mep-chg-ins'), 'the marks stay');
+    });
+
+    test('typing, Enter, paste, drop and a checkbox are refused with the review\'s words; nothing posted', async function () {
+        this.timeout(30000);
+        await open(this);
+        const front = (body: string) => ['---', 'title: Garden', 'done: true', '---', '', body, ''].join('\n');
+        await show(front('# Garden notes\n\nWords stay here.\n\nMore words here.'));
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.waitForSelector('.mep-prop-row', { visible: true });
+        await review(front('# Garden notes\n\nWords stay here.'));
+        assert.strictEqual((await row()).note, 'Change 1 of 1');
+        const before = await text();
+        await clickText(page, 'Words stay', 3);
+        await page.keyboard.type('x');
+        await delay(100);
+        assert.strictEqual(await text(), before);
+        assert.deepStrictEqual(await hint(), { text: REVIEW_REFUSAL, shown: true, tone: 'refusal' });
+        await hideHint();
+        await key('Enter');
+        assert.strictEqual(await text(), before);
+        assert.strictEqual((await hint()).text, REVIEW_REFUSAL);
+        await hideHint();
+        await page.evaluate(() => {
+            const data = new DataTransfer();
+            data.setData('text/plain', 'Pasted words');
+            (document.querySelector('.ProseMirror') as HTMLElement).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        });
+        await delay(100);
+        assert.strictEqual(await text(), before, 'paste');
+        assert.strictEqual((await hint()).text, REVIEW_REFUSAL);
+        await hideHint();
+        const at = await pointAt(page, 'More words', 2);
+        await page.evaluate((x, y) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', 'Dropped words');
+            (document.elementFromPoint(x, y) as HTMLElement).dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+        }, at.x, at.y);
+        await delay(100);
+        assert.strictEqual(await text(), before, 'drop');
+        assert.strictEqual((await hint()).text, REVIEW_REFUSAL);
+        // The properties' checkbox: the panel was drawn anew read-only (its state not kept by the harness: opened again).
+        await hideHint();
+        if (await page.$('.mep-prop-row[data-key="done"]') === null || !await page.$eval('.mep-prop-row[data-key="done"]', el => (el as HTMLElement).offsetParent !== null)) {
+            await page.click('.mep-properties .mep-props-toggle');
+            await page.waitForSelector('.mep-prop-row', { visible: true });
+        }
+        await page.click('.mep-prop-row[data-key="done"] input[type="checkbox"]');
+        await delay(100);
+        assert.strictEqual(await page.$eval('.mep-prop-row[data-key="done"] input[type="checkbox"]', i => (i as HTMLInputElement).checked), true);
+        assert.strictEqual((await hint()).text, REVIEW_REFUSAL, 'refused at the box');
+        await settle();
+        assert.deepStrictEqual(await edits(), []);
+    });
+
+    test('Hide changes: the caret at the start of the change, the tools back, typing posts an edit, reviewEnded posted', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await press('next-change');
+        await press('hide-changes');
+        const shown = await row();
+        assert.strictEqual(shown.note, null, 'no note');
+        assert.ok(shown.groups > 0, 'the formatting tools back');
+        assert.strictEqual(await page.$('.mep-chg-ins, .mep-chg-del, .mep-chg-removed, .mep-chg-bar'), null, 'no mark left');
+        assert.strictEqual(await caret(), 'Water the plants in the big pots every morning and |check the leaves.', 'the caret at change 2');
+        assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('ProseMirror')), 'the keyboard in the text');
+        assert.deepStrictEqual(await ofType('reviewEnded'), [{ type: 'reviewEnded' }]);
+        await page.keyboard.type('X');
+        await settle();
+        const sent = await edits();
+        assert.strictEqual(sent.length, 1);
+        assert.match(sent[0].text, /and X\S*check/, 'typed where the caret was put');
+    });
+
+    test('the host\'s reviewEnd leaves as Hide does; a removed change\'s place takes the caret', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        for (let i = 0; i < 3; i++) {
+            await press('next-change');
+        }
+        assert.strictEqual((await row()).note, 'Change 4 of 7');
+        await (editor as EditorPage).send({ type: 'reviewEnd' });
+        await delay(200);
+        assert.strictEqual((await row()).note, null);
+        assert.deepStrictEqual(await ofType('reviewEnded'), [{ type: 'reviewEnded' }]);
+        // The removed paragraph stood before "A note": the caret where it stood.
+        assert.match(await caret(), /^\|A note/);
+        await page.keyboard.type('Y');
+        await settle();
+        assert.strictEqual((await edits()).length, 1);
+    });
+
+    test('reviewEnd with nothing shown is answered; a review waiting for the first document is dropped by it', async function () {
+        this.timeout(30000);
+        await open(this);
+        await review();
+        await (editor as EditorPage).send({ type: 'reviewEnd' });
+        await delay(100);
+        assert.deepStrictEqual(await ofType('reviewEnded'), [{ type: 'reviewEnded' }], 'answered before any document');
+        await show();
+        assert.strictEqual((await row()).note, null, 'the waiting review not entered');
+        assert.strictEqual(await page.$('.mep-chg-ins'), null);
+        await (editor as EditorPage).send({ type: 'reviewEnd' });
+        await delay(100);
+        assert.strictEqual((await ofType('reviewEnded')).length, 2, 'answered again, with the page editing');
+        // A review sent before the document still comes once it is shown (a page of its own).
+        await closeEditorPage(this, editor);
+        await open(this);
+        await review();
+        await show();
+        assert.strictEqual((await row()).note, 'Change 1 of 7');
+    });
+
+    test('a source box holding text not applied refuses the review under its block: the box and its text kept, reviewEnded { refused }', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        const raw = await pointAt(page, 'raw block two', 1);
+        await page.mouse.click(raw.x, raw.y, { clickCount: 2 });
+        await page.waitForSelector('.mep-raw-editor', { timeout: 3000 });
+        await page.keyboard.press('End');
+        await page.keyboard.type(' typed');
+        await review();
+        assert.match((await hint()).text, /^Not shown — this source has changes not applied\. Apply them \((Ctrl|Cmd)\+Enter\) or cancel \(Esc\), then try again\.$/);
+        assert.ok(await page.$eval('.mep-raw-editor', el => (el as HTMLTextAreaElement).value.includes('typed')), 'the box keeps its text');
+        assert.deepStrictEqual(await ofType('reviewEnded'), [{ type: 'reviewEnded', refused: 'source-open' }]);
+        assert.doesNotMatch((await row()).note ?? '', /^Change/, 'not reviewing: the box\'s own note stays');
+        assert.strictEqual(await page.$('.mep-chg-ins'), null);
+    });
+
+    test('a source box without changes is closed and the review shown', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        const raw = await pointAt(page, 'raw block two', 1);
+        await page.mouse.click(raw.x, raw.y, { clickCount: 2 });
+        await page.waitForSelector('.mep-raw-editor', { timeout: 3000 });
+        await delay(PM_MULTI_CLICK_MS);
+        await review();
+        assert.strictEqual(await page.$('.mep-raw-editor'), null, 'the box closed');
+        assert.strictEqual((await row()).note, 'Change 1 of 7');
+        assert.deepStrictEqual(await ofType('reviewEnded'), []);
+        await settle();
+        assert.deepStrictEqual(await edits(), [], 'nothing to write');
+    });
+
+    test('reviewFailed: the refusal at the caret, the page as it was; one after a review ends it', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        await clickText(page, 'The shed', 2);
+        await (editor as EditorPage).send({ type: 'reviewFailed', reason: 'unreadable' });
+        await delay(150);
+        assert.deepStrictEqual(await hint(), { text: REVIEW_UNREADABLE, shown: true, tone: 'refusal' });
+        assert.strictEqual((await row()).note, null);
+        await hideHint();
+        await review();
+        assert.strictEqual((await row()).note, 'Change 1 of 7');
+        await (editor as EditorPage).send({ type: 'reviewFailed', reason: 'unreadable' });
+        await delay(150);
+        assert.strictEqual((await row()).note, null, 'normal mode');
+        assert.strictEqual((await hint()).text, REVIEW_UNREADABLE);
+        assert.deepStrictEqual(await ofType('reviewEnded'), [], 'the host let it go already');
+        await page.keyboard.type('Q');
+        await settle();
+        assert.strictEqual((await edits()).length, 1, 'editable again');
+    });
+
+    test('a document from outside while the changes are shown: the count follows, the current change kept', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await press('next-change');
+        await press('next-change');
+        assert.strictEqual((await row()).note, 'Change 3 of 7');
+        const taller = CURRENT.replace('Last line stays and **grows**.', 'Last line stays and **grows** tall.');
+        await show(taller);
+        await delay(150);
+        assert.ok((await text()).includes('tall'));
+        assert.strictEqual((await row()).note, 'Change 3 of 7', 'a change after the current one: the same change current');
+        await show(taller.replace('# Garden notes', '# Garden notes\n\nA first line from outside.'));
+        await delay(150);
+        const note = (await row()).note;
+        assert.strictEqual(note, 'Change 4 of 8', `a change before it: the same change, one further on (${note}; ${await page.$$eval('[data-chg]', els => els.map(e => `${(e as HTMLElement).dataset.chg}:${e.textContent?.slice(0, 20)}`).join(' | '))})`);
+        assert.strictEqual((await hint()).shown && /undoes/.test((await hint()).text), false, 'no undo promised');
+        // Every mark carries its new number, the removed ones too (drawn anew, not kept with the old one), and each bar is there.
+        const numbered = () => page.evaluate(() => ({
+            del: (document.querySelector('.ProseMirror .mep-chg-del') as HTMLElement | null)?.dataset.chg,
+            removed: (document.querySelector('.ProseMirror .mep-chg-removed') as HTMLElement | null)?.dataset.chg,
+            removedBar: (document.querySelector('.ProseMirror .mep-chg-removed') as HTMLElement | null)?.dataset.chgRemoved,
+            bars: Array.from(document.querySelectorAll('.mep-chg-layer > .mep-chg-bar'))
+                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+                .map(el => `${['added', 'modified', 'removed'].find(k => el.classList.contains(`mep-chg-bar-${k}`))}${el.classList.contains('mep-chg-bar-current') ? '*' : ''}`),
+        }));
+        assert.deepStrictEqual(await numbered(), { del: '3', removed: '4', removedBar: '4', bars: ['added', 'modified*', 'removed', 'added', 'modified', 'modified'] });
+        await press('next-change');
+        assert.strictEqual((await row()).note, 'Change 5 of 8');
+        assert.ok(await page.$('.ProseMirror [data-chg="4"].mep-chg-removed'), 'change 5 is the removed paragraph');
+        assert.deepStrictEqual((await numbered()).bars, ['added', 'modified', 'removed*', 'added', 'modified', 'modified']);
+        await settle();
+        assert.deepStrictEqual(await edits(), []);
+    });
+
+    test('over a read-only version: the read-only refusal, Hide\'s hover without "and edit again", the read-only note after Hide', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show(CURRENT, GIT);
+        assert.strictEqual((await row()).note, 'Read-only · version from git');
+        await review();
+        const state = await row();
+        assert.strictEqual(state.note, 'Change 1 of 7');
+        assert.deepStrictEqual(state.actions, ['[Previous Change]', '[Next Change]', 'Hide changes']);
+        assert.strictEqual((await hoverTip(page, '[data-lock-action="hide-changes"]'))?.text, 'Hide changes');
+        await clickText(page, 'The shed', 2);
+        await page.keyboard.type('x');
+        await delay(100);
+        assert.strictEqual((await hint()).text, readOnlyLock(GIT)?.refusal);
+        await press('hide-changes');
+        const after = await row();
+        assert.strictEqual(after.note, 'Read-only · version from git');
+        assert.deepStrictEqual(after.actions, ['Open file']);
+        assert.strictEqual(after.groups, 0, 'still no formatting tools');
+        assert.deepStrictEqual(await ofType('reviewEnded'), [{ type: 'reviewEnded' }]);
+    });
+
+    test('hovers: each mark its words, a bar its kind, the note what the page is compared with, ↑ ↓ their keys', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        assert.strictEqual((await hoverTip(page, '.ProseMirror .mep-chg-fmt'))?.text, FORMATTING);
+        assert.strictEqual((await hoverTip(page, '.ProseMirror .mep-chg-ins'))?.text, 'Added');
+        assert.strictEqual((await hoverTip(page, '.ProseMirror .mep-chg-del'))?.text, 'Removed');
+        assert.strictEqual((await hoverTip(page, '.ProseMirror .mep-chg-source'))?.text, 'Changed — this block is shown as source; the text diff shows the lines');
+        assert.strictEqual((await hoverTip(page, '.mep-chg-bar-modified'))?.text, 'Changed');
+        assert.strictEqual((await hoverTip(page, '.mep-chg-bar-added'))?.text, 'Added');
+        assert.strictEqual((await hoverTip(page, '.mep-row-lock'))?.text, `Compared with ${LABEL}`);
+        assert.strictEqual((await row()).description, `Compared with ${LABEL}`);
+        assert.strictEqual((await hoverTip(page, '[data-lock-action="next-change"]'))?.text, 'Next Change (Alt+F5)');
+        assert.strictEqual((await hoverTip(page, '[data-lock-action="previous-change"]'))?.text, 'Previous Change (Shift+Alt+F5)');
+        assert.strictEqual((await hoverTip(page, '[data-lock-action="hide-changes"]'))?.text, 'Hide changes and edit again');
+    });
+
+    test('both sides the same: "No changes", no arrows; only line breaks differ: "No visible changes"', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        await review(CURRENT);
+        let state = await row();
+        assert.strictEqual(state.note, 'No changes');
+        assert.deepStrictEqual(state.actions, ['Hide changes']);
+        assert.strictEqual((await hoverTip(page, '.mep-row-lock'))?.text, 'Both sides hold the same text');
+        await review(CURRENT.replace('The shed needs a new lock before the winter.', 'The shed needs a new lock\nbefore the winter.'));
+        state = await row();
+        assert.strictEqual(state.note, 'No visible changes');
+        assert.strictEqual((await hoverTip(page, '.mep-row-lock'))?.text, 'Only spaces or line breaks differ — the text diff shows them');
+        assert.strictEqual(await page.$('.mep-chg-bar'), null);
+    });
+
+    for (const [width, note, hide] of [[1000, 'Change 2 of 7', 'Hide changes'], [560, '2/7', 'Hide changes'], [380, '2/7', 'Hide']] as const) {
+        test(`at ${width} px: "${note}", ↑ ↓ and "${hide}" in the row, nothing outside it`, async function () {
+            this.timeout(30000);
+            await reviewing(this, width, 700);
+            await press('next-change');
+            const state = await row();
+            assert.strictEqual(state.note, note);
+            assert.deepStrictEqual(state.actions, ['[Previous Change]', '[Next Change]', hide]);
+            assert.strictEqual(state.overflow, false, 'nothing outside the row');
+            assert.strictEqual(state.noteCut, false, 'the note whole');
+            // The short note's description and hover lead with the whole note (B1).
+            const described = note === '2/7' ? `Change 2 of 7 · Compared with ${LABEL}` : `Compared with ${LABEL}`;
+            assert.strictEqual(state.description, described);
+            assert.strictEqual((await hoverTip(page, '.mep-row-lock'))?.text, described);
+            // The page's own width: no horizontal scroll from the bars or the strip.
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scroll');
+        });
+    }
+
+    test('240 changes: a step takes under 16 ms', async function () {
+        this.timeout(60000);
+        await open(this);
+        const lines = (word: string) => Array.from({ length: 240 }, (_, i) => `Line ${i + 1} ${word} here.`).join('\n\n');
+        await show(`# Long\n\n${lines('moved')}\n`, undefined, 'Line 240');
+        const started = Date.now();
+        await review(`# Long\n\n${lines('was')}\n`);
+        const entered = Date.now() - started;
+        assert.strictEqual((await row()).note, 'Change 1 of 240');
+        const times = await page.evaluate(() => {
+            const out: number[] = [];
+            for (let i = 0; i < 30; i++) {
+                const t = performance.now();
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', code: 'F5', altKey: true, bubbles: true, cancelable: true }));
+                out.push(performance.now() - t);
+            }
+            return out.sort((a, b) => a - b);
+        });
+        assert.strictEqual((await row()).note, 'Change 31 of 240');
+        const median = times[Math.floor(times.length / 2)];
+        console.log(`      review: entered in ${entered} ms (with the message's way); a step ${median.toFixed(2)} ms median, ${times[times.length - 1].toFixed(2)} ms at most`);
+        assert.ok(median < 16, `a step ${median} ms`);
+    });
+});

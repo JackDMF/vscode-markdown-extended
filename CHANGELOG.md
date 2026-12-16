@@ -17,6 +17,8 @@
 - The Visual Editor no longer changes a mark's delimiter when it saves: `_word_` and `__word__` stay as written, where they used to become `*word*` and `**word**` — another mark, which a stylesheet telling the six apart (`*` `_` `**` `__` `~~` `==`) draws in another colour — once an edit left them right against a letter or a link's address.
 - Typing a letter right before `_word_` or `__word__` in the Visual Editor puts a space between the two (`n _word_`), since Markdown reads neither mark against a letter. Type on before it; a space typed there goes past it instead of doubling it, and Ctrl+Z or Backspace takes letter and space back together. Typing at the word's end still extends the mark; with the formatting turned off there, the space goes before what you type.
 - Any other edit that would leave `_word_` or `__word__` right against a letter — a paste, the space before it deleted, the mark put on part of a word — is refused with the hint that the emphasis would lose its formatting. Where a mark's delimiters would be saved as plain text, the hint now names that mark instead of saying text would be saved as formatting.
+- The properties panel already open when the document turns read-only in the Visual Editor now turns read-only too: its fields could still be typed in, though nothing was saved. An Edit source box with typed text open at that moment closes, its text on the clipboard with a hint.
+- A read-only document changed outside the Visual Editor no longer says `Ctrl+Z undoes` (or `redoes`), nor moves the caret to the change: Ctrl+Z does nothing there.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing
 

@@ -913,6 +913,9 @@ export class VisualEditorSession implements vscode.Disposable {
                     this.host.log(`[WARN] Visual Editor: the export settings could not be shown: ${message(error)}`);
                 });
                 break;
+            case 'reviewEnded':
+                // The review mode is entered only through the protocol so far (1B cut 2): the session keeps no review yet.
+                break;
         }
     }
 

@@ -142,6 +142,8 @@ export class PropertiesView implements NodeView, SourceEditor {
     private adding: { name: string; value: string; stage: 'name' | 'value' } | null = null;
     /** The rows whose typing is not in the document yet, for a save to commit. */
     private readonly dirty = new Map<string, () => void>();
+    /** What each of those rows holds, as `key: typed` — kept on the clipboard if the panel is drawn away under it; `null` where it is as the document has it (typed, then deleted back). */
+    private readonly dirtyText = new Map<string, () => string | null>();
     private untrackDirty: (() => void) | null = null;
 
     constructor(private node: Node, private readonly getPos: GetPos, private readonly port: EditorPort) {
@@ -237,6 +239,10 @@ export class PropertiesView implements NodeView, SourceEditor {
         // The front matter removed by a document from the host under the open box: what was typed is kept (#23).
         if (this.area !== null && this.port.takingHostDocument()) {
             this.closeForChangeOutside(false);
+        } else if (this.port.takingHostDocument()) {
+            // A field's typing not yet in the document, the panel drawn away under it — the page locked by the host's
+            // document (`lockToggled`), the front matter replaced: on the clipboard and said, never dropped (#209, D1).
+            this.typingDrawnAway();
         }
         this.untrackArea?.();
         this.untrackDirty?.();
@@ -518,7 +524,7 @@ export class PropertiesView implements NodeView, SourceEditor {
                     input.value = property.text;
                     this.clean(slot);
                 }
-            });
+            }, () => (input.value === property.text ? null : `${property.key}: ${input.value}`));
         });
         input.addEventListener('focus', () => {
             if (!restoringFocus) {
@@ -601,7 +607,7 @@ export class PropertiesView implements NodeView, SourceEditor {
             };
             input.addEventListener('input', () => this.markDirty(slot, () => {
                 commit();
-            }));
+            }, () => (input.value.trim() === '' ? null : `${property.key}: ${input.value}`)));
             input.addEventListener('keydown', e => {
                 if (e.key === 'Enter' && !e.isComposing) {
                     e.preventDefault();
@@ -933,8 +939,31 @@ export class PropertiesView implements NodeView, SourceEditor {
         }
     }
 
-    private markDirty(slot: string, commit: () => void): void {
+    /** The rows' typing that is in no document, given to the page as a closed box's (`sourceChangedOutside`). */
+    private typingDrawnAway(): void {
+        const typed = [...this.dirtyText.values()].map(text => text()).filter((text): text is string => text !== null);
+        if (this.adding !== null && (this.adding.name.trim() !== '' || this.adding.value.trim() !== '')) {
+            typed.push(`${this.adding.name.trim()}: ${this.adding.value}`);
+        }
+        if (typed.length === 0) {
+            return;
+        }
+        const active = this.dom.ownerDocument.activeElement;
+        this.port.sourceChangedOutside({
+            what: 'front matter',
+            changed: true,
+            typed: typed.join('\n'),
+            focused: active !== null && this.dom.contains(active),
+            pos: () => undefined,
+            editor: this,
+        });
+    }
+
+    private markDirty(slot: string, commit: () => void, text?: () => string | null): void {
         this.dirty.set(slot, commit);
+        if (text !== undefined) {
+            this.dirtyText.set(slot, text);
+        }
         if (this.untrackDirty === null) {
             this.untrackDirty = this.port.trackSourceEditor({ commitSource: () => this.commitSource() });
         }
@@ -942,6 +971,7 @@ export class PropertiesView implements NodeView, SourceEditor {
 
     private clean(slot: string): void {
         this.dirty.delete(slot);
+        this.dirtyText.delete(slot);
         if (this.dirty.size === 0 && this.untrackDirty) {
             this.untrackDirty();
             this.untrackDirty = null;
