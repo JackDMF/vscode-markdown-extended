@@ -3426,9 +3426,17 @@ marked (1B). The page is read-only until **Hide changes**.
   another Visual Editor of the file — is not held up; its change is a document like any other.
 - **Keys.** Alt+F5 and Shift+Alt+F5 are keybindings of the manifest, on the context key
   `markdownExtended.visualEditor.reviewing` together with `activeCustomEditorId`: the key
-  follows the panel active last and keeps its value while none is. The page takes neither key —
+  follows the panel active last and keeps its value while none is. It is set before `review` is
+  posted, not with `reviewStarted`: a key pressed as the page first shows its changes would
+  still be VS Code's, and a step asked for early queues behind the review. `reviewEnded`
+  (refused too) and `reviewFailed` clear it. The page takes neither key —
   VS Code hears a key from a webview only where the page did not prevent it — so they work from
   the find field too. Esc does not leave.
+- **Limit.** The button hands over the right side's uri alone. With two text diffs of the same
+  right side in front of two groups (`HEAD` and a commit against the working file) and
+  `workbench.editor.alwaysShowEditorActions` on, the button of the group without the focus
+  shows the changes against the focused group's left side: which group it was pressed in is an
+  id no extension can match to a group. The note's hover names the side compared with.
 - **No button:** the merge editor and the multi-file diff (other tab inputs, outside
   `isInDiffEditor`), and a file's first commit against its parent, a diff VS Code cannot open:
   there is no version before it.
