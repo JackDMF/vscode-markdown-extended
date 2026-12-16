@@ -25,7 +25,7 @@ export const ADDRESSES: readonly string[] = [
     'https://x.de/a==b', 'https://x.de/a==', 'https://de.example.org/wiki/Foo_(Bar)', 'https://de.example.org/wiki/Foo_(Bar)_Baz', 'https://x.de/(a', 'https://x.de/a)b',
     'https://x.de/a[b]', 'https://x.de/a[b', 'https://x.de/a]b', 'https://x.de/{a}', 'https://x.de/a{b', 'https://x.de/a{.b}',
     'https://x.de/?q=a&b=c_d%20e#f-g_h', 'https://x.de/?a[]=1&b[]=2', 'https://x.de/&copy;a', 'https://x.de/a&b;c', 'https://x.de/#/a_b',
-    'https://x.de/@user/1', 'https://x.de/$a$b', 'https://x.de/a++b++', 'https://x.de/a!!b!!', 'https://x.de/a^b^', 'https://x.de/a|b', 'https://x.de/a`b`c', 'https://x.de/a\\b', 'https://x.de/a\\_b',
+    'https://x.de/@user/1', 'https://x.de/$a$b', 'https://x.de/a++b++', 'https://x.de/a!!b!!', 'https://x.de/a+b_c', 'https://x.de/a!b_c', 'https://x.de/a^b^', 'https://x.de/a|b', 'https://x.de/a`b`c', 'https://x.de/a\\b', 'https://x.de/a\\_b',
     'https://x.de/a\'b"c', 'https://x.de/"a"', 'https://x.de/a,b;c:d', 'https://x.de/a...b', 'https://x.de/a.', 'https://x.de/a--b---c', 'https://x.de/:)', 'https://x.de/<3', 'https://x.de/:smile:',
     'https://u:p_w@x.de/a', 'http://x.de:8080/a_b/', 'ftp://x.de/a_b', 'HTTPS://X.de/A_b', 'http://localhost/a_(b)',
     '//x.de/a_c', '//x.de/a%20b', '//x.de/Foo_(Bar)', 'www.x.de/a_c', 'www.x.de/a%20b', 'www.x.de/Foo_(Bar)', 'a_b@x.de', 'a_@x.de', '_a@x.de', 'mailto:a_b@x.de', 'mailto:a_b@x.de?subject=a%20b',
@@ -46,6 +46,30 @@ export interface AddressCase {
     place: typeof PLACES[number];
     following: string;
     pasted: boolean;
+    /** The line it is typed in, the run and what follows it at `§`; a paragraph unless given. */
+    line?: string;
+}
+
+/** The places that end at a character of their own, or hold a marker of one: a note's parts, the sidebars, a table's cell. */
+export const HOLDERS: readonly string[] = [
+    'Ein ++ref|§++ da.', 'Ein ++§|note++ da.', 'Ein !!ref|§!! da.', 'Ein !!§|note!! da.', 'Ein $§$ da.', 'Ein @§@ da.', '| a |\n| --- |\n| § |', '- § \n- b', '> §', '## §',
+];
+
+/** Every address in every holder, in plain text, a highlight and a `_` run there. */
+export function* holderCases(): Generator<AddressCase> {
+    for (const address of ADDRESSES) {
+        for (const line of HOLDERS) {
+            for (const run of ['', '==', '_']) {
+                for (const place of ['start', 'middle', 'end', 'alone'] as const) {
+                    for (const following of ['', ' hier', '.', ')']) {
+                        for (const pasted of [false, true]) {
+                            yield { address, run, place, following, pasted, line };
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 export function* addressCases(): Generator<AddressCase> {
@@ -88,17 +112,17 @@ function shown(text: string): string {
     return text.replace(/(?:[a-z][a-z0-9+.-]*:|\/\/)\S+/gi, url => readable.normalizeLinkText(url));
 }
 
-/** A textblock's text by its runs: each run's marks but a link's (emphasis by its delimiter, its colour), and its text, white space dropped. */
+/** A block's text by its runs, each in one textblock or note's part: each run's marks but a link's (emphasis by its delimiter, its colour), and its text, white space dropped. */
 function signature(p: Node): string {
-    const runs: { key: string; text: string }[] = [];
-    p.descendants(child => {
+    const runs: { key: string; text: string; parent: Node | null }[] = [];
+    p.descendants((child, _pos, parent) => {
         const key = child.marks.filter(m => m.type.name !== 'link').map(m => `${m.type.name}${String(m.attrs.markup ?? '')}`).sort().join('+');
         const text = child.isText ? (child.text ?? '') : child.isLeaf ? `<${child.type.name}>` : '';
-        const last = runs[runs.length - 1] as { key: string; text: string } | undefined;
-        if (last?.key === key) {
+        const last = runs[runs.length - 1] as { key: string; text: string; parent: Node | null } | undefined;
+        if (last?.key === key && last.parent === parent) {
             last.text += text;
         } else if (text.trim() !== '') {
-            runs.push({ key, text });
+            runs.push({ key, text, parent });
         }
     });
     return runs.map(r => `[${r.key}]${shown(r.text).replace(/\s+/g, '')}`).filter(r => !r.endsWith(']')).join(' ');
@@ -138,9 +162,14 @@ function stateOf(text: string): EditorState {
 export function outcomeOf(c: AddressCase, steps = false): AddressOutcome {
     const { run, place, following, address, pasted } = c;
     const inner = place === 'middle' ? 'x y' : place === 'alone' ? 'q' : 'x';
-    let state = stateOf(`Ein ${run}${inner}${run}${following === ' ' ? ' z' : following}\n`);
-    const text = state.doc.textContent;
-    const at = text.indexOf(inner) + 1;
+    const line = (c.line ?? 'Ein §').replace('§', () => `${run}${inner}${run}${following === ' ' ? ' z' : following}`);
+    let state = stateOf(`${line}\n`);
+    let at = -1;
+    state.doc.descendants((node, offset) => {
+        const found = at < 0 && node.isText ? (node.text ?? '').search(new RegExp(`\\b${inner}(?![a-z])`)) : -1;
+        at = found >= 0 ? offset + found : at;
+        return at < 0;
+    });
     const marks: readonly Mark[] = place === 'before' || place === 'after' ? [] : state.doc.nodeAt(at)?.marks ?? [];
     let pos = place === 'before' || place === 'start' ? at : place === 'alone' ? at + 1 : place === 'middle' ? at + 2 : at + inner.length;
     const insert = `${place === 'end' ? ' ' : ''}${address}${place === 'start' || place === 'middle' ? ' ' : ''}`;
@@ -214,7 +243,7 @@ export function sweepAddresses(cases: Iterable<AddressCase>, every = 1, offset =
         }
         tally.cases++;
         const o = outcomeOf(c, steps);
-        const name = `${c.pasted ? 'pasted' : 'typed'} ${c.address} ${c.run || 'plain'} ${c.place} ${JSON.stringify(c.following)} -> ${o.written}`;
+        const name = `${c.pasted ? 'pasted' : 'typed'} ${c.address} ${c.run || 'plain'} ${c.place} ${JSON.stringify(c.following)}${c.line === undefined ? '' : ` in ${JSON.stringify(c.line)}`} -> ${o.written}`;
         if (o.refused !== '') {
             tally.refused.push(`${name} (refused ${JSON.stringify(o.refused)})`);
         } else if (o.wrong !== null) {
@@ -226,6 +255,51 @@ export function sweepAddresses(cases: Iterable<AddressCase>, every = 1, offset =
             tally.needless.push(name);
         }
         tally.angle += o.refused === '' && /<[^\s<>]*[:/][^\s<>]*>/.test(o.written) ? 1 : 0;
+    }
+    return tally;
+}
+
+/** Lines the file holds an address in, at `§`: bare and in `<…>`, in text, marks and every holder. */
+const HELD: readonly string[] = [
+    'Ein § hier.', 'Ein (§) hier.', 'Ein \\[siehe §] hier.', 'Ein §.', 'Ein §', 'Ein "§" hier.', 'Ein §, § und §', ...RUNS.slice(1).flatMap(d => [`Ein ${d}§ y${d} hier.`, `Ein ${d}x <§>${d} hier.`]),
+    'Ein <§> hier.', 'Ein <§>-Wort hier.', ...HOLDERS.flatMap(h => [`${h} `, h.replace('§', 'z § y'), h.replace('§', '<§>')]),
+];
+
+/**
+ * Each address the host's engine reads whole as a link in each of `HELD`, the
+ * file's bytes after a letter typed elsewhere in its block: the lines in which
+ * the link is not written as it stood, or the letter is refused.
+ */
+export function sweepHeld(): { cases: number; changed: string[] } {
+    const tally = { cases: 0, changed: [] as string[] };
+    for (const address of ADDRESSES) {
+        for (const line of HELD) {
+            const source = line.trimEnd().replace(/§/g, () => address);
+            const state = stateOf(source);
+            let whole = 0;
+            state.doc.descendants(node => {
+                const link = node.marks.find(m => m.type.name === 'link' && m.attrs.markup !== null);
+                whole += link !== undefined && shown(node.text ?? '') === shown(address) ? 1 : 0;
+            });
+            const first = state.doc.firstChild as Node;
+            if (whole < (line.match(/§/g) ?? []).length || first.attrs.src === undefined) {
+                continue;
+            }
+            tally.cases++;
+            // At the start of the block's first text, or where that is the address, at its end.
+            let at = -1;
+            state.doc.descendants((node, offset) => {
+                if (at < 0 && node.isText && !node.marks.some(m => m.type.name === 'link')) {
+                    at = offset;
+                }
+            });
+            const tr = at < 0 ? state.tr.insertText(' X', first.content.size + 1) : state.tr.insertText('X', at);
+            const held = (text: string) => (text.match(new RegExp(`<?${address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>?`, 'g')) ?? []).join(' ');
+            const written = noteRefusal(tr) === null ? write(state.applyTransaction(tr).state) : 'refused';
+            if (held(written) !== held(source) || written.includes('](')) {
+                tally.changed.push(`${source} -> ${written.trim()}`);
+            }
+        }
     }
     return tally;
 }

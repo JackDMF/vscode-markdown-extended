@@ -188,7 +188,7 @@ function breakMarkerRuns(text: string, ch: string | undefined, replace: (ch: str
  * which the escape of `ESCAPE_EXTRA` breaks up in text (`\+\+`); in a link's
  * destination and title, which take no backslash escape, a run of the marker
  * character is percent-encoded or a character reference (`breakMarkerRuns`),
- * and a bare or angle link holding it is written inline. Text under the
+ * and a bare or angle link holding one is written inline (`standsRaw`). Text under the
  * raw marks — code, and the terminator under sup and sub — has no escape at
  * all; the editor refuses to make it (`unwritableInNote`). In a sidebar
  * nothing is refused: the sidebar rule skips a code span whole, and text under
@@ -502,13 +502,8 @@ const CHARACTER_REFERENCE_START = /&(?=#?[A-Za-z0-9]+;)/g;
 function linkForm(state: MarkdownSerializerState, mark: Mark, parent: Node, index: number): LinkForm {
     const node = parent.child(index);
     const markup = mark.attrs.markup as string | null;
-    const { notePart: part, noteMarker, inTableCell } = internals(state);
-    // Bare and angle forms are written unescaped, which a note part cannot
-    // take when the URL holds its terminator or the note's marker character,
-    // nor a table cell when it holds a `|` or a backtick.
-    const spelled = (node.text ?? '') + (mark.attrs.href as string);
-    if (markup === null || !node.isText || mark.attrs.title || (part !== undefined && PART_TERMINATORS[part] !== null)
-        || (noteMarker !== undefined && spelled.includes(noteMarker)) || (inTableCell && /[|`]/.test(spelled))) {
+    // Bare and angle forms are written unescaped.
+    if (markup === null || !node.isText || mark.attrs.title || !standsRaw(internals(state), node.text ?? '')) {
         return 'inline';
     }
     if (node.marks[node.marks.length - 1] !== mark) {
@@ -527,6 +522,20 @@ function linkForm(state: MarkdownSerializerState, mark: Mark, parent: Node, inde
     return markup === 'autolink' && readsInAngles(text, href) ? 'angle' : 'inline';
 }
 
+/**
+ * Whether the address `text` may stand unescaped where `st` writes: not in a
+ * note's reference, which ends at the first `|` of the raw text, with one in it
+ * (a sidebar's marker in an address ends none, `markdownItSidenote.ts`), nor in a
+ * note whose marker it holds doubled, or at its edge, where it would be one
+ * with the note's own (`++a+++`); nor in a table cell with a `|` or a backtick
+ * in it. Whether it is read where it stands is the parser's to say (`judged`).
+ */
+function standsRaw({ notePart, noteMarker: marker, inTableCell }: StateInternals, text: string): boolean {
+    return !(notePart === 'ref' && text.includes('|'))
+        && !(marker !== undefined && (text.includes(marker + marker) || text.startsWith(marker) || text.endsWith(marker)))
+        && !(inTableCell === true && /[|`]/.test(text));
+}
+
 /** Whether the parser reads `<text>` as the address `text` leading to `href`. */
 function readsInAngles(text: string, href: string): boolean {
     if (!/^[^\s<>]+$/.test(text)) {
@@ -542,20 +551,20 @@ function readsInAngles(text: string, href: string): boolean {
  * escaped, then `<…>`, else `last`.
  */
 function formInstead(st: StateInternals, parent: Node, place: string, after: string, text: string, href: string, last: AddressForm): AddressForm {
-    const open = st.addressForms?.get(parent)?.get(place) === undefined && unescapedRun(parent, after) > 0;
+    const open = st.addressForms?.get(parent)?.get(place) === undefined && unescapedRun(st, parent, after) > 0;
     return open ? 'open' : readsInAngles(text, href) ? 'angle' : last;
 }
 
 /**
  * How many characters `text`, which follows an address in `parent`, may begin
  * with unescaped: brackets, `!`s or `*`s, which linkify ends an address at,
- * while a backslash before them would belong to it. None where `parent` holds
- * an element they delimit, whose ends they could be read as; every other one
+ * while a backslash before them would belong to it. None in a note
+ * they close, nor where `parent` holds an element they delimit, whose ends they could be read as; every other one
  * of them in its text is escaped.
  */
-function unescapedRun(parent: Node, text: string): number {
+function unescapedRun(st: StateInternals, parent: Node, text: string): number {
     const run = /^(?:\[(?!\[)|[\]!*])+/.exec(text)?.[0] ?? '';
-    if (run === '') {
+    if (run === '' || (st.noteMarker !== undefined && run.includes(st.noteMarker))) {
         return 0;
     }
     let taken = false;
@@ -604,12 +613,7 @@ function typedAddresses(node: Node, text: string, st?: StateInternals): readonly
         return [];
     }
     const found = remembered(typedCache, text, t => addressesIn(engine(), t)).filter(a => a.early || MAY_ESCAPE.test(text.slice(a.from, a.to)));
-    const terminator = st?.notePart === undefined ? null : PART_TERMINATORS[st.notePart];
-    return st === undefined ? found : found.filter(a => {
-        const address = text.slice(a.from, a.to);
-        return !(terminator !== null && address.includes(terminator.raw)) && !(st.noteMarker !== undefined && address.includes(st.noteMarker))
-            && !(st.inTableCell === true && /[|`]/.test(address));
-    });
+    return st === undefined ? found : found.filter(a => standsRaw(st, text.slice(a.from, a.to)));
 }
 
 /** The marks whose text the parser reads no address in. */
@@ -1579,7 +1583,7 @@ function writeText(state: MarkdownSerializerState, text: string, node: Node, par
         escaped(to);
     };
     // After an address that ends at this character, and would take a backslash before it (`open`).
-    const openRun = () => unescapedRun(parent, text.slice(last));
+    const openRun = () => unescapedRun(st, parent, text.slice(last));
     if (index > 0 && forms?.get(String(index - 1)) === 'open') {
         raw(openRun());
     }

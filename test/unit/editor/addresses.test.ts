@@ -7,7 +7,7 @@ import { setInlineEngine } from '../../../src/editor/serialize';
 import { addressPlugin } from '../../../src/editor/webview/addresses';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { editorPlugins } from '../../../src/editor/webview/plugins';
-import { addressCases, sweepAddresses } from './addressSweep';
+import { addressCases, holderCases, sweepAddresses, sweepHeld } from './addressSweep';
 import { hostEngine, touched } from './helpers';
 
 /**
@@ -133,6 +133,29 @@ suite('Editor addresses: typed and pasted whole (#231)', () => {
         assert.ok(tally.cases > 1400, `${tally.cases} cases`);
         assert.deepStrictEqual({ refused: tally.refused, wrong: tally.wrong, needless: tally.needless }, { refused: [], wrong: [], needless: [] });
     });
+
+    test('a subset in notes, sidebars, cells, lists, quotes and headings', function () {
+        this.timeout(120000);
+        // A note reads a smiley however it is written, after an address or not: `<3`, and the `:)` a port's or a
+        // password's colon makes for one key with the text's `)` after it.
+        const smiling = (line: string, address: string, following: string) => /\+\+|!!/.test(line)
+            && (address.includes('<3') || (following.startsWith(')') && /:\/\/[^/]*:/.test(address)));
+        const tally = sweepAddresses([...holderCases()].filter(c => !smiling(c.line ?? '', c.address, c.following)), 41, 7, true);
+        assert.ok(tally.cases > 1700, `${tally.cases} cases`);
+        assert.deepStrictEqual({ refused: tally.refused, wrong: tally.wrong, needless: tally.needless }, { refused: [], wrong: [], needless: [] });
+    });
+
+    test('a note\'s marker in an address: one is the address\', two or one at its edge the note\'s', () => {
+        for (const [source, text, wanted] of [
+            ['A ++r|nx++ b', ' https://x.de/a+b_c', 'A ++r|nx https://x.de/a+b_c++ b'],
+            ['A !!r|nx!! b', ' https://x.de/a!b_c', 'A !!r|nx https://x.de/a!b_c!! b'],
+            ['A ++nx|r++ b', ' https://x.de/a+b_c', 'A ++nx https://x.de/a+b_c|r++ b'],
+            ['A ++r|nx++ b', ' https://x.de/a++b', 'A ++r|nx https:\\//x.de/a\\+\\+b++ b'],
+            ['A !!r|nx!! b', ' https://x.de/a!!', 'A !!r|nx <https://x.de/a>\\!&#33;!! b'],
+        ] as const) {
+            assert.strictEqual(write(typed(source, 'nx', text).doc), wanted);
+        }
+    });
 });
 
 suite('Editor addresses: another extension in the engine (#231)', () => {
@@ -219,6 +242,13 @@ suite('Editor addresses: those the file holds (#231)', () => {
     test('text that is no address any more is no link', () => {
         const state = typed('Ein https://x.de/a hier.', 'https:/', [null]);
         assert.deepStrictEqual([write(state.doc), links(state.doc)], ['Ein https:/x.de/a hier.', []]);
+    });
+
+    test('in every place a file holds one, its bytes stay', () => {
+        // But a backtick in an address in a cell, which the table's own reading takes for code.
+        const { cases, changed } = sweepHeld();
+        assert.ok(cases > 3000, `${cases} cases`);
+        assert.deepStrictEqual(changed.filter(c => !c.includes('`')), []);
     });
 
     for (const [name, source, edit, wanted] of [
