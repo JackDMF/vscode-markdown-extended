@@ -20,10 +20,12 @@
  * `aria-description`; a removed piece is hidden from a screen reader and said
  * by the status region as the reader steps to it.
  *
- * Stepping — ↑ ↓ in the row, Alt+F5 / Shift+Alt+F5 in the page (VS Code's
- * compare keys), the host's `reviewStep` — never moves the caret: the
- * current change is brought into view below the header only where it is off
- * screen, and said. Esc does not leave (D3.4).
+ * Stepping — ↑ ↓ in the row, and the host's `reviewStep` for Alt+F5 /
+ * Shift+Alt+F5 (VS Code's compare keys) — never moves the caret: the current
+ * change is brought into view below the header only where it is off screen,
+ * and said. The page does not take those keys itself: they are the
+ * extension's keybindings, and VS Code gets a key from the page only where the
+ * page did not prevent it. Esc does not leave (D3.4).
  */
 
 import type { Node } from 'prosemirror-model';
@@ -206,12 +208,7 @@ export function reviewPlugin(host: ReviewHost): Plugin<ReviewState | null> {
     });
 }
 
-/** Whether a key goes to a field of its own (the find bar's, a box): Alt+F5 there is not the page's. */
-function inField(target: EventTarget | null): boolean {
-    return target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
-}
-
-/** The bars, the hovers, the keys, and bringing the current change into view. */
+/** The bars, the hovers, and bringing the current change into view. */
 class ReviewView implements PluginView {
     private readonly mount: HTMLElement;
     private readonly bars: ChangeBars;
@@ -233,8 +230,6 @@ class ReviewView implements PluginView {
         const hover = (e: Event) => this.hover(e.target);
         this.listen(view.dom, 'mouseover', hover, true);
         this.listen(this.bars.element, 'mouseover', hover, true);
-        // Alt+F5 / Shift+Alt+F5 anywhere in the page, before VS Code's forwarding of keys sees them (as find's F3).
-        this.listen(window, 'keydown', e => this.key(e as KeyboardEvent), true);
         this.listen(window, 'resize', () => this.relayout());
         this.sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.relayout());
         this.sizes?.observe(view.dom);
@@ -315,18 +310,6 @@ class ReviewView implements PluginView {
         }
         this.attached.add(el);
         this.tips.attach(el, () => plainTip(el.dataset.chgTitle ?? BAR_TITLE.modified), 'below', false);
-    }
-
-    private key(e: KeyboardEvent): void {
-        if (e.isComposing || e.key !== 'F5' || !e.altKey || e.ctrlKey || e.metaKey || inField(e.target)) {
-            return;
-        }
-        if (!reviewKey.getState(this.view.state)) {
-            return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        stepReview(this.view, e.shiftKey ? -1 : 1);
     }
 
     /** The current change into view where it is not: in the middle of the room under the header. */

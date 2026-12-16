@@ -1,5 +1,8 @@
 import * as vscode from 'vscode';
-import { TabGroupsView, visualEditorColumns } from './viewType';
+import { Command } from '../../commands/command';
+import type { ActiveVisualEditorTracker } from './activeEditor';
+import { ReviewRequest, lastActiveColumn, reviewInVisualEditor, reviewingSession } from './session';
+import { TabGroupsView, VISUAL_EDITOR_VIEW_TYPE, visualEditorColumns } from './viewType';
 
 /**
  * The way into the review mode (1B, `../review.ts`): **Show Changes in Visual
@@ -8,8 +11,12 @@ import { TabGroupsView, visualEditorColumns } from './viewType';
  * version — so the diff is read off its tab: a title button is handed the right
  * side's uri and nothing of the left one, and the palette hands nothing.
  *
- * Here what can be told from VS Code's tabs and uris; the Visual Editor over
- * the right side takes the rest (`session.ts`, `startReview`).
+ * The Visual Editor over the right side takes the rest (`session.ts`,
+ * `startReview`). The commands beside it — leave, next, previous — reach the
+ * page of the active Visual Editor: the palette's, and the step keys (VS
+ * Code's compare keys), which are keybindings of ours. VS Code hears a key
+ * from the page only where the page did not take it, so the page takes
+ * neither.
  */
 
 /** The text diff a command was run for: its tab, the group it is in, its two sides. */
@@ -113,4 +120,66 @@ export function reviewColumn(
 ): vscode.ViewColumn {
     const open = visualEditorColumns(modified, groups);
     return open.find(column => column === lastActive) ?? open[0] ?? diff.group.viewColumn;
+}
+
+/**
+ * Show the changes of the text diff in front — or, from its title button, of
+ * the one whose right side is `target` — in the Visual Editor over its right
+ * side: the one open, where it is, else a new tab in the diff's group; the
+ * diff's tab stays (D3.1, D3.2). Run again, it compares afresh. An earlier
+ * version that cannot be read still brings the Visual Editor to the front,
+ * which says so.
+ */
+export async function showChanges(target?: vscode.Uri): Promise<void> {
+    const diff = diffTabFor(target);
+    if (diff === undefined) {
+        vscode.window.showInformationMessage('Open a text diff of a Markdown file first, then run "Show Changes in Visual Editor".');
+        return;
+    }
+    const { original, modified, tab } = diff;
+    const baseText = await readBase(original);
+    const request: ReviewRequest = baseText === undefined ? { failed: 'unreadable' } : { baseText, label: baseLabel(original, tab.label) };
+    const column = reviewColumn(modified, diff, lastActiveColumn(modified));
+    // Not a preview: that would take the place of the diff's own preview tab.
+    await vscode.commands.executeCommand('vscode.openWith', modified, VISUAL_EDITOR_VIEW_TYPE, { viewColumn: column, preview: false });
+    reviewInVisualEditor(modified, request, column);
+}
+
+/** `markdownExtended.showChangesInVisualEditor`: the text diff's title button, and the palette (`showChanges`). */
+export class CommandShowChanges extends Command {
+    constructor() {
+        super('markdownExtended.showChangesInVisualEditor');
+    }
+
+    async execute(target?: unknown): Promise<void> {
+        await showChanges(target instanceof vscode.Uri ? target : undefined);
+    }
+}
+
+/** `markdownExtended.hideChangesInVisualEditor`: the active Visual Editor leaves its changes, as its **Hide changes** does. */
+export class CommandHideChanges extends Command {
+    constructor(private readonly tracker: ActiveVisualEditorTracker | undefined) {
+        super('markdownExtended.hideChangesInVisualEditor');
+    }
+
+    execute(): void {
+        activeReview(this.tracker)?.endReview();
+    }
+}
+
+/** `markdownExtended.nextChangeInVisualEditor` and `…previousChange…`: the active Visual Editor's next (`1`) or previous (`-1`) change. */
+export class CommandStepChange extends Command {
+    constructor(private readonly tracker: ActiveVisualEditorTracker | undefined, private readonly direction: 1 | -1) {
+        super(`markdownExtended.${direction === 1 ? 'next' : 'previous'}ChangeInVisualEditor`);
+    }
+
+    execute(): void {
+        activeReview(this.tracker)?.stepReview(this.direction);
+    }
+}
+
+/** The active Visual Editor's session, where it shows changes: VS Code offers these commands only then, and elsewhere they do nothing. */
+function activeReview(tracker: ActiveVisualEditorTracker | undefined): ReturnType<typeof reviewingSession> {
+    const active = tracker?.active();
+    return active === undefined ? undefined : reviewingSession(active.uri);
 }

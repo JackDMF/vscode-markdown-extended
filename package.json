@@ -241,6 +241,40 @@
         "command": "markdownExtended.sortFootnotes",
         "title": "%markdownExtended.sortFootnotes%",
         "category": "Markdown"
+      },
+      {
+        "command": "markdownExtended.showChangesInVisualEditor",
+        "title": "%markdownExtended.showChangesInVisualEditor%",
+        "category": "Markdown",
+        "icon": "$(eye)",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "markdownExtended.hideChangesInVisualEditor",
+        "title": "%markdownExtended.hideChangesInVisualEditor%",
+        "category": "Markdown"
+      },
+      {
+        "command": "markdownExtended.nextChangeInVisualEditor",
+        "title": "%markdownExtended.nextChangeInVisualEditor%",
+        "category": "Markdown"
+      },
+      {
+        "command": "markdownExtended.previousChangeInVisualEditor",
+        "title": "%markdownExtended.previousChangeInVisualEditor%",
+        "category": "Markdown"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "markdownExtended.nextChangeInVisualEditor",
+        "key": "alt+f5",
+        "when": "activeCustomEditorId == markdownExtended.visualEditor && markdownExtended.visualEditor.reviewing"
+      },
+      {
+        "command": "markdownExtended.previousChangeInVisualEditor",
+        "key": "shift+alt+f5",
+        "when": "activeCustomEditorId == markdownExtended.visualEditor && markdownExtended.visualEditor.reviewing"
       }
     ],
     "customEditors": [
@@ -267,6 +301,29 @@
         {
           "command": "markdownExtended.sortFootnotes",
           "when": "activeCustomEditorId == markdownExtended.visualEditor"
+        },
+        {
+          "command": "markdownExtended.showChangesInVisualEditor",
+          "when": "isInDiffEditor && resourceLangId == markdown && !isWeb"
+        },
+        {
+          "command": "markdownExtended.hideChangesInVisualEditor",
+          "when": "activeCustomEditorId == markdownExtended.visualEditor && markdownExtended.visualEditor.reviewing"
+        },
+        {
+          "command": "markdownExtended.nextChangeInVisualEditor",
+          "when": "activeCustomEditorId == markdownExtended.visualEditor && markdownExtended.visualEditor.reviewing"
+        },
+        {
+          "command": "markdownExtended.previousChangeInVisualEditor",
+          "when": "activeCustomEditorId == markdownExtended.visualEditor && markdownExtended.visualEditor.reviewing"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "markdownExtended.showChangesInVisualEditor",
+          "when": "isInDiffEditor && resourceLangId == markdown && !isWeb",
+          "group": "navigation@-90"
         }
       ],
       "editor/context": [

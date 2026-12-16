@@ -168,6 +168,11 @@ suite('Editor review: the page (e2e)', () => {
             noteCut: note !== null && (note as HTMLElement).scrollWidth > (note as HTMLElement).clientWidth + 1,
         };
     });
+    /** The host's step, as the keys and the palette send it. */
+    const step = async (direction: 1 | -1) => {
+        await (editor as EditorPage).send({ type: 'reviewStep', direction });
+        await delay(150);
+    };
     const press = async (id: string) => {
         await page.click(`[data-lock-action="${id}"]`);
         await delay(150);
@@ -378,7 +383,7 @@ suite('Editor review: the page (e2e)', () => {
         assert.deepStrictEqual(gaps, ['space [on the left side] none', 'space [in rows] space', 'space [plain] space', 'edge [Now] space']);
     });
 
-    test('↑ ↓, Alt+F5 and Shift+Alt+F5 step round, the caret where it was, each step said; focus stays on ↓; the host\'s reviewStep steps', async function () {
+    test('↑ ↓ and the host\'s reviewStep step round, the caret where it was, each step said; focus stays on ↓; Alt+F5 is left to VS Code', async function () {
         this.timeout(30000);
         await reviewing(this);
         assert.deepStrictEqual((await row()).actions, ['[Previous Change]', '[Next Change]', 'Hide changes']);
@@ -390,14 +395,23 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual(await live(), `Change 2 of 7: ${FORMATTING}`);
         assert.strictEqual(await caret(), before, 'the caret does not move');
         await clickText(page, 'The shed', 2);
-        await key('F5', 'Alt');
+        await step(1);
         assert.strictEqual((await row()).note, 'Change 3 of 7');
-        await key('F5', 'Shift', 'Alt');
-        await key('F5', 'Shift', 'Alt');
-        await key('F5', 'Shift', 'Alt');
+        await step(-1);
+        await step(-1);
+        await step(-1);
         assert.strictEqual((await row()).note, 'Change 7 of 7', 'round from the first to the last');
-        await key('F5', 'Alt');
+        await step(1);
         assert.strictEqual((await row()).note, 'Change 1 of 7', 'and from the last to the first');
+        // The keys are the extension's keybindings: VS Code gets them from the page only where the page let them pass, and answers with `reviewStep`.
+        await page.evaluate(() => {
+            (window as unknown as { f5: boolean[] }).f5 = [];
+            window.addEventListener('keydown', e => e.key === 'F5' && (window as unknown as { f5: boolean[] }).f5.push(e.defaultPrevented));
+        });
+        await key('F5', 'Alt');
+        await key('F5', 'Shift', 'Alt');
+        assert.deepStrictEqual(await page.evaluate(() => (window as unknown as { f5: boolean[] }).f5), [false, false], 'both reach VS Code');
+        assert.strictEqual((await row()).note, 'Change 1 of 7', 'and the page does not step on its own');
         assert.strictEqual(await caret(), before);
         // The keyboard on ↓: Enter and Space step, and the focus stays there.
         await page.focus('[data-lock-action="next-change"]');
@@ -406,8 +420,7 @@ suite('Editor review: the page (e2e)', () => {
         await key('Enter');
         assert.strictEqual((await row()).note, 'Change 4 of 7');
         assert.strictEqual(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.lockAction), 'next-change');
-        await (editor as EditorPage).send({ type: 'reviewStep', direction: -1 });
-        await delay(150);
+        await step(-1);
         assert.strictEqual((await row()).note, 'Change 3 of 7');
         await settle();
         assert.deepStrictEqual(await edits(), []);
@@ -747,7 +760,7 @@ suite('Editor review: the page (e2e)', () => {
             const out: number[] = [];
             for (let i = 0; i < 30; i++) {
                 const t = performance.now();
-                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', code: 'F5', altKey: true, bubbles: true, cancelable: true }));
+                window.dispatchEvent(new MessageEvent('message', { data: { type: 'reviewStep', direction: 1 } }));
                 out.push(performance.now() - t);
             }
             return out.sort((a, b) => a - b);
