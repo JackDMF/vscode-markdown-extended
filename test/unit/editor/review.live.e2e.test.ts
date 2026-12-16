@@ -243,9 +243,7 @@ suite('Editor review entry, live (e2e)', function () {
             await until(async () => ((await row(frame)).note === wanted ? true : undefined), 3000);
             assert.strictEqual((await row(frame)).note, wanted, key.join('+'));
         };
-        // As entered, without a click: the keyboard went with the tab. A moment later, as a person presses: VS Code hears of
-        // the changes shown (the context key) and moves the focus into the page on its own time.
-        await delay(600);
+        // As entered, without a click and at once: the keyboard went with the tab, and the keys are the page's before it shows its changes.
         await says(['Alt'], 'Change 2 of 4');
         await clickText(wb, frame, 'The shed', 3);
         await says(['Alt'], 'Change 3 of 4');
@@ -273,6 +271,31 @@ suite('Editor review entry, live (e2e)', function () {
         }
         assert.ok((diffTop() ?? 0) > 50, `the text diff stepped to its last change: ${diffTop()}`);
         assert.strictEqual((await row(frame)).note, 'Change 1 of 4', 'the page stays where it is');
+    });
+
+    test('Alt+F5 in the very moment the page shows its changes steps it, twenty times over', async function () {
+        this.timeout(180000);
+        const file = at('keys.md');
+        await openChange(file, { preview: false, viewColumn: vscode.ViewColumn.One });
+        await vscode.commands.executeCommand('vscode.openWith', file, VISUAL_EDITOR, vscode.ViewColumn.Two);
+        const [frame] = await waitFrames(wb, 1);
+        await delay(1000);
+        const lost: number[] = [];
+        for (let round = 1; round <= 20; round++) {
+            await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup');
+            await delay(200);
+            // The note watched frame by frame in the page, so the key comes as soon as a person could see it.
+            const shown = frame.waitForFunction(() => /^(Change )?1( of |\/)4$/.test(document.querySelector('.mep-row-lock-text')?.textContent ?? ''), { polling: 'raf', timeout: 10000 });
+            await vscode.commands.executeCommand('markdownExtended.showChangesInVisualEditor', file);
+            await shown;
+            await press(wb, 'F5', ['Alt']);
+            if (await until(async () => ((await row(frame)).note === 'Change 2 of 4' ? true : undefined), 1500) !== true) {
+                lost.push(round);
+            }
+            await vscode.commands.executeCommand('markdownExtended.hideChangesInVisualEditor');
+            assert.ok(await until(async () => ((await row(frame)).note === null ? true : undefined), 3000), `hidden, round ${round}`);
+        }
+        assert.deepStrictEqual(lost, [], 'rounds whose key was lost');
     });
 
     test('a staged diff and a commit against its parent: the version read-only with its changes; after Hide its read-only note', async function () {

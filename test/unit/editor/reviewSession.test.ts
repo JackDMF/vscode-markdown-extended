@@ -314,28 +314,59 @@ suite('Editor review: the session', () => {
         assert.deepStrictEqual(await outside(CURRENT), ['document', 'review']);
     });
 
-    test('the step keys\' context key is the active editor\'s: set as its page shows the changes, gone with Hide and with the tab', async function () {
+    /** What VS Code was told of the step keys' context key, in order. */
+    const contextSaid = () => commands.filter(([c]) => c === 'setContext').map(([, key, value]) => {
+        assert.strictEqual(key, REVIEW_CONTEXT);
+        return value;
+    });
+
+    test('the step keys\' context key is the active editor\'s: set with the review posted, not only once the page shows it; gone with Hide and with the tab', async function () {
         this.timeout(20000);
-        const said = () => commands.filter(([c]) => c === 'setContext').map(([, key, value]) => {
-            assert.strictEqual(key, REVIEW_CONTEXT);
-            return value;
-        });
         await ready();
         session.startReview(REQUEST);
         await session.settled();
-        webview.send({ type: 'reviewStarted' });
-        assert.deepStrictEqual(said(), [], 'not active: nothing to say');
+        assert.deepStrictEqual(contextSaid(), [], 'not active: nothing to say');
         session.activated();
-        assert.deepStrictEqual(said(), [true]);
+        assert.deepStrictEqual(contextSaid(), [true], 'posted, the page has not answered');
+        webview.send({ type: 'reviewStarted' });
         webview.send({ type: 'reviewEnded' });
-        assert.deepStrictEqual(said(), [true, false]);
+        assert.deepStrictEqual(contextSaid(), [true, false]);
+        session.startReview(REQUEST);
+        assert.deepStrictEqual(contextSaid(), [true, false], 'not before it is posted');
+        await session.settled();
+        assert.deepStrictEqual(contextSaid(), [true, false, true]);
+        session.dispose();
+        assert.deepStrictEqual(contextSaid(), [true, false, true, false]);
+    });
+
+    test('a step before the page answered goes behind the review; the write gate still waits for the page\'s word', async function () {
+        this.timeout(20000);
+        await ready();
+        session.activated();
+        session.startReview(REQUEST);
+        session.stepReview(1);
+        await session.settled();
+        assert.deepStrictEqual(webview.order(), ['document', 'review', 'reviewStep']);
+        assert.deepStrictEqual(contextSaid(), [true]);
+        edit(typed);
+        await session.settled();
+        assert.strictEqual(document.getText(), typed, 'the typing sent as it enters');
+    });
+
+    test('a review the page refused, and one whose earlier version cannot be read after another was shown, clear the context key', async function () {
+        this.timeout(20000);
+        await ready();
+        session.activated();
         session.startReview(REQUEST);
         await session.settled();
-        assert.deepStrictEqual(said(), [true, false], 'not before the page says so');
+        webview.send({ type: 'reviewEnded', refused: 'source-open' });
+        assert.deepStrictEqual(contextSaid(), [true, false]);
+        session.startReview(REQUEST);
+        await session.settled();
         webview.send({ type: 'reviewStarted' });
-        assert.deepStrictEqual(said(), [true, false, true]);
-        session.dispose();
-        assert.deepStrictEqual(said(), [true, false, true, false]);
+        session.startReview({ failed: 'unreadable' });
+        await session.settled();
+        assert.deepStrictEqual(contextSaid(), [true, false, true, false]);
     });
 
     test('Hide, next and previous from outside the page are posted to the editor that shows changes; none is found where none are', async function () {

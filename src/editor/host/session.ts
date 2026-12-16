@@ -454,6 +454,12 @@ export class VisualEditorSession implements vscode.Disposable {
      * typing as it enters, and that is written.
      */
     private reviewShown = false;
+    /**
+     * The step keys are the page's: from the moment `review` is posted — a key
+     * pressed before `reviewStarted` came back steps behind it — until the
+     * page shows no changes.
+     */
+    private reviewKeys = false;
 
     constructor(
         private readonly document: vscode.TextDocument,
@@ -606,6 +612,8 @@ export class VisualEditorSession implements vscode.Disposable {
             try {
                 const md = await this.host.engine();
                 const base = parsedDocumentToJSON(parseDocument(md, review.baseText, this.env(), inlineEngineDefinition(md)));
+                // Waited for: once the page shows "Change 1 of …", VS Code knows the keys are the page's.
+                await this.setReviewKeys(true);
                 await this.webview.postMessage({ type: 'review', base, label: review.label });
                 return;
             } catch (error) {
@@ -622,21 +630,30 @@ export class VisualEditorSession implements vscode.Disposable {
         this.setReviewShown(false);
     }
 
+    /** By the page's own word, or because it was lost: shown, the keys are the page's too (it may start behind an end it crossed). */
     private setReviewShown(shown: boolean): void {
         this.reviewShown = shown;
+        void this.setReviewKeys(shown);
+    }
+
+    private async setReviewKeys(on: boolean): Promise<void> {
+        this.reviewKeys = on;
         if (contextSession === this) {
-            this.tellReviewContext(shown);
+            await this.tellReviewContext(on);
         }
     }
 
-    private tellReviewContext(reviewing: boolean): void {
+    /** Never rejects: without the key the row's buttons still step. */
+    private async tellReviewContext(reviewing: boolean): Promise<void> {
         if (reviewing === reviewContext) {
             return;
         }
         reviewContext = reviewing;
-        void Promise.resolve(this.execute('setContext', REVIEW_CONTEXT, reviewing)).catch(error => {
+        try {
+            await this.execute('setContext', REVIEW_CONTEXT, reviewing);
+        } catch (error) {
             this.host.log(`[WARN] Visual Editor: the context key ${REVIEW_CONTEXT} could not be set: ${message(error)}`);
-        });
+        }
     }
 
     /**
@@ -647,7 +664,7 @@ export class VisualEditorSession implements vscode.Disposable {
     activated(): void {
         if (!this.disposed) {
             setContextSession(this);
-            this.tellReviewContext(this.reviewShown);
+            void this.tellReviewContext(this.reviewKeys);
         }
         const key = this.document.uri.toString();
         const open = sessions.get(key);
