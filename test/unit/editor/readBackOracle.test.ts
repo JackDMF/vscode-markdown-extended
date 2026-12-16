@@ -358,6 +358,16 @@ suite('Editor read-back oracle: the merge review', () => {
         assert.ok(texts(blockDiffers([a, b, p('C')], doc(raw(), raw(), p('B'), p('C')), a)).includes('B→B C→C'));
     });
 
+    test('a deletion from one table row into the next leaves a row a cell short: the cells it has are compared (#233)', () => {
+        const state = stateOf('| a | b |\n| - | - |\n| eins | zwei |\n| drei | vier _check_ da |\n');
+        const from = posOf(state.doc, 'eins') + 2;
+        // `ei_check_ da` in one cell: the mark is lost there, as in a paragraph.
+        assert.strictEqual(noteRefusal(state.tr.delete(from, posOf(state.doc, 'check'))), causeReason({ kind: 'lost', noun: 'emphasis' }));
+        // Texts that read as shown may still be joined.
+        assert.strictEqual(noteRefusal(state.tr.delete(from, posOf(state.doc, 'vier') + 2)), null);
+        assert.strictEqual(noteRefusal(state.tr.delete(from, posOf(state.doc, 'zwei') + 2)), null);
+    });
+
     test('an empty paragraph in a respelled first list is no other shape: the list is kept out of front matter, not refused', () => {
         const li = (...content: Node[]) => editorSchema.nodes.list_item.create(null, content);
         const list = editorSchema.nodes.bullet_list.create({ bullet: '-' }, [li(p('x---'), p(''))]);

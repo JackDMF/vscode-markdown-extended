@@ -4280,7 +4280,8 @@ function blockKind(node: Node): string {
  * by what is read there instead and anchored at the shown textblock there,
  * else at `fallback` — but for a table's row, whose cells, one more or less
  * or a header among them, the table writer pads and the tables plugin
- * repairs in the same dispatch: `null`.
+ * repairs in the same dispatch: the cells both hold are compared, in order
+ * (a deletion from one row into the next leaves a row a cell short, #233).
  */
 export function blockDiffers(shown: readonly Node[], doc: Node, fallback: Node): { pairings: [Node, Node][][] } | { cause: ReadCause; at: Node } | null {
     const blocks = readBlocks(doc);
@@ -4331,7 +4332,7 @@ export function blockDiffers(shown: readonly Node[], doc: Node, fallback: Node):
     const cell = (node: Node) => node.type.name === 'table_cell' || node.type.name === 'table_header';
     const texts = blocks.filter(b => b.kind === 'text');
     if (shown.length > 0 && texts.length > 0 && shown.every(cell) && texts.every(b => cell(b.node))) {
-        return null;
+        return reads.length === texts.length ? { pairings: [texts.slice(0, shown.length).map((b, i): [Node, Node] => [shown[i], b.node])] } : null;
     }
     // The furthest point a pairing reaches, the most shown textblocks paired first.
     let far = { i: 0, j: 0 };
