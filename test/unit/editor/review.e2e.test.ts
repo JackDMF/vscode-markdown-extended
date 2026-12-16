@@ -687,10 +687,24 @@ suite('Editor review: the page (e2e)', () => {
         await delay(150);
         assert.strictEqual((await row()).note, null, 'normal mode');
         assert.strictEqual((await hint()).text, REVIEW_UNREADABLE);
-        assert.deepStrictEqual(await ofType('reviewEnded'), [], 'the host let it go already');
+        // Behind its `reviewStarted`, which may reach the host after it let the review go: without this one the host would write no typing.
+        assert.deepStrictEqual((await posted()).map(m => m.type).filter(t => t.startsWith('review')), ['reviewStarted', 'reviewEnded']);
         await page.keyboard.type('Q');
         await settle();
         assert.strictEqual((await edits()).length, 1, 'editable again');
+    });
+
+    test('leaving that fails half-way still tells the host', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await page.evaluate(() => {
+            (document.querySelector('.ProseMirror') as HTMLElement).focus = () => {
+                throw new Error('no focus');
+            };
+        });
+        await (editor as EditorPage).send({ type: 'reviewEnd' }).catch(() => undefined);
+        await delay(150);
+        assert.strictEqual((await ofType('reviewEnded')).length, 1);
     });
 
     test('a document from outside while the changes are shown: the count follows, the current change kept', async function () {

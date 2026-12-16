@@ -279,6 +279,24 @@ suite('Editor review: the session', () => {
         assert.strictEqual(document.getText(), CURRENT);
     });
 
+    test('the page\'s word of a first review coming after the host let it go for one that cannot be read: the end behind it opens the gate, the typing is written', async function () {
+        this.timeout(20000);
+        await ready();
+        session.activated();
+        session.startReview(REQUEST);
+        session.startReview({ failed: 'unreadable' });
+        await session.settled();
+        assert.deepStrictEqual(webview.order(), ['document', 'review', 'reviewFailed']);
+        // The page's answers, both after that: it entered the first, then left it for the failure.
+        webview.send({ type: 'reviewStarted' });
+        webview.send({ type: 'reviewEnded' });
+        edit(typed);
+        await session.settled();
+        assert.strictEqual(document.getText(), typed);
+        assert.strictEqual(session.reviewing, false);
+        assert.deepStrictEqual(commands.filter(([c]) => c === 'setContext').pop()?.[2], false);
+    });
+
     test('a page loaded anew, and an engine rebuilt: the document, then the changes again — after Hide the document alone', async function () {
         this.timeout(20000);
         await reviewing();

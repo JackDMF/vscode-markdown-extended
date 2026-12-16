@@ -1307,7 +1307,7 @@ const plugins = [
             if (id === 'open-file') {
                 post({ type: 'openFile' });
             } else if (id === 'hide-changes') {
-                endReview(true);
+                endReview();
             } else if (view) {
                 stepReview(view, id === 'next-change' ? 1 : -1);
             }
@@ -1533,10 +1533,10 @@ function startReview(msg: Extract<HostMessage, { type: 'review' }>): void {
  * Leave the review (**Hide changes**, the palette's `reviewEnd`): the marks
  * gone, the tools back where the document is writable, the caret at the
  * start of the change the reader was at — a removed one's place — and the
- * keyboard in the text (D3.9). `tell`: the host hears `reviewEnded`. Whether
- * there was a review to leave.
+ * keyboard in the text (D3.9). The host hears `reviewEnded`. Whether there
+ * was a review to leave.
  */
-function endReview(tell: boolean): boolean {
+function endReview(): boolean {
     if (!view) {
         return false;
     }
@@ -1549,9 +1549,11 @@ function endReview(tell: boolean): boolean {
     if (change !== undefined) {
         tr.setSelection(Selection.near(tr.doc.resolve(Math.min(change.from, tr.doc.content.size)))).scrollIntoView();
     }
-    view.focus();
-    view.dispatch(tr);
-    if (tell) {
+    try {
+        view.focus();
+        view.dispatch(tr);
+    } finally {
+        // Whatever the page made of it: while the host counts the page as locked, it writes none of its typing.
         post({ type: 'reviewEnded' });
     }
     return true;
@@ -2228,9 +2230,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
             startReview(msg);
             break;
         case 'reviewFailed':
-            // Normal mode, said at the caret; a review shown before is over (the host has let it go).
+            // Normal mode, said at the caret; a review shown before is over. The host has let it go, but the page's
+            // `reviewStarted` of it may reach the host after that: the `reviewEnded` behind it opens the gate again.
             reviewWaiting = undefined;
-            endReview(false);
+            endReview();
             if (view) {
                 showRefusal(view, REVIEW_UNREADABLE);
             }
@@ -2238,7 +2241,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
         case 'reviewEnd':
             // Answered whatever the page shows: a review still waiting for its document is dropped, and one never shown is over too.
             reviewWaiting = undefined;
-            if (!endReview(true)) {
+            if (!endReview()) {
                 post({ type: 'reviewEnded' });
             }
             break;
