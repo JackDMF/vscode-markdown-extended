@@ -17,6 +17,7 @@
 - Esc closes find with the caret at the end of the current hit, nothing selected, so you type on there. Opening it puts the selected word in the field, as VS Code's `editor.find.seedSearchStringFromSelection` says.
 - Find counts and reaches every hit, past 999 too, and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
 - The properties panel already open when the document turns read-only in the Visual Editor now turns read-only too: its fields could still be typed in, though nothing was saved. An Edit source box with typed text open at that moment closes, its text on the clipboard with a hint.
+- A version from git in the Visual Editor is drawn with the workspace's own stylesheets (a relative path in `markdown.styles`) and shows the images beside its file — as they are on disk now; both were missing.
 - A read-only document changed outside the Visual Editor no longer says `Ctrl+Z undoes` (or `redoes`), nor moves the caret to the change: Ctrl+Z does nothing there.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing

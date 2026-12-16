@@ -86,6 +86,9 @@ suite('Editor review entry, live (e2e)', function () {
         run('commit', '-qm', 'two');
         ['plain.md', 'open.md', 'staged.md'].forEach(name => fs.writeFileSync(path.join(folder(), name), CHANGED));
         fs.writeFileSync(path.join(folder(), 'keys.md'), far(CHANGED, 'new'));
+        // A stylesheet the workspace names by a relative path, and an image beside a file: both are a version's too.
+        fs.writeFileSync(path.join(folder(), 'page.css'), '.markdown-body h1 { color: rgb(1, 2, 3); }');
+        fs.writeFileSync(path.join(folder(), 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
         fs.writeFileSync(path.join(folder(), 'blank.md'), COMMITTED.replace('lock.\n', 'lock.\n\n'));
         fs.writeFileSync(path.join(folder(), 'code.ts'), 'const a = 2;\n');
         run('add', 'staged.md');
@@ -290,6 +293,27 @@ suite('Editor review entry, live (e2e)', function () {
         await click();
         const second = await reviewing(/^Change 1 of 3$/);
         assert.ok(second.description?.includes(`Compared with commits.md (${commit.slice(0, 8)}^)`), second.description ?? '');
+    });
+
+    test('a staged version is drawn with the workspace\'s stylesheet and the image beside its file', async function () {
+        this.timeout(120000);
+        const styles = vscode.workspace.getConfiguration('markdown');
+        await styles.update('styles', [`${FOLDER}/page.css`], vscode.ConfigurationTarget.Workspace);
+        try {
+            const file = at('pictured.md');
+            fs.writeFileSync(file.fsPath, `${COMMITTED}\n![dot](dot.png)\n`);
+            run('add', 'pictured.md');
+            await vscode.commands.executeCommand('vscode.openWith', git.toGitUri(file, ''), VISUAL_EDITOR);
+            const [frame] = await waitFrames(wb, 1);
+            const look = () => frame.evaluate(() => ({
+                heading: getComputedStyle(document.querySelector('.ProseMirror h1') as Element).color,
+                image: (document.querySelector('.ProseMirror img[alt="dot"]') as HTMLImageElement | null)?.naturalWidth ?? null,
+            }));
+            await until(async () => ((await look()).image === 1 ? true : undefined), 5000);
+            assert.deepStrictEqual(await look(), { heading: 'rgb(1, 2, 3)', image: 1 });
+        } finally {
+            await styles.update('styles', undefined, vscode.ConfigurationTarget.Workspace);
+        }
     });
 
     test('Compare with Saved: the saved version, read though no file system is behind it', async function () {
