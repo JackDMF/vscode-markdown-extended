@@ -177,9 +177,9 @@ export function domSelectionFirst(): Plugin {
  * `wikiEmbeds` says whether the host's engine reads wiki embeds: the page's
  * definition of it (`currentReadsWikiEmbeds`), unless a test says otherwise.
  * `commands`: what the undo and redo keys run (ProseMirror's history unless
- * the page passes its own).
+ * the page passes its own). `locked`: whether the page takes no change now.
  */
-export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds, commands: HistoryCommands = PAGE_HISTORY): Plugin[] {
+export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds, commands: HistoryCommands = PAGE_HISTORY, locked: () => boolean = () => false): Plugin[] {
     const embedInput = wikiEmbedInputRules(wikiEmbeds);
     return [
         // First: every key below reads the selection the DOM shows.
@@ -194,7 +194,7 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         // which a note's own text insertion runs and no other rule (`wikiEmbeds.ts`).
         embedInput,
         // Text typed right beside `_x_` or `__x__`: the space the parser needs there. After every rule typed text may fire.
-        markSpacePlugin(),
+        markSpacePlugin(locked),
         // Ahead of the Markdown keys: Tab, Enter and Backspace mean something else inside a note,
         // Enter and Backspace in an empty paragraph of a container or an admonition,
         // and Tab, Enter and Shift+Enter in a table cell (a sidebar in a cell keeps its own keys).

@@ -491,8 +491,8 @@ function repairAnchors(state: EditorState, transactions: readonly Transaction[],
 /**
  * Text typed right beside an emphasised run, which gets a space where the
  * parser needs one to read the run (`markSpace.ts`): `type` puts `text` in at the
- * caret so, and says whether it did; `owes` says whether a refused step of a
- * composition gets its space once the composition ends, and so is let through.
+ * selection so, and says whether it did; `owes` says whether the document `tr` makes
+ * stands with the spaces it is owed put in, and so is let through.
  */
 export interface TypedBesideMark {
     type(view: EditorView, text: string): boolean;

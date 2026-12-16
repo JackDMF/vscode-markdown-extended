@@ -1,12 +1,13 @@
 import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
-import { redo, undo } from 'prosemirror-history';
+import { splitBlock } from 'prosemirror-commands';
+import { closeHistory, redo, undo } from 'prosemirror-history';
 import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
 import { parseDocument, serializeDocument } from '../../../src/editor';
 import { attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
 import { editorSchema as S } from '../../../src/editor/schema';
 import { causeReason } from '../../../src/editor/serialize';
-import { settledDoc, typedBesideMark, typedOverSpace, typedWithSpace } from '../../../src/editor/webview/markSpace';
+import { settled, typedBesideMark, typedOverSpace, typedWithSpace } from '../../../src/editor/webview/markSpace';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { editorPlugins } from '../../../src/editor/webview/plugins';
 
@@ -38,8 +39,9 @@ const caretAt = (state: EditorState, pos: number) => state.apply(state.tr.setSel
 /** One key as the page takes it: the space passed or put in, else the text as ProseMirror inserts it, unless refused. */
 function key(state: EditorState, text: string): EditorState {
     const tr = typedOverSpace(state, text) ?? typedWithSpace(state, text) ?? state.tr.insertText(text);
-    assert.strictEqual(noteRefusal(tr), null, `${text} is refused`);
-    return state.apply(tr);
+    const { state: next, transactions } = state.applyTransaction(tr);
+    assert.ok(transactions.length > 0, `${text} is refused`);
+    return next;
 }
 
 const type = (state: EditorState, text: string) => [...text].reduce(key, state);
@@ -72,7 +74,7 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
 
         test(`right after ${d}check${d}: typed text joins the mark; with the mark turned off it stands after a space`, () => {
             const state = at(`Ein ${d}check${d}.\n`, 'check', 1);
-            assert.strictEqual(typedWithSpace(state, 'n'), null);
+            assert.ok(typedWithSpace(state, 'n') === null);
             assert.strictEqual(write(type(state, 'neu').doc), `Ein ${d}checkneu${d}.\n`);
             const off = state.apply(state.tr.setStoredMarks([]));
             const typed = type(off, 'neu');
@@ -96,7 +98,7 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
     test('*, **, ~~ and == stand against a letter: no space', () => {
         for (const d of ['*', '**', '~~', '==']) {
             const state = at(`Ein ${d}check${d} hier.\n`, 'check');
-            assert.strictEqual(typedWithSpace(state, 'n'), null, d);
+            assert.ok(typedWithSpace(state, 'n') === null, d);
             assert.strictEqual(write(type(state, 'neu').doc), `Ein neu${d}check${d} hier.\n`);
         }
     });
@@ -130,23 +132,23 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
         const state = at('Ein _check_ hier.\n\nZweiter.\n', 'check');
         const own = caretAt(state, state.selection.head - 1);
         assert.deepStrictEqual(around(own), ['Ein', ' check hier.']);
-        assert.strictEqual(typedOverSpace(own, ' '), null, 'the space of the file');
+        assert.ok(typedOverSpace(own, ' ') === null, 'the space of the file');
 
         const typed = key(state, 'n');
         const { head } = typed.selection;
         assert.ok(typedOverSpace(typed, ' '));
-        assert.strictEqual(typedOverSpace(typed, 'x'), null);
+        assert.ok(typedOverSpace(typed, 'x') === null);
         for (const away of [head - 2, head + 1]) {
-            assert.strictEqual(typedOverSpace(caretAt(caretAt(typed, away), head), ' '), null, `the caret was at ${away - head}`);
+            assert.ok(typedOverSpace(caretAt(caretAt(typed, away), head), ' ') === null, `the caret was at ${away - head}`);
         }
         const elsewhere = typed.apply(typed.tr.insertText('x', typed.doc.content.size - 1));
         assert.strictEqual(elsewhere.selection.head, head);
-        assert.strictEqual(typedOverSpace(elsewhere, ' '), null);
+        assert.ok(typedOverSpace(elsewhere, ' ') === null);
 
         // Passed once: the next space is one of its own.
         const passed = key(typed, ' ');
-        assert.strictEqual(passed.doc, typed.doc, 'nothing put in');
-        assert.strictEqual(typedOverSpace(passed, ' '), null);
+        assert.ok(passed.doc.eq(typed.doc), 'nothing put in');
+        assert.ok(typedOverSpace(passed, ' ') === null);
         assert.deepStrictEqual(around(key(passed, ' ')), ['Ein n  ', 'check hier.']);
     });
 
@@ -157,9 +159,46 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
         assert.strictEqual(write(type(bold, ' da').doc), 'Ein n **da**_check_ hier.\n');
     });
 
+    test('typed over a selection that held the space before the mark, or part of the mark: a space where the text needs one', () => {
+        const state = at('Ein alt _check_ und __blau__ hier.\n', 'check');
+        const { head } = state.selection;
+        for (const [from, to, text, saved] of [
+            [head - 4, head, 'neu', 'Ein neu _check_ und __blau__ hier.\n'],
+            [head - 4, head, 'neu da', 'Ein neu da _check_ und __blau__ hier.\n'],
+            [head - 4, head + 2, 'n', 'Ein n _eck_ und __blau__ hier.\n'],
+            [head - 4, head, '(', 'Ein (_check_ und __blau__ hier.\n'],
+            // Between two runs: a space on both sides.
+            [head + 5, head + 10, 'n', 'Ein alt _check_ n __blau__ hier.\n'],
+        ] as const) {
+            const selected = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+            const typed = type(selected, text);
+            assert.strictEqual(write(typed.doc), saved);
+            const undone = run(typed, undo);
+            assert.strictEqual(write(undone.doc), write(state.doc), `${text}: one step`);
+            assert.deepStrictEqual([undone.selection.from, undone.selection.to], [from, to]);
+        }
+    });
+
+    test('a line broken before the pending space: no space at the new line\'s start, one undo back', () => {
+        for (const breakLine of [splitBlock, (state: EditorState, dispatch?: (tr: Transaction) => void) => (dispatch?.(state.tr.replaceSelectionWith(S.nodes.hard_break.create())), true)]) {
+            const typed = type(at('Ein _check_ hier.\n', 'check'), 'neu');
+            let broken = typed;
+            breakLine(typed, tr => { broken = typed.apply(closeHistory(tr)); });
+            const { $head } = broken.selection;
+            assert.strictEqual($head.nodeAfter?.text, 'check');
+            assert.ok(run(broken, undo).doc.eq(typed.doc));
+        }
+        // Broken inside the typed text, the space is still needed.
+        const typed = type(at('Ein _check_ hier.\n', 'check'), 'neu');
+        const inside = caretAt(typed, typed.selection.head - 1);
+        let broken = inside;
+        splitBlock(inside, tr => { broken = inside.apply(tr); });
+        assert.deepStrictEqual(around(broken), ['', 'u check hier.']);
+    });
+
     test('one undo takes the letter and its space; redo brings both', () => {
         const state = at('Ein _check_ hier.\n', 'check');
-        for (const [text, saved] of [['n', 'Ein n _check_ hier.\n'], ['neu', 'Ein neu _check_ hier.\n']] as const) {
+        for (const [text, saved] of [['n', 'Ein n _check_ hier.\n'], ['neu', 'Ein neu _check_ hier.\n'], ['neu mehr da', 'Ein neu mehr da _check_ hier.\n']] as const) {
             const typed = type(state, text);
             const undone = run(typed, undo);
             assert.strictEqual(write(undone.doc), 'Ein _check_ hier.\n');
@@ -197,8 +236,7 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
         assert.strictEqual(noteRefusal(state.tr.insertText('neu')), lost, 'text pasted');
         assert.strictEqual(noteRefusal(state.tr.addMark(head - 3, head - 2, S.marks.em.create({ markup: '_' }))), lost, 'the mark on part of a word');
         const selected = state.apply(state.tr.setSelection(TextSelection.create(state.doc, head - 4, head)));
-        assert.strictEqual(typedWithSpace(selected, 'n'), null, 'typed over a selection');
-        assert.strictEqual(noteRefusal(selected.tr.insertText('n')), lost);
+        assert.strictEqual(noteRefusal(selected.tr.insertText('n')), lost, 'text pasted or dropped over a selection');
         for (const tr of [state.tr.insertText('neu'), state.tr.delete(head - 1, head)]) {
             assert.strictEqual(state.applyTransaction(tr).transactions.length, 0, 'not applied');
         }
@@ -206,6 +244,13 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
 });
 
 suite('Editor mark space: a composition right beside _x_ (#226)', () => {
+    /** The owed spaces put in, as the page does once the composition is over. */
+    const settle = (state: EditorState): EditorState => {
+        const tr = settled(state);
+        assert.ok(tr instanceof Transaction, 'a space is owed');
+        return state.apply(tr);
+    };
+
     /** A step of composition `id`, as ProseMirror reads it: `text` in place of `[from, to)`. */
     const compose = (state: EditorState, id: number, from: number, to: number, text: string): Transaction =>
         (text === '' ? state.tr.delete(from, to) : state.tr.insertText(text, from, to)).setMeta('composition', id);
@@ -216,14 +261,14 @@ suite('Editor mark space: a composition right beside _x_ (#226)', () => {
         let now = state;
         for (const [to, text, meanwhile] of [[head, '´', 'Ein ´_check_ hier.\n'], [head + 1, 'é', 'Ein é _check_ hier.\n'], [head + 1, 'éa', 'Ein éa _check_ hier.\n']] as const) {
             const tr = compose(now, 1, head, to, text);
-            assert.strictEqual(typedBesideMark.owes(tr, now), text !== '´');
             now = now.apply(tr);
+            assert.strictEqual(settled(now) instanceof Transaction, text !== '´', 'a space is owed');
             assert.deepStrictEqual(around(now), [`Ein ${text}`, 'check hier.']);
-            assert.strictEqual(write(settledDoc(now)), meanwhile);
+            assert.strictEqual(write(settled(now).doc), meanwhile);
         }
         // Given up: nothing is owed.
         now = now.apply(compose(now, 1, head, head + 2, ''));
-        assert.strictEqual(write(settledDoc(now)), 'Ein _check_ hier.\n');
+        assert.strictEqual(write(settled(now).doc), 'Ein _check_ hier.\n');
     });
 
     test('right after a mark turned off: the space goes before the composed text', () => {
@@ -232,20 +277,62 @@ suite('Editor mark space: a composition right beside _x_ (#226)', () => {
         const off = state.apply(state.tr.setStoredMarks([]));
         const tr = compose(off, 1, head, head, 'é');
         assert.strictEqual(typedBesideMark.owes(tr, off), true);
-        assert.strictEqual(write(settledDoc(off.apply(tr))), 'Ein _check_ é.\n');
+        assert.strictEqual(write(settled(off.apply(tr)).doc), 'Ein _check_ é.\n');
     });
 
-    test('a composition over a selection, or one no space would help, is refused as typed text is', () => {
+    test('over a selection that held the space: the same', () => {
         const state = at('Ein alt _check_ hier.\n', 'check');
         const { head } = state.selection;
-        assert.strictEqual(typedBesideMark.owes(compose(state, 1, head - 4, head, 'é'), state), false);
+        let now = state.apply(compose(state, 1, head - 4, head, '´'));
+        now = now.apply(compose(now, 1, head - 4, head - 3, 'é'));
+        assert.deepStrictEqual(around(now), ['Ein é', 'check hier.']);
+        assert.strictEqual(write(settled(now).doc), 'Ein é _check_ hier.\n');
+        assert.strictEqual(write(run(settle(now), undo).doc), 'Ein alt _check_ hier.\n');
+    });
+
+    test('an owed space is kept through whatever comes before it is put in: typing elsewhere, another composition, undo and redo', () => {
+        const state = at('Ein _check_ hier und __blau__.\n\nZweiter _gruen_ da.\n', 'check');
+        const { head } = state.selection;
+        const owing = state.apply(compose(state, 1, head, head, '한'));
+        // Typed in the same paragraph, and in another.
+        const end = owing.doc.content.size - 1;
+        for (const [pos, saved] of [[head + 8, 'Ein 한 _check_ hXYier und __blau__.\n\nZweiter _gruen_ da.\n'], [end, 'Ein 한 _check_ hier und __blau__.\n\nZweiter _gruen_ da.XY\n']] as const) {
+            const typed = type(caretAt(owing, pos), 'XY');
+            assert.strictEqual(write(settled(typed).doc), saved);
+            // Put in late, the space is in no one's step: the caret stays, and undo takes the typing alone.
+            const done = settle(typed);
+            assert.strictEqual(done.selection.head, typed.selection.head + 1);
+            assert.strictEqual(write(run(done, undo).doc), 'Ein 한 _check_ hier und __blau__.\n\nZweiter _gruen_ da.\n');
+        }
+        // Another composition, left as the first: both are owed.
+        const blue = end - 'Zweiter gruen da.'.length - 2 - '.'.length - 'blau'.length;
+        const both = owing.apply(compose(caretAt(owing, blue), 2, blue, blue, '글'));
+        assert.strictEqual(write(settled(both).doc), 'Ein 한 _check_ hier und 글 __blau__.\n\nZweiter _gruen_ da.\n');
+        assert.strictEqual(write(settle(both).doc), write(settled(both).doc));
+        // A redo that brings the composed text back before its space was in.
+        const back = run(run(owing, undo), redo);
+        assert.deepStrictEqual(around(back), ['Ein 한', 'check hier und blau.']);
+        assert.strictEqual(write(settled(back).doc).split('\n')[0], 'Ein 한 _check_ hier und __blau__.');
+    });
+
+    test('its space goes in where the selection is not: the caret stays in the text it is in', () => {
+        const state = at('Ein _check_ hier.\n\nZweiter da.\n', 'check');
+        const { head } = state.selection;
+        const owing = state.apply(compose(state, 1, head, head, '한'));
+        assert.strictEqual(settle(owing).selection.head, owing.selection.head, 'before the space, where typing goes on');
+        const away = caretAt(owing, owing.doc.content.size - 4);
+        const [before, after] = around(away);
+        assert.deepStrictEqual(around(settle(away)), [before, after]);
+    });
+
+    test('one no space would help is refused as typed text is', () => {
         // A letter between a sidebar's marker and the mark: a space saves neither.
         const sidebar = at('Ein $x$_check_ hier.\n', 'check');
         const digit = compose(sidebar, 1, sidebar.selection.head, sidebar.selection.head, '5');
         assert.strictEqual(typedBesideMark.owes(digit, sidebar), noteRefusal(digit) !== null && typedWithSpace(sidebar, '5') !== null);
     });
 
-    test('a step without a composition is never let through', () => {
+    test('a step without a composition, nothing owed, is never let through', () => {
         const state = at('Ein _check_ hier.\n', 'check');
         assert.strictEqual(typedBesideMark.owes(state.tr.insertText('n'), state), false);
     });

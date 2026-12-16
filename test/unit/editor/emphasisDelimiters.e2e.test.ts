@@ -5,7 +5,7 @@ import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
 import { parseDocument, parsedDocumentToJSON } from '../../../src/editor/parse';
 import { causeReason } from '../../../src/editor/serialize';
 import { MarkdownIt } from '../../../src/@types/markdown-it';
-import { EXTENSION_ID, EditorPage, MOD, clickText, closeEditorPage, delay, editCommand, openEditorPage, settle } from './pageHarness';
+import { EXTENSION_ID, EditorPage, MOD, clickText, closeEditorPage, delay, editCommand, openEditorPage, pointAt, settle } from './pageHarness';
 
 const SECOND = 'Zweiter  Absatz mit *gelb* und __blau__.';
 const SOURCE = `Ein Wort _check_ hier.\n\n${SECOND}\n`;
@@ -146,7 +146,7 @@ suite('Editor emphasis delimiters: typing beside a green word (e2e)', () => {
         await press('z');
         await delay(PAUSE);
         // Typed on in one go: one step, as typing is grouped everywhere.
-        await page.keyboard.type('neu');
+        await page.keyboard.type('neu mehr');
         await delay(PAUSE);
         await press('z');
         assert.deepStrictEqual(await texts('p:first-child'), ['Ein Wort check hier.']);
@@ -229,6 +229,133 @@ suite('Editor emphasis delimiters: typing beside a green word (e2e)', () => {
         await page.keyboard.type('(');
         assert.deepStrictEqual(await texts('p:first-child'), ['Ein Worte én (check hier.']);
         assert.strictEqual(await save(), `Ein Worte én (_check_ hier.\n\n${SECOND}\n`);
+    });
+
+    test('typed over the word before the green one, its space included: every letter is taken, one undo back', async function () {
+        await open(this, SOURCE);
+        const select = async () => {
+            await clickText(page, 'Wort', 0);
+            await page.keyboard.down('Shift');
+            for (let i = 0; i < 5; i++) {
+                await page.keyboard.press('ArrowRight');
+            }
+            await page.keyboard.up('Shift');
+        };
+        await select();
+        // The first letter is one of the selected text's: the browser's change is smaller than what was typed over.
+        await page.keyboard.type('Wald');
+        assert.deepStrictEqual([await texts('p:first-child'), await greens(), await hint()], [['Ein Wald check hier.'], ['check'], '']);
+        await delay(PAUSE);
+        await press('z');
+        assert.deepStrictEqual(await texts('p:first-child'), ['Ein Wort check hier.']);
+        await select();
+        const cdp = await page.createCDPSession();
+        for (const step of ['´', 'é']) {
+            await cdp.send('Input.imeSetComposition', { text: step, selectionStart: 1, selectionEnd: 1 });
+            await delay(60);
+        }
+        await cdp.send('Input.insertText', { text: 'é' });
+        await delay(100);
+        assert.deepStrictEqual([await greens(), await hint()], [['check'], '']);
+        assert.ok(/é _check_ hier/.test(await save()));
+    });
+
+    test('Enter after "neu": the next line starts with the green word, no space before it', async function () {
+        await open(this, SOURCE);
+        await clickText(page, 'check', 0);
+        await page.keyboard.type('neu');
+        await page.keyboard.press('Enter');
+        assert.deepStrictEqual((await texts('p')).slice(0, 2), ['Ein Wort neu', 'check hier.']);
+        assert.strictEqual(await save(), `Ein Wort neu\n\n_check_ hier.\n\n${SECOND}\n`);
+    });
+
+    test('"1. " typed at a line\'s start before a blue word, the formatting turned off: a list whose item starts with the word', async function () {
+        await open(this, '__check__ hier.\n');
+        await clickText(page, 'check', 0);
+        await press('b');
+        await page.keyboard.type('1. ');
+        assert.deepStrictEqual(await texts('li p'), ['check hier.']);
+        assert.strictEqual(await save(), '1. __check__ hier.\n');
+    });
+
+    test('an address typed at the end of a green word is taken whole', async function () {
+        await open(this, SOURCE);
+        await clickText(page, 'check', 4);
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.type(' https://x.de/a');
+        await settle();
+        assert.strictEqual((await (editor as EditorPage).edits()).pop()?.text, `Ein Wort _check <https://x.de/a>_ hier.\n\n${SECOND}\n`);
+        await page.keyboard.type(' b');
+        assert.strictEqual(await hint(), '');
+        assert.strictEqual(await save(), `Ein Wort _check https://x.de/a b_ hier.\n\n${SECOND}\n`);
+    });
+
+    for (const [where, leave, saved] of [
+        ['a click in another paragraph', () => clickText(page, 'Absatz', 3), `Ein Worte 한 _check_ hier.\n\n${SECOND.replace('Absatz', 'AbsXYatz')}\n`],
+        ['a click in the same paragraph', () => clickText(page, 'hier', 2), `Ein Worte 한 _check_ hiXYer.\n\n${SECOND}\n`],
+        ['a slow click in another paragraph', async () => {
+            const p = await pointAt(page, 'Absatz', 3);
+            await page.mouse.move(p.x, p.y);
+            await page.mouse.down();
+            await delay(150);
+            await page.mouse.up();
+            await delay(80);
+        }, `Ein Worte 한 _check_ hier.\n\n${SECOND.replace('Absatz', 'AbsXYatz')}\n`],
+    ] as const) {
+        test(`a composition left by ${where}: what is typed goes where the caret was put`, async function () {
+            await open(this, SOURCE);
+            await compose(['한']);
+            await leave();
+            await page.keyboard.type('XY');
+            assert.strictEqual((await save()).replace('Zweiter Abs', 'Zweiter  Abs'), saved);
+            assert.deepStrictEqual([(await greens())[0], await hint()], ['check', '']);
+        });
+    }
+
+    test('a composition left with ↓, no end of it told: what is typed below and saved keeps the word green', async function () {
+        await open(this, SOURCE);
+        await compose(['한']);
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.type('XY');
+        await settle();
+        const sent = (await (editor as EditorPage).edits()).pop()?.text ?? '';
+        assert.ok(sent.includes('한') && sent.includes(' _check_ hier.'), sent);
+        const saved = await save();
+        assert.ok(saved.includes('한') && saved.includes('XY') && saved.includes(' _check_ hier.'), saved);
+    });
+
+    test('a composition that ends while the changes are shown: the space is written, and put in once they are hidden', async function () {
+        await open(this, SOURCE);
+        const cdp = await compose(['한']);
+        const base = parsedDocumentToJSON(parseDocument(md, SOURCE, {}));
+        await (editor as EditorPage).send({ type: 'review', base, label: 'a.md (HEAD)' });
+        await delay(200);
+        await cdp.send('Input.insertText', { text: '한' });
+        await delay(200);
+        await (editor as EditorPage).send({ type: 'reviewEnd' });
+        await delay(200);
+        assert.deepStrictEqual(await texts('p:first-child'), ['Ein Worte 한 check hier.']);
+        // Another composition below: the first text's space is not forgotten for it.
+        await clickText(page, 'Absatz', 3);
+        await page.keyboard.type('X');
+        await cdp.send('Input.imeSetComposition', { text: '글', selectionStart: 1, selectionEnd: 1 });
+        await delay(60);
+        await cdp.send('Input.insertText', { text: '글' });
+        const saved = await save();
+        assert.ok(saved.startsWith('Ein Worte 한 _check_ hier.\n') && saved.includes('AbsX글atz'), saved);
+        assert.ok((await (editor as EditorPage).edits()).every(e => !e.text.includes('한_')), 'never written against the word');
+    });
+
+    test('a block another extension inserts while a composition runs: the page it is sent with is the text it is sent with', async function () {
+        await open(this, SOURCE);
+        await compose(['한']);
+        await (editor as EditorPage).send({ type: 'insertBlock', requestId: 1, src: '> Quoted.', focus: false });
+        await delay(200);
+        const edit = (await (editor as EditorPage).edits()).find(e => e.insert !== undefined);
+        assert.ok(edit?.insert !== undefined);
+        assert.ok(edit.text.startsWith('Ein Worte 한 _check_ hier.\n'), edit.text);
+        const first = (edit.insert.page as { content: { content: { text?: string }[] }[] }).content[0];
+        assert.strictEqual(first.content.map(n => n.text ?? '').join(''), 'Ein Worte 한 check hier.');
     });
 
     test('a composition given up leaves the text as it was', async function () {
