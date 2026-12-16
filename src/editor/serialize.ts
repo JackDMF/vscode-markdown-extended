@@ -4,7 +4,7 @@ import { Fragment, Mark, Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import type { Mapping } from 'prosemirror-transform';
 import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
-import { ADDRESS_PRETEST, TypedAddress, addressMarkOf, addressesIn, textAsWritten } from './addresses';
+import { ADDRESS_PRETEST, TypedAddress, addressMarkOf, addressesIn, textAsWritten, wwwIn } from './addresses';
 import { AttrPair, NOTE_SYNTAX_CHARS, fenceHolder, joinAttrs, parseAttrsLiteral, sameAttrs } from './attrs';
 import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
 import { Environment, Token } from '../@types/markdown-it';
@@ -854,7 +854,9 @@ const marks: ConstructorParameters<typeof MarkdownSerializer>[1] = {
             if (form === 'bare') {
                 const text = parent.child(index).text ?? '';
                 const href = mark.attrs.href as string;
-                st.bareLinks?.push({ parent, place: String(index), start: st.out.length, text, href, otherwise: formInstead(st, parent, String(index), textAfter(parent, index), text, href, 'inline') });
+                // A `www.…` another extension taught the host to link is text to the page's engine (`readAutoLinks`).
+                const read = wwwIn(text).some(a => a.to - a.from === text.length) ? '' : href;
+                st.bareLinks?.push({ parent, place: String(index), start: st.out.length, text, href: read, otherwise: formInstead(st, parent, String(index), textAfter(parent, index), text, href, 'inline') });
             }
             return form === 'angle' ? HOLD_OPEN + '<' : HOLD_OPEN;
         },

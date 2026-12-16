@@ -8,6 +8,7 @@ import { addressPlugin } from '../../../src/editor/webview/addresses';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { editorPlugins } from '../../../src/editor/webview/plugins';
 import { addressCases, sweepAddresses } from './addressSweep';
+import { hostEngine, touched } from './helpers';
 
 /**
  * #231: a web address typed in the Visual Editor lost characters — the save
@@ -131,6 +132,39 @@ suite('Editor addresses: typed and pasted whole (#231)', () => {
         const tally = sweepAddresses(addressCases(), 37, 5, true);
         assert.ok(tally.cases > 1400, `${tally.cases} cases`);
         assert.deepStrictEqual({ refused: tally.refused, wrong: tally.wrong, needless: tally.needless }, { refused: [], wrong: [], needless: [] });
+    });
+});
+
+suite('Editor addresses: another extension in the engine (#231)', () => {
+    test('a rule of its own that makes an address readable gets the text alone', () => {
+        const md = hostEngine([engine => {
+            engine.inline.ruler.before('text', 'theirs', ((state: { src: string; pos: number; push(type: string, tag: string, nesting: number): { content: string } }, silent: boolean) => {
+                if (!state.src.startsWith('%%%', state.pos)) {
+                    return false;
+                }
+                if (!silent) {
+                    state.push('text', '', 0).content = engine.normalizeLinkText('https://x.de/a%20b');
+                }
+                state.pos += 3;
+                return true;
+            }) as never);
+            return engine;
+        }]);
+        const read = parseDocument(md, 'Ein %%% und https://x.de/c%20d.\n', {}).doc;
+        assert.strictEqual(read.textContent, 'Ein https://x.de/a b und https://x.de/c d.');
+        assert.strictEqual(md.normalizeLinkText('https://x.de/a%20b'), 'https://x.de/a b');
+    });
+
+    test('a www address it has linkify read keeps its bytes', () => {
+        const md = hostEngine([engine => {
+            (engine.linkify as unknown as { set(options: object): void }).set({ fuzzyLink: true });
+            return engine;
+        }]);
+        for (const source of ['Ein www.example.com/ä%20b hier.', 'Ein ==x www.example.com/ä== hier.']) {
+            const paragraph = parseDocument(md, `${source}\n`, {}).doc.firstChild as Node;
+            assert.strictEqual(links(paragraph).length, 1);
+            assert.strictEqual(write(paragraph.type.schema.nodes.doc.create(null, [touched(paragraph)])), source);
+        }
     });
 });
 

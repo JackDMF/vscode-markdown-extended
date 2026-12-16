@@ -491,8 +491,9 @@ are judged after the others. Each judgement reads a textblock a bounded number o
 past a few addresses whose place is uncertain, such a one is written `<…>`.
 
 The parser shows an address made readable (`a%20b` as `a b`) and keeps no spelling, so the
-editor's engines record it (`useAddressSources` in `addresses.ts`: `normalizeLinkText` hands
-the address on with the text, taken off again right after the rules that call it). The link
+editor's engines record it (`useAddressSources` in `addresses.ts`: while markdown-it's own
+linkify and autolink rules run, `normalizeLinkText` hands the address on with the text, and
+it is taken off as the rule ends). The link
 mark carries it as `source` where it is not the text; the writer (`spelledOut`) and the
 comparison (`readItems`) take the address as written, so its bytes stay. `addressPlugin`
 brings `href` and `source` in step where an edit changes such a link's text

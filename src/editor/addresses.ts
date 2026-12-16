@@ -4,6 +4,7 @@ import { ReplaceStep } from 'prosemirror-transform';
 import type { Transform } from 'prosemirror-transform';
 import { MarkdownIt, StateBase, Token } from '../@types/markdown-it';
 import { UrlMatcher, bareUrlAt } from '../syntax/linkify';
+import { ruleOf } from './footnoteEngine';
 
 /**
  * A web address as the file spells it (#231).
@@ -23,50 +24,74 @@ export interface AddressSource {
     written: string;
 }
 
-/** Between an address made readable and the address as written, while the engine's rules hold the two as one text. A source never holds it: markdown-it reads it as U+FFFD. */
+/** Between an address made readable and the address as written, while a rule holds the two as one text. A source never holds it: markdown-it reads it as U+FFFD. */
 const AS_WRITTEN = '\u0000';
 
-/** Each address link of `tokens` with its text made readable alone again, and what the source wrote in its `meta` where that differs. */
-function takeSources(tokens: readonly Token[]): void {
-    tokens.forEach((token, i) => {
-        const text = token.type === 'link_open' && token.info === 'auto' ? tokens[i + 1] as Token | undefined : undefined;
-        const at = text?.type === 'text' ? text.content.indexOf(AS_WRITTEN) : -1;
-        if (text !== undefined && at >= 0) {
-            const shown = text.content.slice(0, at);
-            const raw = text.content.slice(at + 1);
-            // A mail address is handed over with the scheme linkify reads it with.
-            const written = /^mailto:/i.test(raw) && !/^mailto:/i.test(shown) ? raw.slice('mailto:'.length) : raw;
-            text.content = shown;
-            if (written !== shown) {
-                token.meta = { ...(token.meta as object | null), address: { shown, written } satisfies AddressSource };
-            }
+/** The schemes markdown-it reads an address with that its text leaves out: a mail address', a `www.…`'s where an extension has linkify read one. */
+const READ_WITH = ['mailto:', 'http://'];
+
+/** Each of `tokens` with its text made readable alone again, and for an address what the source wrote, where that differs, in the `meta` of its link. */
+function takeSources(tokens: readonly Token[], from = 0): void {
+    for (let i = from; i < tokens.length; i++) {
+        const text = tokens[i];
+        const at = text.content.indexOf(AS_WRITTEN);
+        if (at < 0) {
+            continue;
         }
-    });
+        const shown = text.content.slice(0, at);
+        const raw = text.content.slice(at + 1);
+        text.content = shown;
+        const without = READ_WITH.find(scheme => raw.toLowerCase().startsWith(scheme) && !shown.toLowerCase().startsWith(scheme)) ?? '';
+        const written = raw.slice(without.length);
+        const open = tokens[i - 1] as Token | undefined;
+        if (written !== shown && open?.type === 'link_open' && open.info === 'auto') {
+            open.meta = { ...(open.meta as object | null), address: { shown, written } satisfies AddressSource };
+        }
+    }
 }
 
 /**
  * Make `md` record how the source spells each address it reads as a link by
  * itself, where that is not the text it shows (`meta.address` of the
  * `link_open`, `addressSourceOf`). Its rules pass each such address through
- * `normalizeLinkText` and nothing else does, so the address goes along with the
- * text there and is taken off it right after the inline rules, and after the
- * core rule that reads mail addresses and `//…`. Installed last on both of the
- * editor's engines, so that no rule sees a text with the address in it.
+ * `normalizeLinkText`; while one of them runs, and only then — another
+ * extension's rule may call it too — the address goes along with the text
+ * there, and is taken off it as the rule ends. Installed last on both of the
+ * editor's engines.
  */
 export function useAddressSources(md: MarkdownIt): void {
-    const readable = md.normalizeLinkText.bind(md);
-    md.normalizeLinkText = url => {
-        const shown = readable(url);
-        return shown === url ? shown : shown + AS_WRITTEN + url;
-    };
-    md.inline.ruler2.before('balance_pairs', 'mep_address_source', ((state: StateBase) => {
-        takeSources(state.tokens);
-    }) as never);
-    md.core.ruler.after('linkify', 'mep_address_source', (state: StateBase) => {
-        for (const token of state.tokens) {
-            takeSources(token.type === 'inline' ? token.children ?? [] : []);
+    const withSources = <A extends unknown[]>(rule: (...args: A) => unknown) => (...args: A): unknown => {
+        const readable = md.normalizeLinkText;
+        md.normalizeLinkText = url => {
+            const shown = readable.call(md, url);
+            return shown === url ? shown : shown + AS_WRITTEN + url;
+        };
+        try {
+            return rule(...args);
+        } finally {
+            md.normalizeLinkText = readable;
         }
-    });
+    };
+    for (const name of ['linkify', 'autolink']) {
+        const rule = ruleOf(md.inline.ruler, name);
+        if (rule !== undefined) {
+            const recorded = withSources(rule);
+            md.inline.ruler.at(name, ((state: StateBase, silent: boolean) => {
+                const first = state.tokens.length;
+                const found = recorded(state, silent) === true;
+                takeSources(state.tokens, first);
+                return found;
+            }) as never);
+        }
+    }
+    const rule = ruleOf(md.core.ruler, 'linkify');
+    if (rule !== undefined) {
+        const recorded = withSources(rule);
+        md.core.ruler.at('linkify', (state: StateBase) => {
+            recorded(state);
+            state.tokens.forEach(token => takeSources(token.type === 'inline' ? token.children ?? [] : []));
+        });
+    }
 }
 
 /** How the source writes the address of `open`, a `link_open`, where it is not the text shown (`useAddressSources`). */
