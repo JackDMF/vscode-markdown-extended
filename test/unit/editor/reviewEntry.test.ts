@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { InsertBlockResult, VisualEditorApi } from '../../../src/editor/host/activeEditor';
 import { buildEditorEngine } from '../../../src/editor/host/engineHost';
-import { GitApiView, GitChangeView, baseLabel, diffTabFor, gitApi, isWorkingTreeBase, stagedIn, readBase, reviewColumn, showChanges } from '../../../src/editor/host/review';
+import { GitApiView, GitChangeView, baseLabel, diffTabFor, gitApi, gitFileOf, isWorkingTreeBase, stagedIn, readBase, reviewColumn, showChanges } from '../../../src/editor/host/review';
 import { VisualEditorSession } from '../../../src/editor/host/session';
 import { TabGroupsView, VISUAL_EDITOR_VIEW_TYPE, visualEditorColumns } from '../../../src/editor/host/viewType';
 import type { HostMessage, WebviewMessage } from '../../../src/editor/protocol';
@@ -60,8 +60,8 @@ suite('Editor review entry: the diff a command is run for', () => {
 });
 
 /** The git extension's API as far as the label reads it: one repository, `staged` its index changes. */
-function fakeGit(staged: Partial<GitChangeView & { uri: vscode.Uri }>[], root = '/garden'): GitApiView {
-    const changes = staged.map(c => ({ uri: c.uri as vscode.Uri, originalUri: c.originalUri, renameUri: c.renameUri }));
+function fakeGit(staged: { uri: vscode.Uri; originalUri?: vscode.Uri; renameUri?: vscode.Uri }[], root = '/garden'): GitApiView {
+    const changes = staged;
     return { getRepository: uri => (uri.path.startsWith(`${root}/`) ? { state: { indexChanges: changes } } : null) };
 }
 
@@ -328,12 +328,22 @@ suite('Editor review entry: is the file staged', () => {
         assert.strictEqual(stagedIn(fakeGit([{ uri: OTHER }]), FILE), false);
     });
 
-    test('a file renamed in the index, by either name; an added one', () => {
+    test('the git extension\'s own test: the change\'s uri, so a renamed file by its new name only', () => {
         const moved = vscode.Uri.file('/garden/moved.md');
-        assert.strictEqual(stagedIn(fakeGit([{ uri: moved, originalUri: FILE, renameUri: moved }]), moved), true, 'new name');
-        assert.strictEqual(stagedIn(fakeGit([{ uri: moved, originalUri: FILE, renameUri: moved }]), FILE), true, 'old name');
-        assert.strictEqual(stagedIn(fakeGit([{ uri: FILE, originalUri: FILE }]), FILE), true, 'added');
-        assert.strictEqual(stagedIn(fakeGit([{ uri: moved, originalUri: OTHER }]), FILE), false);
+        const renamed = [{ uri: moved, originalUri: FILE, renameUri: moved }];
+        assert.strictEqual(stagedIn(fakeGit(renamed), moved), true, 'new name');
+        assert.strictEqual(stagedIn(fakeGit(renamed), FILE), false, 'old name: git reads that from HEAD');
+        assert.strictEqual(stagedIn(fakeGit([{ uri: FILE }]), FILE), true, 'added');
+    });
+
+    test('the file asked about is the left side\'s own: its query\'s path, whatever the right side is', () => {
+        assert.strictEqual(gitFileOf(git('~'))?.toString(), FILE.toString());
+        assert.strictEqual(gitFileOf(git('~', '/c:/Garden/My lesson.md'))?.toString(), vscode.Uri.file('/c:/Garden/My lesson.md').toString());
+        assert.strictEqual(gitFileOf(vscode.Uri.from({ scheme: 'git', path: '/garden/lesson.md', query: 'odd' })), undefined);
+        // `~` of one file against another file, both ways, and against a commit: the left side's file decides.
+        const api = fakeGit([{ uri: OTHER }]);
+        assert.strictEqual(stagedIn(api, gitFileOf(git('~', OTHER.path))!), true, 'other.md is staged, compared with lesson.md');
+        assert.strictEqual(stagedIn(api, gitFileOf(git('~'))!), false, 'lesson.md is not, compared with other.md');
     });
 
     test('no extension, no repository for the file, one that throws: not known', () => {
@@ -343,31 +353,12 @@ suite('Editor review entry: is the file staged', () => {
         assert.strictEqual(stagedIn({ getRepository: () => ({ state: undefined as never }) }, FILE), undefined, 'no state yet');
     });
 
-    test('paths: case where the file system has none, a link in the way, a submodule\'s own repository', () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mep-staged-'));
-        try {
-            fs.mkdirSync(path.join(dir, 'Real'));
-            fs.writeFileSync(path.join(dir, 'Real', 'Lesson.md'), 'x');
-            fs.symlinkSync(path.join(dir, 'Real'), path.join(dir, 'link'));
-            const real = vscode.Uri.file(path.join(dir, 'Real', 'Lesson.md'));
-            const viaLink = vscode.Uri.file(path.join(dir, 'link', 'Lesson.md'));
-            const root = real.path.slice(0, real.path.lastIndexOf('/Real'));
-            // The repository names the real path, the workspace folder the link.
-            const api = (files: vscode.Uri[]): GitApiView => ({ getRepository: () => ({ state: { indexChanges: files.map(uri => ({ uri })) } }) });
-            assert.strictEqual(stagedIn(api([real]), viaLink), true, 'symlinked workspace folder');
-            assert.strictEqual(stagedIn(api([viaLink]), real), true);
-            if (process.platform !== 'linux') {
-                assert.strictEqual(stagedIn(api([vscode.Uri.file(real.fsPath.toUpperCase())]), real), true, 'a case-insensitive file system');
-            }
-            // Two repositories (multi-root, a submodule): the one `getRepository` returns for the file decides.
-            const inner = { state: { indexChanges: [{ uri: real }] } };
-            const outer = { state: { indexChanges: [] as GitChangeView[] } };
-            const both: GitApiView = { getRepository: uri => (uri.path.startsWith(`${root}/Real/`) ? inner : outer) };
-            assert.strictEqual(stagedIn(both, real), true);
-            assert.strictEqual(stagedIn(both, vscode.Uri.file(`${root}/Other/b.md`)), false);
-        } finally {
-            fs.rmSync(dir, { recursive: true, force: true });
-        }
+    test('two repositories (multi-root, a submodule): the one `getRepository` returns for the file decides', () => {
+        const inner = { state: { indexChanges: [{ uri: FILE }] } };
+        const outer = { state: { indexChanges: [] as GitChangeView[] } };
+        const both: GitApiView = { getRepository: uri => (uri.path.startsWith('/garden/') ? inner : outer) };
+        assert.strictEqual(stagedIn(both, FILE), true);
+        assert.strictEqual(stagedIn(both, vscode.Uri.file('/other/b.md')), false);
     });
 
     test('the API: the git extension of this host, or none at all, without a long wait', async function () {
@@ -377,7 +368,8 @@ suite('Editor review entry: is the file staged', () => {
         assert.ok(Date.now() - started < 3000);
         assert.ok(api === undefined || typeof api.getRepository === 'function');
         // A host where it is not to be had in time.
-        assert.strictEqual(await gitApi(0).then(() => 'answered'), 'answered');
+        const none = await gitApi(0);
+        assert.ok(none === undefined || typeof none.getRepository === 'function');
     });
 
     test('the real git extension: a file staged in a repository it opened, another not; read from `state.indexChanges`', async function () {

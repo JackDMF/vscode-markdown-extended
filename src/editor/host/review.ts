@@ -1,5 +1,3 @@
-import * as fs from 'fs';
-import * as path from 'path';
 import * as vscode from 'vscode';
 import { Command } from '../../commands/command';
 import type { ActiveVisualEditorTracker } from './activeEditor';
@@ -79,10 +77,10 @@ const BETWEEN = ' ↔ ';
  * other by the left part of the diff tab's label, or the whole of a label
  * that names no two sides.
  *
- * The git extension's `~` is the index, which holds what HEAD holds until
- * something is staged. `staged` says whether the file has staged changes
- * (`stagedIn`): `false` names HEAD, `true` the index; `undefined` — not known —
- * the index, which is true either way, as that is the text compared.
+ * The git extension's `~` reads the file from the index where the index
+ * lists a change of it, else from HEAD. `staged` says which (`stagedIn`):
+ * `false` names HEAD, `true` the index; `undefined` — not known — the index,
+ * as before: the label the git extension itself gives that side.
  */
 export function baseLabel(original: vscode.Uri, tabLabel: string, staged?: boolean): string {
     if (original.scheme === SAVED_SCHEME) {
@@ -97,7 +95,7 @@ export function baseLabel(original: vscode.Uri, tabLabel: string, staged?: boole
     return between > 0 ? tabLabel.slice(0, between) : tabLabel;
 }
 
-/** Whether a `git:` uri names the git extension's working tree base `~`, the index — and not a ref (`''` is the index too, of a staged diff). */
+/** Whether a `git:` uri names the git extension's `~` — the index or HEAD, as it finds the file — and not a ref (`''` is the index, of a staged diff). */
 export function isWorkingTreeBase(original: vscode.Uri): boolean {
     return original.scheme === 'git' && queryRef(original) === '~';
 }
@@ -115,32 +113,23 @@ export interface GitRepositoryView {
 
 export interface GitChangeView {
     readonly uri: vscode.Uri;
-    readonly originalUri?: vscode.Uri;
-    readonly renameUri?: vscode.Uri;
 }
 
-/** The same file by its path: where the file system ignores case so does this; a link in the way resolves where the file exists. */
-function samePath(a: vscode.Uri, b: vscode.Uri): boolean {
-    if (a.scheme !== 'file' || b.scheme !== 'file') {
-        return a.toString() === b.toString();
-    }
-    const fold = (p: string) => (process.platform === 'linux' ? p : p.toLowerCase());
-    if (fold(path.resolve(a.fsPath)) === fold(path.resolve(b.fsPath))) {
-        return true;
-    }
+/** The file a `git:` uri names, by its query's `path` — what `~` is asked of; `undefined` where the query is not the git extension's. */
+export function gitFileOf(original: vscode.Uri): vscode.Uri | undefined {
     try {
-        const [x, y] = [fs.statSync(a.fsPath), fs.statSync(b.fsPath)];
-        return x.ino !== 0 && x.ino === y.ino && x.dev === y.dev;
+        const file = (JSON.parse(original.query) as { path?: unknown } | null)?.path;
+        return typeof file === 'string' ? vscode.Uri.file(file) : undefined;
     } catch {
-        return false;
+        return undefined;
     }
 }
 
 /**
- * Whether `file` has staged changes: the repository that holds it lists it in
- * its `indexChanges` — as the file itself, or, for a rename, by its new or old
- * name. `undefined` where that cannot be told: no API, no repository for the
- * file (not scanned yet, or none), or a state that does not read.
+ * Whether the index lists a change of `file`, the question the git extension
+ * asks to resolve `~` (its own test: the change's uri as a string equals the
+ * file's). `undefined` where that cannot be told: no API, no repository for
+ * the file (not scanned yet, or none), or a state that does not read.
  */
 export function stagedIn(api: GitApiView | undefined, file: vscode.Uri): boolean | undefined {
     try {
@@ -148,8 +137,7 @@ export function stagedIn(api: GitApiView | undefined, file: vscode.Uri): boolean
         if (!repository) {
             return undefined;
         }
-        return repository.state.indexChanges.some(change => [change.uri, change.originalUri, change.renameUri]
-            .some(uri => uri !== undefined && samePath(uri, file)));
+        return repository.state.indexChanges.some(change => change.uri.toString() === file.toString());
     } catch {
         return undefined;
     }
@@ -194,7 +182,7 @@ function gitRef(uri: vscode.Uri, staged: boolean | undefined): string | undefine
     if (ref === undefined) {
         return undefined;
     }
-    // `~`: the git extension's "what the working tree is compared with" — the index, which is HEAD where nothing is staged.
+    // `~`: the git extension's "what the working tree is compared with" — the index where it lists the file, else HEAD.
     if (ref === '~') {
         return staged === false ? 'HEAD' : 'Index';
     }
@@ -233,9 +221,13 @@ export async function showChanges(target?: vscode.Uri): Promise<void> {
         return;
     }
     const { original, modified, tab } = diff;
+    // The API first, then the text and the list of staged changes back to back, so they are as close in time as can be: asked once, the label
+    // names what was read, and staging while the changes are shown changes neither. (The git extension's own document follows its list
+    // by about a second after staging, so right after it the two can differ; that is not told apart here.)
+    const api = isWorkingTreeBase(original) ? await gitApi() : undefined;
     const baseText = await readBase(original);
-    // Asked once, with the text: the label names what was read. Staging while the changes are shown does not change that text.
-    const staged = isWorkingTreeBase(original) ? stagedIn(await gitApi(), modified) : undefined;
+    const file = isWorkingTreeBase(original) ? gitFileOf(original) : undefined;
+    const staged = api !== undefined && file !== undefined ? stagedIn(api, file) : undefined;
     const request: ReviewRequest = baseText === undefined ? { failed: 'unreadable' } : { baseText, label: baseLabel(original, tab.label, staged) };
     const column = reviewColumn(modified, diff, lastActiveColumn(modified));
     // Not a preview: that would take the place of the diff's own preview tab.
