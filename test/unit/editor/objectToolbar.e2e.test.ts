@@ -741,10 +741,10 @@ assert.strictEqual(await page.$eval('.ProseMirror .mep-wiki-embed', el => el.clo
          * the browser drops both (a cell outside a table, an end tag closing
          * nothing), so the editor gets one run of text; milliseconds its
          * handling took. A tag reader that keeps every unclosed cell open and
-         * searches them at each end tag takes time quadratic in it. The `<span>`
+         * searches them at each end tag takes time quadratic in it. The `<em>`
          * first: ProseMirror wraps HTML whose first tag of two letters or more
-         * is a cell in a table, and a row of that many cells is no text. Not
-         * `<em>`: its `_x_` glued to the word pasted into is refused (#226).
+         * is a cell in a table, and a row of that many cells is no text. It
+         * stands against the letters after it, so it goes in as `*x*` (#234).
          */
         let round = 0;
         const pasteCells = async (cells: number): Promise<number> => {
@@ -753,7 +753,7 @@ assert.strictEqual(await page.$eval('.ProseMirror .mep-wiki-embed', el => el.clo
             await clickBeforeRead('here', 2 * (round++ % 2));
             return page.evaluate(n => {
                 const data = new DataTransfer();
-                data.setData('text/html', `<span>x</span>${'<td>a</b>'.repeat(n)}`);
+                data.setData('text/html', `<em>x</em>${'<td>a</b>'.repeat(n)}`);
                 data.setData('text/plain', 'x');
                 const editor = document.querySelector('.ProseMirror') as HTMLElement;
                 const start = performance.now();

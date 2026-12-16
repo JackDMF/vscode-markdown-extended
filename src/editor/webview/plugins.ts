@@ -16,6 +16,7 @@ import { editorSchema } from '../schema';
 import { hintPlugin } from './hint';
 import { markSpacePlugin, typedBesideMark } from './markSpace';
 import { noteKeymap, notesPlugin } from './notes';
+import { pastedEmphasis } from './pastedEmphasis';
 import { sourceBlockHintPlugin, sourceBlockKeymap, sourceBlockPlugin } from './sourceBlock';
 import { tableKeymap, tablesPlugins } from './tables';
 import { TOOLBAR_ACTIONS } from './toolbar/actions';
@@ -181,6 +182,7 @@ export function domSelectionFirst(): Plugin {
  */
 export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds, commands: HistoryCommands = PAGE_HISTORY, locked: () => boolean = () => false): Plugin[] {
     const embedInput = wikiEmbedInputRules(wikiEmbeds);
+    const pasted = pastedEmphasis();
     return [
         // First: every key below reads the selection the DOM shows.
         domSelectionFirst(),
@@ -195,6 +197,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         embedInput,
         // Text typed right beside `_x_` or `__x__`: the space the parser needs there. After every rule typed text may fire.
         markSpacePlugin(locked),
+        // HTML pasted from outside: its emphasis inside a word, written as the parser reads it there.
+        pasted.plugin,
         // Ahead of the Markdown keys: Tab, Enter and Backspace mean something else inside a note,
         // Enter and Backspace in an empty paragraph of a container or an admonition,
         // and Tab, Enter and Shift+Enter in a table cell (a sidebar in a cell keeps its own keys).
@@ -218,8 +222,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         footnoteIndexPlugin(),
         // After the hint's own update, which clears the previous change's hint.
         sourceBlockHintPlugin(),
-        notesPlugin(embedInput, typedBesideMark),
-        wikiEmbedPastePlugin(wikiEmbeds),
+        notesPlugin(embedInput, { ...typedBesideMark, owes: (tr, state) => typedBesideMark.owes(tr, state) || pasted.mends(tr) }),
+        wikiEmbedPastePlugin(wikiEmbeds, pasted.parses),
         admonitionTitlesPlugin(),
         ...tablesPlugins(),
         // Before the fidelity plugin, which then clears `src` for the whole edit, this plugin's included.
