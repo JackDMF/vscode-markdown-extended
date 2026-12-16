@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
-import { splitBlock } from 'prosemirror-commands';
+import { deleteSelection, joinBackward, joinForward, splitBlock } from 'prosemirror-commands';
 import { closeHistory, redo, undo } from 'prosemirror-history';
 import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
 import { parseDocument, serializeDocument } from '../../../src/editor';
@@ -10,6 +10,7 @@ import { causeReason } from '../../../src/editor/serialize';
 import { settled, typedBesideMark, typedOverSpace, typedWithSpace } from '../../../src/editor/webview/markSpace';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { editorPlugins } from '../../../src/editor/webview/plugins';
+import { hostEngine } from './helpers';
 
 /**
  * The space put in where text is typed right beside a `_x_` or `__x__` run
@@ -335,5 +336,173 @@ suite('Editor mark space: a composition right beside _x_ (#226)', () => {
     test('a step without a composition, nothing owed, is never let through', () => {
         const state = at('Ein _check_ hier.\n', 'check');
         assert.strictEqual(typedBesideMark.owes(state.tr.insertText('n'), state), false);
+    });
+});
+
+suite('Editor mark space: two lines joined at _x_ and __x__ (#234)', () => {
+    /** The key's command as the page runs it, unless refused. */
+    function join(state: EditorState, command: typeof undo): EditorState {
+        let next = state;
+        assert.ok(command(state, tr => {
+            const applied = state.applyTransaction(tr);
+            assert.ok(applied.transactions.length > 0, 'refused');
+            next = applied.state;
+        }), 'nothing to join');
+        return next;
+    }
+    const backspace = (source: string, second: string) => join(at(source, second), joinBackward);
+    const del = (source: string, first: string) => join(at(source, first, 1), joinForward);
+
+    for (const d of ['_', '__']) {
+        test(`Backspace at the start of ${d}check${d}, Delete at the end of the line before: one space, the caret before it, one undo`, () => {
+            for (const [source, first, second, saved, before, after] of [
+                [`Ein Wort\n\n${d}check${d} hier.\n`, 'Wort', 'check', `Ein Wort ${d}check${d} hier.\n`, 'Ein Wort', ' check hier.'],
+                [`Ein ${d}check${d}\n\nmehr.\n`, 'check', 'mehr', `Ein ${d}check${d} mehr.\n`, 'Ein check', ' mehr.'],
+            ] as const) {
+                for (const [from, joined] of [[at(source, second), backspace(source, second)], [at(source, first, 1), del(source, first)]] as const) {
+                    assert.strictEqual(write(joined.doc), saved);
+                    assert.deepStrictEqual(around(joined), [before, after]);
+                    const undone = run(joined, undo);
+                    assert.ok(undone.doc.eq(from.doc), 'one step');
+                    assert.strictEqual(undone.selection.head, from.selection.head);
+                    assert.ok(run(undone, redo).doc.eq(joined.doc));
+                    // The space is pending as beside typed text: typed, it is passed; Enter there parts the lines as they were.
+                    const passed = key(joined, ' ');
+                    assert.ok(passed.doc.eq(joined.doc));
+                    assert.deepStrictEqual(around(passed), [`${before} `, after.slice(1)]);
+                    assert.strictEqual(write(join(joined, splitBlock).doc), source);
+                }
+            }
+        });
+    }
+
+    test('typed on at the join: before the space, which stays when that text is deleted again', () => {
+        const typed = type(backspace('Ein Wort\n\n_check_ hier.\n', 'check'), 'en da');
+        assert.strictEqual(write(typed.doc), 'Ein Worten da _check_ hier.\n');
+        const { head } = typed.selection;
+        assert.strictEqual(write(typed.apply(typed.tr.delete(head - 5, head)).doc), 'Ein Wort _check_ hier.\n');
+    });
+
+    for (const [name, source, second, saved] of [
+        ['a heading', '## Titel\n\n_check_ hier\n', 'check', '## Titel _check_ hier\n'],
+        ['a heading joined to a paragraph', 'Wort\n\n## _check_ hier\n', 'check', 'Wort _check_ hier\n'],
+        ['a quote', '> Wort\n>\n> _check_ hier\n', 'check', '> Wort _check_ hier\n'],
+        ['a list item\'s second paragraph', '1. Wort\n\n   _check_ hier\n', 'check', '1. Wort _check_ hier\n'],
+        ['a digit', 'Vers 7\n\n_check_ hier\n', 'check', 'Vers 7 _check_ hier\n'],
+        ['green against blue', 'Ein _Wort_\n\n__check__ hier\n', 'check', 'Ein _Wort_ __check__ hier\n'],
+        ['violet around both: the space is violet', '**Wort**\n\n**_check_ hier**\n', 'check', '**Wort _check_ hier**\n'],
+        ['a green link', 'Wort\n\n_[check](u)_ hier\n', 'check', 'Wort _[check](u)_ hier\n'],
+        // Where the parser needs none, none.
+        ['after a full stop', 'Wort.\n\n_check_ hier\n', 'check', 'Wort._check_ hier\n'],
+        ['after a bracket', 'Wort (\n\n_check_ hier\n', 'check', 'Wort (_check_ hier\n'],
+        ['after violet', '**Wort**\n\n_check_ hier\n', 'check', '**Wort**_check_ hier\n'],
+        ['green to green', 'Ein _Wort_\n\n_check_ hier\n', 'check', 'Ein _Wortcheck_ hier\n'],
+        ['no mark', 'Wort\n\ncheck hier\n', 'check', 'Wortcheck hier\n'],
+        ['yellow', 'Wort\n\n*check* hier\n', 'check', 'Wort*check* hier\n'],
+        ['violet', 'Wort\n\n**check** hier\n', 'check', 'Wort**check** hier\n'],
+        ['red', 'Wort\n\n~~check~~ hier\n', 'check', 'Wort~~check~~ hier\n'],
+        ['orange', 'Wort\n\n==check== hier\n', 'check', 'Wort==check== hier\n'],
+    ] as const) {
+        test(`${name}: ${saved.trim()}`, () => {
+            assert.strictEqual(write(backspace(source, second).doc), saved);
+        });
+    }
+
+    test('a space at the line\'s end is not doubled', () => {
+        const state = type(at('Wort\n\n_check_ hier\n', 'Wort', 1), ' ');
+        assert.deepStrictEqual(around(join(state, joinForward)), ['Wort ', 'check hier']);
+    });
+
+    test('a list item: the first key makes it a paragraph of the item before, as ever, the second joins the lines', () => {
+        const item = backspace('- Wort\n- _check_ hier\n', 'check');
+        assert.strictEqual(write(item.doc), '- Wort\n\n  _check_ hier\n');
+        assert.strictEqual(write(join(item, joinBackward).doc), '- Wort _check_ hier\n');
+    });
+
+    test('a hard break deleted joins its two lines alike', () => {
+        const state = at('Wort\\\n_check_ hier\n', 'check');
+        const { head } = state.selection;
+        const joined = state.apply(state.tr.delete(head - 1, head));
+        assert.strictEqual(write(joined.doc).replace('_\n', '_ '), 'Wort _check_ hier\n', 'wrapped at the width the lines had');
+        assert.deepStrictEqual(around(joined), ['Wort', ' check hier']);
+    });
+
+    /** The selection from inside `first` (after `skip` characters) to right before `second`, deleted. */
+    const deleted = (source: string, first: string, skip: number, second: string) => {
+        const state = at(source, second);
+        const from = at(source, first).selection.head + skip;
+        return join(state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, state.selection.head))), deleteSelection);
+    };
+
+    test('a selection deleted from one line into the next, up to the mark or out of it, is the same join', () => {
+        const joined = deleted('Ein Wort\n\nMitte\n\nDa _check_ hier.\n', 'Wort', 2, 'check');
+        assert.strictEqual(write(joined.doc), 'Ein Wo _check_ hier.\n');
+        assert.deepStrictEqual(around(joined), ['Ein Wo', ' check hier.']);
+        assert.strictEqual(write(run(joined, undo).doc), 'Ein Wort\n\nMitte\n\nDa _check_ hier.\n');
+        assert.strictEqual(write(deleted('Ein __check__ da\n\nNoch mehr.\n', 'check', 2, 'mehr').doc), 'Ein __ch__ mehr.\n');
+        // Within one line it is words parted by a space no more: refused, as that space deleted is.
+        const line = at('Ein Wort da _check_ hier.\n', 'check');
+        const tr = line.tr.delete(line.selection.head - 5, line.selection.head);
+        assert.strictEqual(line.applyTransaction(tr).transactions.length, 0);
+    });
+
+    test('in a table: from one cell, or one row, into another (#233)', () => {
+        const table = '| a | b |\n| - | - |\n| eins | zwei |\n| drei | vier _check_ da |\n';
+        for (const [first, rows] of [
+            ['zwei', ['| eins | zw _check_ da |']],
+            ['eins', ['| ei _check_ da |   |']],
+            ['drei', ['| eins          | zwei |', '| dr _check_ da |      |']],
+        ] as const) {
+            const joined = deleted(table, first, 2, 'check');
+            assert.deepStrictEqual(write(joined.doc).trim().split('\n').slice(2), rows);
+            assert.strictEqual(write(run(joined, undo).doc), table);
+        }
+    });
+
+    test('text pasted over the line\'s end is no join: refused where a letter of it stands against the mark', () => {
+        const state = at('Ein Wort\n\n_check_ hier.\n', 'check');
+        const { head } = state.selection;
+        assert.strictEqual(state.applyTransaction(state.tr.insertText('neu', head - 4, head)).transactions.length, 0);
+    });
+
+    test('every line\'s end against every line\'s start: joined, read back as shown, every delimiter kept, a space only where the parser needs one', () => {
+        const ends = ['Wort', 'Wort 7', 'Wort.', 'Wort (', 'Wort *da*', 'Wort _da_', 'Wort **da**', 'Wort __da__', 'Wort ~~da~~', 'Wort ==da==', 'Wort _**da**_', 'Wort __*da*__', 'Wort [da](u)', 'Wort `da`', 'Wort ^da^', 'Wort _da_{.x}', 'Wort ++a|b++', 'Wort https://x.de/a'];
+        const starts = ['check hier', '*check* hier', '_check_ hier', '**check** hier', '__check__ hier', '~~check~~ hier', '==check== hier', '_**check** da_ hier', '**_check_ da** hier', '__*check*__ hier', '_[check](u)_ hier', '[_check_ da](u) hier', '_check_{.x} hier', '`check` hier', '(_check_) hier'];
+        /** What is shown: each character but white space with its marks, emphasis by its delimiter. */
+        const shown = (doc: Node) => {
+            const out: string[] = [];
+            doc.descendants(node => {
+                const marks = node.marks.filter(m => m.type !== S.marks.link).map(m => m.type.name + String(m.attrs.markup ?? '') + String(m.attrs.literal ?? '')).sort().join('+');
+                out.push(...[...(node.text ?? '')].filter(ch => /\S/.test(ch)).map(ch => `${ch}[${marks}]`));
+            });
+            return out.join(' ');
+        };
+        const definition = currentInlineDefinition();
+        // Read back by the host's engine, not the page's the edits are checked with.
+        const host = hostEngine();
+        let spaced = 0;
+        let refused = 0;
+        for (const end of ends) {
+            for (const start of starts) {
+                const source = `${end}\n\n${start}\n`;
+                let state = EditorState.create({ doc: parseDocument(attrsEngineFor(definition), source, {}, definition).doc, plugins: editorPlugins() });
+                state = caretAt(state, state.doc.child(0).nodeSize + 1);
+                let joining: Transaction | undefined;
+                assert.ok(joinBackward(state, tr => { joining = tr; }));
+                const { state: next, transactions } = state.applyTransaction(joining as Transaction);
+                if (transactions.length === 0) {
+                    refused++;
+                    continue;
+                }
+                const written = write(next.doc);
+                assert.strictEqual(shown(next.doc), shown(state.doc), `${source} → ${written}`);
+                assert.strictEqual(shown(parseDocument(host, written, {}).doc), shown(state.doc), `${source} → ${written}`);
+                const space = next.doc.textContent.length - state.doc.textContent.length;
+                assert.ok(space === 0 || (space === 1 && noteRefusal(joining as Transaction) !== null), written);
+                spaced += space;
+            }
+        }
+        assert.ok(spaced > 30, String(spaced));
+        assert.strictEqual(refused, 0, `refused: ${refused}`);
     });
 });

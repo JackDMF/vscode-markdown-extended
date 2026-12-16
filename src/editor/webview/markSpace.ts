@@ -13,15 +13,22 @@
  * Whether a space is needed is the parser's answer, never a list of
  * characters: the edit as typed is asked of the filter's own check
  * (`noteRefusal`), then the edit with the space. So `(` gets none. Every other
- * edit that would lose the mark — a paste, a deletion, the mark put on part of
- * a word — is the filter's to refuse.
+ * edit that would lose the mark — a paste, the space between two words
+ * deleted, the mark put on part of a word — is the filter's to refuse.
  *
- * The space stays *pending* while the caret is in the text typed beside it, as
- * a bracket an editor closes itself does: a space typed right before it goes
- * past it instead of doubling it, and it goes again where it keeps nothing
- * apart any more — all of that text deleted, or a line broken before it. It is
- * an ordinary space once the caret leaves or anything else in the document
- * changes; a space a person typed is never pending.
+ * Two lines joined (#234) are given one as well: Backspace at the start of
+ * `_word_`'s paragraph, Delete at the end of the one before, a selection
+ * deleted from one line into another — whatever deletes the end of a line
+ * between a letter and a run (`joinsIn`). The filter lets the edit through, and
+ * the space follows in the same dispatch and the same step of the history
+ * (`joining`), the caret before it.
+ *
+ * The space stays *pending* while the caret is in the text typed beside it, or
+ * at the join, as a bracket an editor closes itself does: a space typed right
+ * before it goes past it instead of doubling it, and it goes again where it
+ * keeps nothing apart any more — all of that text deleted, or a line broken
+ * before it. It is an ordinary space once the caret leaves or anything else in
+ * the document changes; a space a person typed is never pending.
  *
  * A composition (an input method, a dead key: `´` then `é`) is never changed
  * while it runs: the page shows its text against the run, and the space is
@@ -38,7 +45,7 @@ import { undoDepth } from 'prosemirror-history';
 import { EditorState, Plugin, PluginKey, TextSelection, Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { opensInsideWords } from '../../syntax/markers';
-import { HISTORY_META, isRepair } from '../fidelity';
+import { HISTORY_META, PRESERVE_SOURCE_META, asRepair, isRepair } from '../fidelity';
 import { editorSchema } from '../schema';
 import { TypedBesideMark, noteRefusal } from './notes';
 
@@ -47,7 +54,7 @@ interface Range {
     to: number;
 }
 
-/** A space the editor put in, and the text typed beside it: `space` is `to` before a run, `from - 1` after one. */
+/** A space the editor put in, and the text typed beside it, none yet at a join: `space` is `to` before a run and at a join, `from - 1` after one. */
 interface Pending extends Range {
     space: number;
 }
@@ -65,7 +72,7 @@ const NOTHING: MarkSpaceState = { pending: null, composed: null, owed: [] };
 const key = new PluginKey<MarkSpaceState>('mepMarkSpace');
 
 /** Whether `mark` is written with a delimiter the parser does not read against a letter or digit (`_`, `__`). */
-function keptOffWords(mark: Mark): boolean {
+export function keptOffWords(mark: Mark): boolean {
     return (mark.type === editorSchema.marks.em || mark.type === editorSchema.marks.strong) && !opensInsideWords(String(mark.attrs.markup));
 }
 
@@ -199,7 +206,7 @@ export function settled(state: EditorState): Pick<EditorState, 'doc' | 'selectio
 }
 
 /** The ranges `tr` changed, in its document. */
-function changedRanges(tr: Transaction): Range[] {
+export function changedRanges(tr: Transaction): Range[] {
     const ranges: Range[] = [];
     tr.mapping.maps.forEach((map, i) => {
         const later = tr.mapping.slice(i + 1);
@@ -281,8 +288,28 @@ function readsWith(tr: Transaction, places: readonly number[]): boolean {
     return noteRefusal(probe) === null;
 }
 
+/**
+ * Where `tr` deleted the end of a line — of a paragraph, an item, a cell, or a
+ * hard break — and a run now stands against the text of the other line. Only
+ * where nothing was put in between: a paste over the line's end is no join.
+ */
+function joinsIn(tr: Transaction): number[] {
+    const back = tr.mapping.invert();
+    return changedRanges(tr).filter(r => r.from === r.to && runBeside(tr.doc, r.from) !== null).map(r => r.from).filter(at => {
+        const from = back.map(at, -1);
+        const to = back.map(at, 1);
+        let lineEnd = !tr.before.resolve(from).sameParent(tr.before.resolve(to));
+        tr.before.nodesBetween(from, to, node => {
+            lineEnd ||= node.type === editorSchema.nodes.hard_break;
+        });
+        return lineEnd;
+    });
+}
+
 interface Owing {
     owed: readonly number[];
+    /** Those of them where `tr` joined two lines: put in at once (`joining`). */
+    joins?: readonly number[];
     /** The document stands only with owed spaces in, and does with them. */
     stands: boolean;
 }
@@ -293,9 +320,9 @@ const owings = new WeakMap<Transaction, { before: readonly number[]; owing: Owin
 /**
  * The places the document needs a space at after `tr`: those owed before, where
  * a run still stands against other text, the ends of what a composition put
- * in, and what an undo or redo, which is never refused, brought together. A
- * block whose content is the same keeps its places; for the others the parser
- * is asked again which are needed.
+ * in, where two lines were joined, and what an undo or redo, which is never
+ * refused, brought together. A block whose content is the same keeps its
+ * places; for the others the parser is asked again which are needed.
  */
 function owingAfter(tr: Transaction, before: readonly number[]): Owing {
     const known = owings.get(tr);
@@ -310,7 +337,12 @@ function owingAfter(tr: Transaction, before: readonly number[]): Owing {
 function findOwing(tr: Transaction, before: readonly number[]): Owing {
     const composing = tr.getMeta('composition') !== undefined;
     const history = tr.getMeta(HISTORY_META) !== undefined;
-    if (!tr.docChanged || (before.length === 0 && !composing && !history)) {
+    if (!tr.docChanged) {
+        return { owed: before, stands: false };
+    }
+    // Never in the host's document (a re-sync), nor after a repair of an edit already checked.
+    const joins = composing || history || isRepair(tr) || tr.getMeta(PRESERVE_SOURCE_META) === true ? [] : joinsIn(tr);
+    if (before.length === 0 && !composing && !history && joins.length === 0) {
         return { owed: before, stands: false };
     }
     const meets = (at: number) => runBeside(tr.doc, at) !== null;
@@ -328,7 +360,7 @@ function findOwing(tr: Transaction, before: readonly number[]): Owing {
     if (isRepair(tr)) {
         return { owed: kept, stands: false };
     }
-    const made = unique(history ? meetingsIn(tr) : composing ? changedRanges(tr).flatMap(r => [r.to, r.from]).filter(meets) : [])
+    const made = unique(history ? meetingsIn(tr) : composing ? changedRanges(tr).flatMap(r => [r.to, r.from]).filter(meets) : joins)
         .filter(at => !kept.includes(at));
     if (kept.length + made.length === 0) {
         return { owed: [], stands: false };
@@ -342,7 +374,42 @@ function findOwing(tr: Transaction, before: readonly number[]): Owing {
         const without = needed.filter(other => other !== at);
         needed = reads(without) ? without : needed;
     }
-    return { owed: unique([...far, ...needed]), stands: true };
+    return { owed: unique([...far, ...needed]), joins: joins.filter(at => needed.includes(at)), stands: true };
+}
+
+/**
+ * The spaces of the lines `transactions` joined, put into `state`, the document
+ * after them: a repair (`asRepair`), as the filter let the join through with
+ * them in (`owes`). A caret at a join stays before the space, which is pending
+ * there. `null` where there is none to put in.
+ */
+function joining(transactions: readonly Transaction[], state: EditorState): Transaction | null {
+    const places = new Set<number>();
+    transactions.forEach((tr, i) => {
+        for (const at of owings.get(tr)?.owing.joins ?? []) {
+            const now = transactions.slice(i + 1).reduce((pos, later) => later.mapping.map(pos, -1), at);
+            if (runBeside(state.doc, now) !== null) {
+                places.add(now);
+            }
+        }
+    });
+    if (places.size === 0) {
+        return null;
+    }
+    const tr = state.tr;
+    for (const at of [...places].sort((a, b) => b - a)) {
+        tr.insert(at, spaceAt(state.doc, at));
+    }
+    const sel = state.selection;
+    if (sel instanceof TextSelection) {
+        const after = (pos: number) => pos + [...places].filter(at => at < pos).length;
+        tr.setSelection(TextSelection.create(tr.doc, after(sel.anchor), after(sel.head)));
+        if (sel.empty && places.has(sel.head)) {
+            const at = tr.selection.head;
+            tr.setMeta(key, { from: at, to: at, space: at } satisfies Pending);
+        }
+    }
+    return asRepair(tr);
 }
 
 /** Whether the save reads `tr` back as shown, the spaces still owed in `state` put in. */
@@ -464,8 +531,12 @@ export function markSpacePlugin(locked: () => boolean = () => false): Plugin {
                 return pending === null && composed === null && owed.length === 0 ? NOTHING : { pending, composed, owed };
             },
         },
-        // The pending space goes where it keeps nothing apart any more, in the same step of the history.
+        // The space of two lines joined, and the pending one gone where it keeps nothing apart any more: in the same step of the history.
         appendTransaction(transactions, oldState, state) {
+            const joined = joining(transactions, state);
+            if (joined !== null) {
+                return joined;
+            }
             const space = transactions.some(tr => tr.docChanged) ? idleSpace(oldState, transactions, state) : null;
             const tr = space === null ? null : state.tr.delete(space, space + 1);
             return tr !== null && stands(tr, state) ? tr : null;
