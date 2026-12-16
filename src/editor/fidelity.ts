@@ -1,7 +1,7 @@
 import { Attrs, Mark, Node, Slice } from 'prosemirror-model';
 import { Plugin, PluginKey, Transaction } from 'prosemirror-state';
 import { Mapping, Transform } from 'prosemirror-transform';
-import { followAddresses } from './addresses';
+import { followAddresses, typedAfter } from './addresses';
 import { withoutId } from './attrs';
 import { currentInlineEngine } from './inlineEngine';
 import { EDITABLE_TOP_NODES } from './schema';
@@ -323,19 +323,29 @@ export function changedRangesOf(transactions: readonly Transaction[]): { from: n
 /**
  * `tr` with the target of each link whose text is its address brought in step
  * with that text, where `transactions` changed it (`followAddresses`); whether
- * there was one. Not for what puts a document back — a re-sync, an undo — nor
- * while an input method composes, which `composedAddressPlugin` waits out.
+ * there was one, and the text typed last (`typedAfter`).
+ * Not for what puts a document back — a re-sync, an undo — nor while an input
+ * method composes, which `addressPlugin` waits out.
  */
-function addressesFollowed(tr: Transform, transactions: readonly Transaction[]): boolean {
-    return transactions.some(t => t.docChanged) && !transactions.some(t => isPreserving(t) || isHistory(t) || t.getMeta('composition') !== undefined)
-        && followAddresses(currentInlineEngine(), tr, changedRangesOf(transactions));
+export function addressesFollowed(tr: Transform, transactions: readonly Transaction[]): { followed: boolean; typed: { from: number; to: number } | null } {
+    const edits = transactions.filter(t => t.docChanged);
+    if (edits.length === 0 || edits.some(t => isPreserving(t) || isHistory(t))) {
+        return { followed: false, typed: null };
+    }
+    const typed = typedAfter(edits, isRepair);
+    if (edits.every(isRepair) || edits.some(t => t.getMeta('composition') !== undefined)) {
+        return { followed: false, typed };
+    }
+    const back = new Mapping(edits.flatMap(t => t.mapping.maps)).invert();
+    const edit = { changed: changedRangesOf(edits), before: edits[0].before, back: (pos: number) => back.map(pos), typed };
+    return { followed: followAddresses(currentInlineEngine(), tr, edit), typed };
 }
 
 /**
  * The document the save writes once `tr` is applied with the repairs the
  * page's plugins append to it — the emoji atoms it made unreadable made text
- * (`emojiPlugin`, `unreadEmojiAsText`), `fidelityPlugin`'s attributes and the
- * targets of the addresses it edited (`addressesFollowed`) —
+ * (`emojiPlugin`, `unreadEmojiAsText`), the targets of the addresses it
+ * edited, before them (`addressPlugin`), and `fidelityPlugin`'s attributes —
  * and the top-level blocks of it the save writes by rule (`fidelityPlan`):
  * what the check of an edit reads (`noteRefusal` in `webview/notes.ts`), so
  * that it checks exactly the document the plugins then make: a copy whose id
@@ -575,10 +585,6 @@ function sameBody(a: Node, b: Node): boolean {
  * The UI keeps this from arising (Enter in such a heading starts a paragraph);
  * this is the guard that holds whatever produced the transaction.
  *
- * **An address' target** (a link mark's `href` and `source`, where its text is
- * the address) follows its text when an edit changes it or types on at its end
- * (`followAddresses`): the page never shows one address and leads to another.
- *
  * A transaction carrying `PRESERVE_SOURCE_META` is left alone entirely: it puts
  * the host's own parse in place, whose `src` and `gap` are right by definition,
  * and whose new node objects the rules above would take for edited ones.
@@ -598,11 +604,10 @@ export function fidelityPlugin(): Plugin {
         appendTransaction(transactions, oldState, newState) {
             // A copy's literal is read back with the footnote labels of the document it is in.
             const plan = withFootnoteLabels(newState.doc, () => fidelityPlan(transactions, oldState.doc, newState.doc));
-            const tr = applyFidelityPlan(newState.tr, plan);
-            if (!addressesFollowed(tr, transactions) && plan.updates.size === 0) {
+            if (plan.updates.size === 0) {
                 return null;
             }
-            asRepair(tr);
+            const tr = asRepair(applyFidelityPlan(newState.tr, plan));
             // An input rule that just fired (a typed `]]` making an embed) stays
             // undoable with Backspace: this transaction only changes attributes,
             // which moves no position the rule recorded.

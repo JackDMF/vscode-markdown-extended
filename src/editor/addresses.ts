@@ -1,4 +1,6 @@
-import { Mark, Node } from 'prosemirror-model';
+import { Mark, Node, Slice } from 'prosemirror-model';
+import type { Transaction } from 'prosemirror-state';
+import { ReplaceStep } from 'prosemirror-transform';
 import type { Transform } from 'prosemirror-transform';
 import { MarkdownIt, StateBase, Token } from '../@types/markdown-it';
 import { UrlMatcher, bareUrlAt } from '../syntax/linkify';
@@ -242,60 +244,98 @@ function addressEnd(md: MarkdownIt, text: string, angled: boolean): number {
     return other > 0 || mail ? other : /^[a-z][a-z0-9+.-]{1,31}:[^\s<>]*[^\s<>.,;:!?)\]]/i.exec(text)?.[0].length ?? 0;
 }
 
-/** A link the parser read by itself, on the page: where its text stands, its mark, the marks beside it, and the text it stands right against. */
-interface AddressLink {
+interface Range {
     from: number;
     to: number;
+}
+
+/** A link on the page: where its text stands, its mark, that text, and what follows it under the same marks up to white space. */
+interface PageLink extends Range {
     mark: Mark;
     text: string;
-    /** What follows it up to white space, under the same marks. */
     after: string;
 }
 
-/** The address links of `textblock`, whose content starts at `start`. */
-function addressLinksIn(textblock: Node, start: number): AddressLink[] {
-    const found: AddressLink[] = [];
-    let last: { link: AddressLink; beside: readonly Mark[] } | null = null;
+/**
+ * The links of `textblock`, whose content starts at `start`. Two parts of one
+ * address with text between them that an edit (`changed`) put there without the
+ * link — a paste into its middle — are one.
+ */
+function linksIn(md: MarkdownIt, textblock: Node, start: number, changed: readonly Range[]): PageLink[] {
+    const found: PageLink[] = [];
+    // The link being read on, the marks beside it, and the text since its end.
+    let last: { link: PageLink; beside: readonly Mark[]; gap: string } | null = null;
     textblock.forEach((child, offset) => {
-        const mark = addressMarkOf(child.marks);
-        const beside = child.marks.filter(m => m !== mark);
-        if (last !== null && mark !== null && child.isText && mark.eq(last.link.mark)) {
-            last.link.to += child.nodeSize;
-            last.link.text += child.text ?? '';
-            last.beside = beside;
+        const from = start + offset;
+        const to = from + child.nodeSize;
+        const mark = child.isText ? child.marks.find(m => m.type.name === 'link') ?? null : null;
+        const text = child.text ?? '';
+        if (mark === null) {
+            if (last !== null && child.isText && last.gap === '' && Mark.sameSet(child.marks, last.beside)) {
+                last.link.after = /^\S*/.exec(text)?.[0] ?? '';
+                last = changed.some(c => c.from <= from && c.to >= to) ? { ...last, gap: text } : null;
+            } else {
+                last = null;
+            }
             return;
         }
-        if (last !== null && last.link.to === start + offset && last.link.after === '' && child.isText && mark === null && Mark.sameSet(child.marks, last.beside)) {
-            last.link.after = /^\S*/.exec(child.text ?? '')?.[0] ?? '';
+        if (last !== null && mark.eq(last.link.mark) && (last.gap === '' || (!showsItsAddress(md, mark, last.link.text) && !showsItsAddress(md, mark, text)))) {
+            Object.assign(last.link, { to, text: last.link.text + last.gap + text, after: '' });
+            last = { link: last.link, beside: child.marks.filter(m => m !== mark), gap: '' };
+            return;
         }
-        last = null;
-        if (mark !== null && child.isText) {
-            const link = { from: start + offset, to: start + offset + child.nodeSize, mark, text: child.text ?? '', after: '' };
-            found.push(link);
-            last = { link, beside };
-        }
+        const link = { from, to, mark, text, after: '' };
+        found.push(link);
+        last = { link, beside: child.marks.filter(m => m !== mark), gap: '' };
     });
     return found;
 }
 
-/** Whether `text` is the address `mark` leads to, as the file spells it or as the parser shows it. */
+/** Whether `text` is the address the link `mark` leads to, as the file spells it or as the parser shows it. */
 function showsItsAddress(md: MarkdownIt, mark: Mark, text: string): boolean {
     const { href, source } = mark.attrs as { href: string; source: AddressSource | null };
-    return source !== null ? source.shown === text : md.normalizeLink(text) === href || md.normalizeLink(`mailto:${text}`) === href;
+    return source !== null ? source.shown === text : ['', 'mailto:', 'http://'].some(scheme => md.normalizeLink(scheme + text) === href);
 }
 
 /**
- * The text of an address link is its address, so an edit of the one is an edit
- * of the other (#231): where an edit changed the text of a link the parser read
- * by itself, or put text right against its end (`changed`, the ranges of
- * `tr.doc` it touched), the link leads to what its text now says — an address
- * typed on at its end grows as it would have when typed (a full stop stays
- * outside until more of the address follows it, `.html`), one cut by a space ends
- * there, and text that is no address any more is no link. The steps are added
- * to `tr`; they set marks and move no position. A link an edit does not touch,
- * and every `[text](href)`, stays as it is. Whether there was one to change.
+ * An edit as the addresses are asked about it: the ranges it changed, in the
+ * document after it, the document before it with the way back there, and the
+ * text typed last (`typedOn`), right after an address where it starts there.
  */
-export function followAddresses(md: MarkdownIt, tr: Transform, changed: readonly { from: number; to: number }[]): boolean {
+export interface AddressEdit {
+    changed: readonly Range[];
+    before: Node;
+    back: (pos: number) => number;
+    typed: Range | null;
+}
+
+/** Whether the link at `link` was one whose text is its address before `edit`. */
+function wasAddress(md: MarkdownIt, link: PageLink, { before, back }: AddressEdit): boolean {
+    return [link.from, link.to].some(pos => {
+        const $pos = before.resolve(Math.max(0, Math.min(before.content.size, back(pos))));
+        return $pos.parent.inlineContent
+            && linksIn(md, $pos.parent, $pos.start(), []).some(l => l.mark.eq(link.mark) && l.from <= $pos.pos && l.to >= $pos.pos && showsItsAddress(md, l.mark, l.text));
+    });
+}
+
+/** A host or a mail address alone: a `-` typed after it starts a word beside it (`https://example.com-Seite`), not another host. */
+const HOST_ALONE = /^(?:(?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#]*$/i;
+
+/**
+ * The text of a link whose text is its address is that address, so an edit of
+ * the one is an edit of the other (#231): where `edit` changed it, the link
+ * leads to what its text now says; one cut by a space ends there, and a link
+ * the parser read by itself whose text is no address any more is none. And an
+ * address typed on at its end grows as it would have when typed, by the text
+ * typed there alone (`edit.typed`: a full stop stays outside until more is
+ * typed after it, `.html`) — never by text that stood after it before, which a
+ * deletion, a join or a paste brought against it or which is typed on itself
+ * (`<https://example.com>-Seite`). A `[text](address)` whose text was its
+ * address is one of them as long as it stays one. The steps are added to
+ * `tr`; they set marks and move no position. Whether there was one to change.
+ */
+export function followAddresses(md: MarkdownIt, tr: Transform, edit: AddressEdit): boolean {
+    const { changed, typed } = edit;
     const blocks = new Map<number, Node>();
     const size = tr.doc.content.size;
     for (const { from, to } of changed) {
@@ -308,28 +348,34 @@ export function followAddresses(md: MarkdownIt, tr: Transform, changed: readonly
     }
     const before = tr.steps.length;
     blocks.forEach((block, start) => {
-        for (const link of addressLinksIn(block, start)) {
+        for (const link of linksIn(md, block, start, changed)) {
             const { from, to, mark, text, after } = link;
             const whole = showsItsAddress(md, mark, text);
-            const touched = (start: number, end: number) => changed.some(c => c.from <= end && c.to >= start);
-            if (whole ? after === '' || !touched(to, to + after.length) : !touched(from, to)) {
+            const explicit = mark.attrs.markup === null;
+            const tail = typed?.from === to ? after.slice(0, typed.to - to) : '';
+            if (whole ? tail === '' || (tail.startsWith('-') && HOST_ALONE.test(text))
+                : !changed.some(c => c.from <= to && c.to >= from) || (explicit && !wasAddress(md, link, edit))) {
                 continue;
             }
             const pieces = piecesAfterEdit(md, mark.attrs.source as AddressSource | null, text);
             const spelled = pieces.map(([written]) => written).join('');
-            const angled = mark.attrs.markup === 'autolink';
-            let end = addressEnd(md, spelled + after, angled);
-            if (whole && end === 0 && !/[\p{L}\p{N}]/u.test(after)) {
-                // Punctuation alone: more of the address may follow it (`https://x.de-` typed on).
+            const angled = mark.attrs.markup !== 'linkify';
+            let end = addressEnd(md, spelled + tail, angled);
+            if (whole && end === 0 && !/[\p{L}\p{N}]/u.test(tail)) {
+                // Punctuation alone: more of the address may be typed after it (`https://example.com_`).
                 continue;
             }
             if (angled && end > 0) {
-                // An address in `<…>` may hold at its end what linkify would leave out.
+                // An address in `<…>` or `[…](…)` may hold at its end what linkify would leave out.
                 end = Math.max(end, whole ? spelled.length : /^[^\s<>]*/.exec(spelled)?.[0].length ?? 0);
+            }
+            if (explicit && end < spelled.length) {
+                // A text of its own: `[…](…)` stays the link it was.
+                continue;
             }
             let written = '';
             let shown = '';
-            for (const piece of [...pieces, ...[...after].map((ch): [string, string] => [ch, ch])]) {
+            for (const piece of [...pieces, ...[...tail].map((ch): [string, string] => [ch, ch])]) {
                 if (written.length + piece[0].length > end) {
                     break;
                 }
@@ -347,4 +393,72 @@ export function followAddresses(md: MarkdownIt, tr: Transform, changed: readonly
         }
     });
     return tr.steps.length > before;
+}
+
+/**
+ * For the page's document, the text typed last, character after character with
+ * no other edit between, that is in no link yet: right after an address, what
+ * its next character may take in with it (`.h`). By the document, so that the check of an edit, which is given a transaction
+ * alone, reads what the page's plugin will.
+ */
+const typedOn = new WeakMap<Node, Range>();
+
+/** The text typed last in `doc`, the page's after an edit, as the next edit finds it. */
+export function keepTypedOn(doc: Node, typed: Range | null): void {
+    const $from = typed === null ? null : doc.resolve(typed.from);
+    const text = typed === null ? '' : doc.textBetween(typed.from, typed.to, '\n', '￼');
+    if (typed === null || $from === null || text === '' || /\s/.test(text)) {
+        return;
+    }
+    // What the link has grown by is its own now.
+    let { from } = typed;
+    while (from < typed.to && doc.rangeHasMark(from, from + 1, doc.type.schema.marks.link)) {
+        from++;
+    }
+    if (from < typed.to) {
+        typedOn.set(doc, { from, to: typed.to });
+    }
+}
+
+/** A step that types: text in one textblock, put in or taken out, and nothing else; with the range it replaced. */
+function typingStep(tr: Transaction): (Range & { length: number }) | null {
+    const step = tr.steps[0] as unknown as { from?: number; to?: number; slice?: Slice; structure?: boolean };
+    if (tr.steps.length !== 1 || PLACED.has(String(tr.getMeta('uiEvent'))) || tr.getMeta('paste') === true || !(tr.steps[0] instanceof ReplaceStep)) {
+        return null;
+    }
+    const { from, to, slice } = step as Required<typeof step>;
+    let length = 0;
+    let textOnly = slice.openStart === 0 && slice.openEnd === 0 && tr.before.resolve(from).sameParent(tr.before.resolve(to));
+    slice.content.forEach(node => {
+        textOnly &&= node.isText;
+        length += node.nodeSize;
+    });
+    return textOnly ? { from, to, length } : null;
+}
+
+/** What puts text in that is not typed. */
+const PLACED: ReadonlySet<string> = new Set(['paste', 'drop', 'cut']);
+
+/**
+ * The text typed last once `transactions` are applied, one after the other, the
+ * first to `typedOn`'s document: what was, with what is typed into it or
+ * deleted from it, or what is typed elsewhere now. Any other edit ends it;
+ * `repair` says which transactions are no edit.
+ */
+export function typedAfter(transactions: readonly Transaction[], repair: (tr: Transaction) => boolean): Range | null {
+    let typed = typedOn.get(transactions[0].before) ?? null;
+    for (const tr of transactions) {
+        if (!tr.docChanged) {
+            continue;
+        }
+        const step = repair(tr) ? null : typingStep(tr);
+        if (repair(tr)) {
+            typed = typed && { from: tr.mapping.map(typed.from, -1), to: tr.mapping.map(typed.to, 1) };
+        } else if (step !== null && typed !== null && step.from >= typed.from && step.to <= typed.to) {
+            typed = { from: typed.from, to: typed.to + step.length - (step.to - step.from) };
+        } else {
+            typed = step !== null && step.length > 0 ? { from: step.from, to: step.from + step.length } : null;
+        }
+    }
+    return typed;
 }

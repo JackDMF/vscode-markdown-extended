@@ -1,10 +1,12 @@
 import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
-import { EditorState } from 'prosemirror-state';
+import { EditorState, Transaction } from 'prosemirror-state';
 import { fidelityPlugin, parseDocument, serializeDocument } from '../../../src/editor';
 import { DEFAULT_INLINE_ENGINE, attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
 import { setInlineEngine } from '../../../src/editor/serialize';
+import { addressPlugin } from '../../../src/editor/webview/addresses';
 import { noteRefusal } from '../../../src/editor/webview/notes';
+import { editorPlugins } from '../../../src/editor/webview/plugins';
 import { addressCases, sweepAddresses } from './addressSweep';
 
 /**
@@ -18,7 +20,7 @@ import { addressCases, sweepAddresses } from './addressSweep';
 /** The page's state for `text`, with the plugin that keeps a link's target in step. */
 function stateOf(text: string): EditorState {
     const definition = currentInlineDefinition();
-    return EditorState.create({ doc: parseDocument(attrsEngineFor(definition), `${text}\n`, {}, definition).doc, plugins: [fidelityPlugin()] });
+    return EditorState.create({ doc: parseDocument(attrsEngineFor(definition), `${text}\n`, {}, definition).doc, plugins: [addressPlugin(), fidelityPlugin()] });
 }
 
 const write = (doc: Node) => serializeDocument({ doc, eol: '\n', tail: '' }, { defaultWrap: 200 }).trim();
@@ -183,5 +185,85 @@ suite('Editor addresses: those the file holds (#231)', () => {
     test('text that is no address any more is no link', () => {
         const state = typed('Ein https://x.de/a hier.', 'https:/', [null]);
         assert.deepStrictEqual([write(state.doc), links(state.doc)], ['Ein https:/x.de/a hier.', []]);
+    });
+
+    for (const [name, source, edit, wanted] of [
+        ['typed on in the word beside it', 'The <https://example.com>-Page is.', s => s.tr.insertText('s', posOf(s.doc, 'Page', 4)), 'The <https://example.com>-Pages is.'],
+        ['a letter of that word deleted', 'The <https://example.com>-Page is.', s => s.tr.delete(posOf(s.doc, 'Page', 1), posOf(s.doc, 'Page', 2)), 'The <https://example.com>-Pge is.'],
+        ['that word typed over', 'The <https://example.com>-Page is.', s => s.tr.insertText('H', posOf(s.doc, 'Page', 0), posOf(s.doc, 'Page', 4)), 'The <https://example.com>-H is.'],
+        ['the paragraph made a heading', 'The <https://example.com>-Page', s => s.tr.setBlockType(1, 1, s.schema.nodes.heading, { level: 2 }), '## The <https://example.com>-Page'],
+        ['its content pasted elsewhere', 'The <https://example.com>-Page is.\n\nEnd', s => s.tr.replaceWith(posOf(s.doc, 'End', 3), posOf(s.doc, 'End', 3), (s.doc.firstChild as Node).content), 'The <https://example.com>-Page is.\n\nEndThe <https://example.com>-Page is.'],
+        ['text pasted at its end', 'The <https://example.com> is.', s => s.tr.insertText('/a', posOf(s.doc, '.com', 4)).setMeta('paste', true).setMeta('uiEvent', 'paste'), 'The <https://example.com>/a is.'],
+        ['the word beside a mail address', '<info@example.com>-Page is.', s => s.tr.insertText('s', posOf(s.doc, 'Page', 4)), '<info@example.com>-Pages is.'],
+        ['the next paragraph joined to it', 'See <https://example.com>\n\nWord here', s => s.tr.join((s.doc.firstChild as Node).nodeSize), 'See <https://example.com>Word here'],
+        ['the space after it deleted', 'See <https://example.com> Word', s => s.tr.delete(posOf(s.doc, ' Word', 0), posOf(s.doc, ' Word', 1)), 'See <https://example.com>Word'],
+        ['the space after a bare one deleted', 'See https://example.com Word', s => s.tr.delete(posOf(s.doc, ' Word', 0), posOf(s.doc, ' Word', 1)), 'See <https://example.com>Word'],
+    ] as [string, string, (state: EditorState) => Transaction, string][]) {
+        test(`text that stood after an address stays outside its link: ${name}`, () => {
+            const state = stateOf(source);
+            const tr = edit(state);
+            assert.strictEqual(noteRefusal(tr), null);
+            const next = state.applyTransaction(tr).state;
+            assert.deepStrictEqual([write(next.doc), links(next.doc).every(l => /^(?:https:\/\/example\.com|info@example\.com) -> /.test(l))], [wanted, true]);
+        });
+    }
+
+    test('typed at its end, only what is typed is taken in, not the text after it', () => {
+        for (const [source, text, wanted] of [
+            ['The <https://example.com/a>-Page is.', 'bc', 'The <https://example.com/abc>-Page is.'],
+            ['The <https://example.com/a>-Page is.', '.html', 'The <https://example.com/a.html>-Page is.'],
+            ['The <https://example.com/a> is.', '_(b)', 'The <https://example.com/a_(b)> is.'],
+            // A word joined to a host with a hyphen is no other host.
+            ['The <https://example.com/a> is.', '-b', 'The <https://example.com/a-b> is.'],
+        ] as const) {
+            assert.strictEqual(write(typed(source, '/a', text).doc), wanted);
+        }
+        assert.strictEqual(write(typed('The <https://example.com> is.', '.com', '-Page').doc), 'The <https://example.com>-Page is.');
+        // Typed, then something else edited: what stands there now stood there before.
+        let state = typed('The <https://example.com/a> is.', '/a', '.');
+        state = state.applyTransaction(state.tr.insertText('X', 1)).state;
+        state = state.applyTransaction(state.tr.insertText('Y', posOf(state.doc, '. is', 1))).state;
+        assert.strictEqual(write(state.doc), 'XThe <https://example.com/a>.Y is.');
+    });
+
+    test('text pasted into the middle of an address is the address\', its end is not cut off', () => {
+        const state = stateOf('See https://x.de/ac here.');
+        const at = posOf(state.doc, '/a', 2);
+        const tr = state.tr.replaceWith(at, at, state.schema.text('/b%20')).setMeta('paste', true).setMeta('uiEvent', 'paste');
+        const next = state.applyTransaction(tr).state;
+        assert.deepStrictEqual([write(next.doc), links(next.doc)], ['See https://x.de/a/b%20c here.', ['https://x.de/a/b%20c -> https://x.de/a/b%20c']]);
+    });
+
+    for (const [source, after, pieces, wanted] of [
+        ['Ein [https://x.de/abc](https://x.de/abc) hier.', '/ab', 'x', 'Ein [https://x.de/abxc](https://x.de/abxc) hier.'],
+        ['Ein [https://x.de/abc](https://x.de/abc) hier.', '/abc', '_d', 'Ein [https://x.de/abc_d](https://x.de/abc_d) hier.'],
+        ['Ein [https://x.de/abc](https://x.de/abc "T") hier.', '/abc', [null], 'Ein [https://x.de/ab](https://x.de/ab "T") hier.'],
+        // A text of its own, or one that becomes it, keeps the address.
+        ['Ein [https://x.de/abc](https://x.de/abc) hier.', '/ab', ' ', 'Ein [https://x.de/ab c](https://x.de/abc) hier.'],
+        ['Ein [https://x.de](https://x.de/abc) hier.', 'x.d', 'x', 'Ein [https://x.dxe](https://x.de/abc) hier.'],
+        ['Ein [Seite](https://x.de/abc) hier.', 'Sei', 'x', 'Ein [Seixte](https://x.de/abc) hier.'],
+    ] as const) {
+        test(`${source} + ${JSON.stringify(pieces)} after ${after}: ${wanted}`, () => {
+            assert.strictEqual(write(typed(source, after, pieces).doc), wanted);
+        });
+    }
+
+    test('an emoji beside an address an edit changes is judged with the link followed: the page shows what the file reads', () => {
+        const definition = currentInlineDefinition();
+        const parsed = (text: string) => parseDocument(attrsEngineFor(definition), `${text}\n`, {}, definition).doc;
+        const emoji = (doc: Node) => {
+            let count = 0;
+            doc.descendants(node => {
+                count += node.type.name === 'emoji' ? 1 : 0;
+            });
+            return count;
+        };
+        for (const [source, after, piece] of [['Sa_b@x.de:) z', 'Sa', '"'], ['https://x.de:) z', 'x.d', ' '], ['a@x.de:) z', 'x.d', 'q']]) {
+            const before = EditorState.create({ doc: parsed(source), plugins: editorPlugins() });
+            const tr = before.tr.insertText(piece, posOf(before.doc, after, after.length));
+            assert.strictEqual(noteRefusal(tr), null, source);
+            const next = before.applyTransaction(tr).state;
+            assert.strictEqual(emoji(next.doc), emoji(parsed(write(next.doc))), write(next.doc));
+        }
     });
 });

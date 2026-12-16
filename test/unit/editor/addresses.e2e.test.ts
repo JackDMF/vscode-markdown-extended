@@ -113,6 +113,23 @@ suite('Editor addresses: typed and pasted in the page (e2e)', () => {
         assert.strictEqual(await save(), 'Ein <https://x.de/a.html> hier und https://x.de/b. Ja dort.\n');
     });
 
+    test('text beside an address stays outside its link: typed on, joined with Backspace, its space deleted', async function () {
+        await open(this, 'The <https://example.com>-Page is.\n\nSee <https://example.com/a>\n\nWord here and https://example.com/b too.\n');
+        await caretAfter('Page');
+        await page.keyboard.type('s');
+        await clickText(page, 'Word', 0);
+        await page.keyboard.press('Backspace');
+        await clickText(page, 'too', 0);
+        await page.keyboard.press('Backspace');
+        assert.strictEqual(await hint(), '');
+        assert.deepStrictEqual(await links(), ['https://example.com -> https://example.com', 'https://example.com/a -> https://example.com/a', 'https://example.com/b -> https://example.com/b']);
+        // Typed there itself, it is the address'.
+        await caretAfter('com/a');
+        await page.keyboard.type('.h');
+        assert.deepStrictEqual((await links())[1], 'https://example.com/a.h -> https://example.com/a.h');
+        assert.strictEqual(await save(), 'The <https://example.com>-Pages is.\n\nSee <https://example.com/a.h>Word here and <https://example.com/b>too.\n');
+    });
+
     test('a letter composed at an address\' end (´ then é) is taken and followed', async function () {
         await open(this, 'Ein https://x.de/caf hier.\n');
         // The first edit of a paragraph draws it anew, which ends any composition in it, beside an address or not.

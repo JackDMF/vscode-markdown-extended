@@ -898,7 +898,9 @@ inside a word.
 it — a closing `_`, `~~` or `==`, a sidebar — is it written in angle brackets
 (`==see <https://example.com/a>==`), which Markdown reads as the same link. Type on at the
 end of a link whose text is its address, or change it, and it leads to the address it then
-shows; a full stop after it stays outside until more of the address follows.
+shows; a full stop after it stays outside until you type more of the address. Text that
+stood after it stays outside (`<https://example.com>-Page`), also when a space between is
+deleted.
 
 **Insert → Table makes a table in place**: a header row (`Column 1` … `Column 3`, the first
 one's text selected, so typing names the column) and two empty rows.

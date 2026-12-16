@@ -4,6 +4,7 @@ import { EditorState } from 'prosemirror-state';
 import { MarkdownIt } from '../../../src/@types/markdown-it';
 import { fidelityPlugin, parseDocument, serializeDocument } from '../../../src/editor';
 import { attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
+import { addressPlugin } from '../../../src/editor/webview/addresses';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { hostEngine } from './helpers';
 
@@ -130,7 +131,7 @@ function wrongOf(state: EditorState, written: string): string | null {
 
 function stateOf(text: string): EditorState {
     const definition = currentInlineDefinition();
-    return EditorState.create({ doc: parseDocument(attrsEngineFor(definition), text, {}, definition).doc, plugins: [fidelityPlugin()] });
+    return EditorState.create({ doc: parseDocument(attrsEngineFor(definition), text, {}, definition).doc, plugins: [addressPlugin(), fidelityPlugin()] });
 }
 
 /** `c` typed or pasted; with `steps`, what the save writes is read back after every keystroke, not only the last. */

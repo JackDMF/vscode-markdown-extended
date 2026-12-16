@@ -10,7 +10,7 @@ import { DEFAULT_FENCE } from '../fences';
 import { fidelityPlugin } from '../fidelity';
 import { REDO_BINDINGS, UNDO_BINDING } from '../keys';
 import { emojiKeymap, emojiPlugin } from './emoji';
-import { composedAddressPlugin } from './addresses';
+import { addressPlugin } from './addresses';
 import { footnoteIndexPlugin, footnoteInputRules, footnoteKeymap } from './footnotes';
 import { currentReadsWikiEmbeds } from '../inlineEngine';
 import { editorSchema } from '../schema';
@@ -223,10 +223,10 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         wikiEmbedPastePlugin(wikiEmbeds),
         admonitionTitlesPlugin(),
         ...tablesPlugins(),
+        // Before the emoji plugin, which reads the document with the addresses followed.
+        addressPlugin(),
         // Before the fidelity plugin, which then clears `src` for the whole edit, this plugin's included.
         emojiPlugin(),
-        // An address an input method typed into: its link follows once the composition is over.
-        composedAddressPlugin(),
         fidelityPlugin(),
     ];
 }
