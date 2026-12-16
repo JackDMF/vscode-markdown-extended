@@ -367,7 +367,7 @@ export type HostMessage =
     | { type: 'reviewFailed'; reason: 'unreadable' }
     /** **Hide Changes in Visual Editor** from the palette: the page leaves as its **Hide changes** does. */
     | { type: 'reviewEnd' }
-    /** The step keys with the keyboard outside the page (its tab, its title): the next or previous change, as ↓ / ↑. */
+    /** The step keys (Alt+F5, Shift+Alt+F5, VS Code's keybindings — in the page too) and the palette's entries: the next or previous change, as ↓ / ↑. */
     | { type: 'reviewStep'; direction: 1 | -1 }
     /**
      * The answer to every `export`. `settled`: it ran and ended — exported,
@@ -609,6 +609,13 @@ export type WebviewMessage =
     | { type: 'export'; format: ExportFormatName }
     /** **Export → Export settings…**: VS Code's Settings, filtered to `markdownExtended.export`. */
     | { type: 'exportSettings' }
+    /**
+     * The page shows the changes of the last `review` and is locked: sent once
+     * per `review` it entered. What the page sent before it — the typing and
+     * the open box it commits as it enters — is written as ever; from here to
+     * `reviewEnded` the host writes nothing for it.
+     */
+    | { type: 'reviewStarted' }
     /**
      * The page left review mode (**Hide changes**, `reviewEnd`) — or, with
      * `refused`, did not enter it: a source box holds text not applied, which

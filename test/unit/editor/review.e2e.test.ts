@@ -413,6 +413,40 @@ suite('Editor review: the page (e2e)', () => {
         assert.deepStrictEqual(await edits(), []);
     });
 
+    test('typing still in its delay as the changes are asked for goes to the host first, then reviewStarted; each review is answered', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        await clickText(page, 'The shed', 2);
+        await page.keyboard.type('XY');
+        await review();
+        const order = (await posted()).map(m => m.type).filter(t => t === 'edit' || t.startsWith('review'));
+        assert.deepStrictEqual(order, ['edit', 'reviewStarted']);
+        assert.ok((await edits())[0].text.includes('ThXYe shed'), (await edits())[0].text);
+        await review();
+        assert.strictEqual((await ofType('reviewStarted')).length, 2);
+    });
+
+    test('another extension\'s lens is refused while the changes are shown, its refusal under the lens; run again after Hide', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await (editor as EditorPage).send({ type: 'lenses', version, blocks: 8, rows: [{ blockIndex: 6, items: [{ id: '1.0', title: 'Approve' }] }] });
+        await page.waitForSelector('.mep-lens');
+        await page.click('.mep-lens');
+        await delay(120);
+        assert.deepStrictEqual(await hint(), { text: REVIEW_REFUSAL, shown: true, tone: 'refusal' });
+        const [lens, said] = await Promise.all(['.mep-lens', '.mep-hint'].map(at => page.$eval(at, el => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom };
+        })));
+        assert.ok(Math.min(Math.abs(said.top - lens.bottom), Math.abs(lens.top - said.bottom)) < 40, `at the lens: ${JSON.stringify({ lens, said })}`);
+        assert.deepStrictEqual(await ofType('runLens'), []);
+        await press('hide-changes');
+        await page.click('.mep-lens');
+        await delay(120);
+        assert.deepStrictEqual((await ofType('runLens')).map(m => m.id), ['1.0']);
+    });
+
     test('Esc does not leave; the find bar\'s Esc closes the bar and the changes stay', async function () {
         this.timeout(30000);
         await reviewing(this);

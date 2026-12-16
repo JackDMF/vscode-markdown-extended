@@ -486,8 +486,19 @@ function codeActionsAt(pos: number): readonly CodeActionItem[] {
  * the delay: the host queues the run behind it. Posted at once, the run could
  * write to the document before the typed text arrived, and the host would then
  * refuse that text as computed against a document that has moved on.
+ *
+ * Refused while the changes are shown, with the lock's words, under the lens
+ * pressed: nobody can tell a command that writes the file from one that only
+ * goes somewhere. A document that is read-only anyway keeps them (#190): VS
+ * Code refuses what they would write there.
  */
 function runBehindEdit(message: Extract<WebviewMessage, { type: 'runLens' | 'runAction' | 'runHoverCommand' }>): void {
+    const lock = currentLock();
+    if (view && lock !== null && reviewKey.getState(view.state)) {
+        const lens = message.type === 'runLens' ? view.dom.querySelector(`[data-lens="${CSS.escape(message.id)}"]`) : null;
+        refuseEdit(view, lock, lens ?? undefined);
+        return;
+    }
     flush();
     post(message);
 }
@@ -1504,6 +1515,8 @@ function startReview(msg: Extract<HostMessage, { type: 'review' }>): void {
     const base = Node.fromJSON(editorSchema, msg.base.doc);
     const baseText = createPositionMap({ doc: base, eol: msg.base.eol, tail: msg.base.tail }, { defaultWrap: current.defaultWrap }).text;
     view.dispatch(view.state.tr.setMeta(reviewKey, { kind: 'start', base, baseText, label: msg.label }).setMeta('addToHistory', false));
+    // Behind the edit flushed above: the host writes that one, and nothing the page sends from here on.
+    post({ type: 'reviewStarted' });
 }
 
 /**
