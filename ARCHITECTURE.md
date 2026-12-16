@@ -3430,7 +3430,8 @@ marked (1B). The page is read-only until **Hide changes**.
   VS Code hears a key from a webview only where the page did not prevent it — so they work from
   the find field too. Esc does not leave.
 - **No button:** the merge editor and the multi-file diff (other tab inputs, outside
-  `isInDiffEditor`), and a file's first commit, which opens without a left side.
+  `isInDiffEditor`), and a file's first commit against its parent, a diff VS Code cannot open:
+  there is no version before it.
 
 ### Inserting blocks for another extension
 

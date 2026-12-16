@@ -866,10 +866,10 @@ export class VisualEditorSession implements vscode.Disposable {
      * include, no file linked or saved beside the document. True when it was
      * answered here.
      *
-     * While changes are shown over a file that can be written, also no command
-     * of another extension's lens or hover: nobody can tell one that writes the
-     * file from one that only goes somewhere. On a read-only document they run,
-     * as VS Code refuses what they would write. The page's own text — `edit`,
+     * While changes are shown, also no command of another extension's lens or
+     * hover: nobody can tell one that writes the file from one that only goes
+     * somewhere. On a read-only document without them they run, as VS Code
+     * refuses what they would write. The page's own text — `edit`,
      * `history` — is refused where it would be written (`applyEdit`,
      * `runHistory`), which shows the page the document again.
      */
