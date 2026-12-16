@@ -496,7 +496,8 @@ suite('Editor review: the page (e2e)', () => {
         await settle();
         const sent = await edits();
         assert.strictEqual(sent.length, 1);
-        assert.match(sent[0].text, /and X\S*check/, 'typed where the caret was put');
+        // Right before a green word: the space between is the editor's (#226).
+        assert.ok(sent[0].text.includes('and X _check_ the leaves.'), `typed where the caret was put: ${sent[0].text}`);
     });
 
     test('the host\'s reviewEnd leaves as Hide does; a removed change\'s place takes the caret', async function () {
