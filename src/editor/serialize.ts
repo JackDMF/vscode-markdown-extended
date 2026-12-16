@@ -1620,8 +1620,10 @@ function writeText(state: MarkdownSerializerState, text: string, node: Node, par
  * itself. The highlight closes first where no mark that ends with it began after it.
  */
 function highlightEdges(st: StateInternals, text: string, node: Node, parent: Node, index: number): [boolean, boolean] {
-    const opens = /^=(?!=)/.test(text) && st.out.endsWith(INLINE_MARKERS.mark);
-    const highlight = text.length > 1 && /(?<!=)=$/.test(text) ? node.marks.find(m => m.type.name === 'mark') : undefined;
+    const mark = node.marks.find(m => m.type.name === 'mark');
+    const before = index > 0 ? parent.child(index - 1) : null;
+    const opens = mark !== undefined && !(before !== null && mark.isInSet(before.marks)) && /^=(?!=)/.test(text) && st.out.endsWith(INLINE_MARKERS.mark);
+    const highlight = text.length > 1 && /(?<!=)=$/.test(text) ? mark : undefined;
     const next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
     if (highlight === undefined || (next !== null && highlight.isInSet(next.marks))) {
         return [opens, false];

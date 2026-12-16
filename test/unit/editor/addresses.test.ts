@@ -156,6 +156,12 @@ suite('Editor addresses: typed and pasted whole (#231)', () => {
             assert.strictEqual(write(typed(source, 'nx', text).doc), wanted);
         }
     });
+
+    test('a single `=` is escaped right inside a highlight alone, not after one', () => {
+        for (const [source, wanted] of [['Ein ==a=== b', 'EinX ==a=== b'], ['Ein ==a== = b', 'EinX ==a== = b'], ['Ein ===a== b', 'EinX ===a== b'], ['Ein ==\\=a\\=== b', 'EinX ==\\=a\\=== b']] as const) {
+            assert.strictEqual(write(typed(source, 'Ein', 'X').doc), wanted);
+        }
+    });
 });
 
 suite('Editor addresses: another extension in the engine (#231)', () => {
