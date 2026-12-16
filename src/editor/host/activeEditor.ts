@@ -72,7 +72,9 @@ export type InsertBlockResult =
  * typing that went with them kept (`not-separate`). Both were added after
  * 4.13.0. The document is one VS Code cannot write — a version from git, a
  * read-only file system, a file read-only by the person's settings — and the
- * Visual Editor over it writes nothing (`read-only`, added after 4.16.0).
+ * Visual Editor over it writes nothing (`read-only`, added after 4.16.0) — or
+ * the Visual Editor shows its changes against an earlier version, and is
+ * read-only until the person hides them.
  *
  * `unconfirmed` is the exception: the page gave no word at all within 30 s
  * (it is hung), and the blocks **may be in the document or not**. A caller

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- See what changed in your own layout: a text diff of a Markdown file (Source Control, Timeline, Compare with Saved) has a new title bar button, "Show Changes in Visual Editor". The Visual Editor — the one already open on the file, else a new tab beside the diff — underlines added words, shows removed words muted in a bracket and removed paragraphs whole, and gives a dotted underline to words whose formatting changed, `*` to `_` too. A bar at the text's left edge marks every changed block; hovering says what changed. Changes of spaces and line breaks alone are not marked.
+- Step through the changes with Alt+F5 and Shift+Alt+F5 (VS Code's diff keys) or ↑ ↓ in the formatting row. The editor is read-only while they are shown; "Hide changes" puts the caret at the current change so you edit there. Nothing of the marks is copied, exported or saved, and `visualEditor.insertBlock` answers `read-only` meanwhile.
 - Ctrl+Z (Cmd+Z) in the Visual Editor now takes back the latest change to the file, whoever made it — your typing, a Replace All, another extension, Claude Code — in the order it came. Ctrl+Shift+Z (Cmd+Shift+Z, Ctrl+Y on Windows) brings it back.
 - After Ctrl+Z or the redo key takes back or brings again a change made outside, the caret goes to the changed place nearest to it, scrolling only when that place is off screen, and a hint names the key that reverses it.
 - While you are in the Visual Editor, another writer changing the text on screen says so: `Changed outside the editor — Ctrl+Z undoes`. A replace you made yourself in the search view or a text editor beside says nothing when you come back.
