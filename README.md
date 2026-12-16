@@ -890,9 +890,13 @@ right before one, at the caret or over a selection, therefore gets a space after
 (`n _b_`): type on before that space, and press Space to go past it. Text typed right after
 one joins it, as with every mark; with its formatting turned off first, the text gets a
 space before it (`_b_ n`). At the start of a line, where no text is before it, text typed
-takes the mark. An edit that would glue a letter to one — a paste, a deleted space, the mark
-put on part of a word — is refused, saying so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand
-inside a word. A web address that ends `_b_` or `__d__` is written in angle brackets
+takes the mark. Two lines joined at one, by Backspace, Delete or a deleted selection, get the
+space as well (`n _b_`), the caret before it. Any other edit that would glue a letter to one —
+a letter pasted beside it, a deleted space, the mark put on part of a word — is refused, saying
+so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand inside a word. Emphasis pasted or dropped from
+a browser or another app comes in as `_b_` and `__d__`; the part of a word among it, which these
+cannot mark, as `*a*` or `**c**` (`<strong>A</strong>PI` is `**A**PI`). What you copy in the
+editor keeps its delimiters. A web address that ends `_b_` or `__d__` is written in angle brackets
 (`_see <https://example.com/a>_`), since the closing `_` would be read as part of it.
 
 **Insert → Table makes a table in place**: a header row (`Column 1` … `Column 3`, the first
