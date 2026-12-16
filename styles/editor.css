@@ -2596,6 +2596,8 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
     color: var(--vscode-descriptionForeground, GrayText);
     user-select: none;
 }
+/* Its headings and paragraphs too, where a user stylesheet gives them a colour of their own (`h2 { color }`); the marks in them are not named here. */
+.ProseMirror .mep-chg-removed :is(h1, h2, h3, h4, h5, h6, p, li, blockquote) { color: var(--vscode-descriptionForeground, GrayText); }
 .ProseMirror .mep-chg-removed > .mep-raw-rail {
     float: right;
     margin: 3px 0 0 12px;

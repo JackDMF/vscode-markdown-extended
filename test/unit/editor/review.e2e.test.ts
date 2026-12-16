@@ -342,6 +342,31 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual(drawn.removedEm, drawn.liveEm);
     });
 
+    test('removed headings, paragraphs, list items and quotes are muted where a user stylesheet colours them; the marks in them keep their colours', async function () {
+        this.timeout(30000);
+        await open(this);
+        await page.addStyleTag({ content: 'h2, p, li, blockquote { color: rgb(200, 0, 0); } :is(h2, p) > em { color: rgb(10, 120, 60); }' });
+        const kept = '# Notes\n\nFirst words stay.\n\n## Kept\n';
+        await show(kept, undefined, 'First words');
+        await review(`${kept}\n## Gone _with_ it\n\nOld _words_ go.\n\n- An item\n\n> A quote\n`);
+        const colours = await page.evaluate(() => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--vscode-descriptionForeground, GrayText)';
+            document.querySelector('.ProseMirror')?.parentElement?.append(probe);
+            const muted = getComputedStyle(probe).color;
+            probe.remove();
+            const of = (selector: string) => Array.from(document.querySelectorAll(`.ProseMirror .mep-chg-removed ${selector}`), el => {
+                const colour = getComputedStyle(el).color;
+                return colour === muted ? 'muted' : colour;
+            });
+            return { h2: of('h2'), p: of('p'), li: of('li'), quote: of('blockquote'), em: of('em'), live: getComputedStyle(document.querySelector('.ProseMirror > h2') as Element).color };
+        });
+        assert.deepStrictEqual(colours, {
+            h2: ['muted'], p: ['muted', 'muted', 'muted'], li: ['muted'], quote: ['muted'],
+            em: ['rgb(10, 120, 60)', 'rgb(10, 120, 60)'], live: 'rgb(200, 0, 0)',
+        });
+    });
+
     test('removed words keep a space\'s room where the earlier text had a space: before punctuation none after, mid-sentence on both sides, at a start none before', async function () {
         this.timeout(30000);
         await open(this);
