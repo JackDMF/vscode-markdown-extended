@@ -28,17 +28,21 @@ const BASE = [
     '!!! note "To think about"',
     '    Check ==the plan== against the weather: **what fits this week?** ~~Which beds need rest?~~ _How much water is left?_ __Who helps on Saturday?__ ==Fresh herbs== make every meal better.',
     '',
+    '## Work left for autumn',
+    '',
 ].join('\n');
 
 /**
- * Seven changes, as the mock-ups' (`mockups-find-diff`): words added, words
+ * Eight changes, seven as the mock-ups' (`mockups-find-diff`): words added, words
  * removed and `*` → `_` in the paragraph; a paragraph removed, one added; in
- * the note a change to `*` and a word added in `__`.
+ * the note a change to `*` and a word added in `__`; last a heading removed,
+ * which a user stylesheet colours.
  */
 const CURRENT = BASE
     .replace('After the frost we _sow the seeds_ in rows and start *planting*', 'After the frost at the start of March we _sow the seeds_ and start _planting_')
     .replace('_A paragraph about watering_ that is no longer needed.', 'Mulch keeps the ground moist through the summer.')
-    .replace('_How much water is left?_ __Who helps', '*How much water is left?* __Who else helps');
+    .replace('_How much water is left?_ __Who helps', '*How much water is left?* __Who else helps')
+    .replace('## Work left for autumn\n', '');
 
 const slug = (theme: Theme) => theme.name.toLowerCase().replace('+', ' plus').replace(/[^a-z0-9]+/g, '-');
 
@@ -244,7 +248,8 @@ suite('Editor review: themes, widths and contrast (e2e)', () => {
                 take('line: formatting changed', await seen(page, '.ProseMirror .mep-chg-fmt', 'textDecorationColor'), 3);
                 take('text: removed words', await seen(page, '.ProseMirror .mep-chg-del', 'color'), 4.5);
                 take('bracket: removed words', await seen(page, '.ProseMirror .mep-chg-del', 'borderTopColor', '::before'), 3);
-                take('text: removed paragraph', await seen(page, '.ProseMirror .mep-chg-removed', 'color'), 4.5);
+                take('text: removed paragraph', await seen(page, '.ProseMirror .mep-chg-removed p', 'color'), 4.5);
+                take('text: removed heading', await seen(page, '.ProseMirror .mep-chg-removed h2', 'color'), 4.5);
                 take('text: removed paragraph, its highlight', await seen(page, '.ProseMirror .mep-chg-removed :is(i, em, b, strong, s, mark)', 'color'), 4.5);
                 take('chip: removed, text', await seen(page, '.ProseMirror .mep-chg-chip', 'color'), 4.5);
                 take('chip: removed, edge', await seen(page, '.ProseMirror .mep-chg-chip', 'borderTopColor'), 3);

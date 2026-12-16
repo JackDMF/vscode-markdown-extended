@@ -21,7 +21,7 @@ import { LinksAndImages } from './linksImages';
 import { fragmentHeading, fragmentLine, headingAnchors, resolveLinkTarget } from './links';
 import { minimalReplacement } from '../minimalEdit';
 import { InsertionVerdict, judgeInsertion, textWithout } from './insertCheck';
-import { VISUAL_EDITOR_VIEW_TYPE } from './viewType';
+import { VISUAL_EDITOR_VIEW_TYPE, visualEditorColumns } from './viewType';
 import { inPlaceEnv } from '../footnoteEngine';
 import { ReadOnly } from '../readOnly';
 import { READ_ONLY_SETTINGS, readOnlyOf, readOnlyOfScheme, workingFileOf } from './readOnly';
@@ -176,6 +176,29 @@ interface PendingInsert {
 }
 
 /**
+ * What a text diff's button asks of the Visual Editor over its right side
+ * (1B, `review.ts`): show the changes against `baseText`, called `label` — or
+ * say that the earlier version could not be read.
+ */
+export type ReviewRequest = { baseText: string; label: string } | { failed: 'unreadable' };
+
+/**
+ * The context key of the step keys and the palette's entries (`package.json`):
+ * the active Visual Editor shows changes. Meant only beside
+ * `activeCustomEditorId`: it keeps its value while no Visual Editor is active.
+ */
+export const REVIEW_CONTEXT = 'markdownExtended.visualEditor.reviewing';
+/** The value VS Code was last given for it: one key for every session, set only when it changes. */
+let reviewContext = false;
+/** The session the key speaks of: the one whose panel was active last, of all files. */
+let contextSession: VisualEditorSession | undefined;
+
+/** From here on the key speaks of `session`; `undefined`: of none. */
+function setContextSession(session: VisualEditorSession | undefined): void {
+    contextSession = session;
+}
+
+/**
  * The open sessions by document uri, so a link followed from one page can land
  * in another. VS Code gives a custom text editor as many panels over one file
  * as are asked for — a split, the open file as a diff's side — each with a
@@ -185,6 +208,8 @@ interface PendingInsert {
 const sessions = new Map<string, VisualEditorSession[]>();
 /** A reveal for a document whose page is opening: taken by its session when it is made. */
 const pendingReveals = new Map<string, Reveal>();
+/** A review for a document whose page is opening, the same way. */
+const pendingReviews = new Map<string, ReviewRequest>();
 
 /**
  * The session a request by uri goes to (a reveal, Sort Footnotes,
@@ -193,6 +218,12 @@ const pendingReveals = new Map<string, Reveal>();
  */
 function sessionFor(uri: vscode.Uri): VisualEditorSession | undefined {
     return sessions.get(uri.toString())?.[0];
+}
+
+/** The session over `uri` in the editor group `column`, else the one `sessionFor` names. */
+function sessionIn(uri: vscode.Uri, column: vscode.ViewColumn | undefined): VisualEditorSession | undefined {
+    const inColumn = column === undefined ? undefined : sessions.get(uri.toString())?.find(s => s.viewColumn === column);
+    return inColumn ?? sessionFor(uri);
 }
 
 /**
@@ -205,13 +236,33 @@ function sessionFor(uri: vscode.Uri): VisualEditorSession | undefined {
  * one active last.
  */
 export function revealInVisualEditor(uri: vscode.Uri, reveal: Reveal, column?: vscode.ViewColumn): void {
-    const inColumn = column === undefined ? undefined : sessions.get(uri.toString())?.find(s => s.viewColumn === column);
-    const session = inColumn ?? sessionFor(uri);
+    const session = sessionIn(uri, column);
     if (session) {
         session.reveal(reveal);
     } else {
         pendingReveals.set(uri.toString(), reveal);
     }
+}
+
+/** The editor group of the Visual Editor over `uri` that was active last; `undefined` when none is open over it. */
+export function lastActiveColumn(uri: vscode.Uri): vscode.ViewColumn | undefined {
+    return sessionFor(uri)?.viewColumn;
+}
+
+/** Show changes in the Visual Editor over `uri` in group `column`, as `revealInVisualEditor` brings a place into view there. */
+export function reviewInVisualEditor(uri: vscode.Uri, request: ReviewRequest, column?: vscode.ViewColumn): void {
+    const session = sessionIn(uri, column);
+    if (session) {
+        session.startReview(request);
+    } else {
+        pendingReviews.set(uri.toString(), request);
+    }
+}
+
+/** The session over `uri` whose page shows changes — the one active last, as every request by uri goes to; `undefined` when that one shows none. */
+export function reviewingSession(uri: vscode.Uri): VisualEditorSession | undefined {
+    const session = sessionFor(uri);
+    return session?.reviewing === true ? session : undefined;
 }
 
 /** The palette's "Sort Footnotes" for the Visual Editor over `uri`: its page sorts them (`sortFootnotes`). Whether one is open. */
@@ -387,6 +438,28 @@ export class VisualEditorSession implements vscode.Disposable {
      * of them is the page's, any other is another writer's (`HistoryCause.outside`).
      */
     private readonly ownChanges: string[] = [];
+    /**
+     * The review this editor shows or is to show (`startReview`), until the
+     * page leaves it: kept to be posted again to a page that lost it — loaded
+     * anew, or back from the error state — and parsed again when the engine
+     * changes, so both sides always come from one engine.
+     */
+    private review: ReviewRequest | undefined;
+    /** `review` has not been posted to the page as it is now: it goes behind the next document. */
+    private reviewDue = false;
+    /**
+     * The page shows the changes and is locked, by its own word
+     * (`reviewStarted` … `reviewEnded`): what it sends meanwhile writes nothing.
+     * Not from the moment the review is asked for: the page sends its last
+     * typing as it enters, and that is written.
+     */
+    private reviewShown = false;
+    /**
+     * The step keys are the page's: from the moment `review` is posted — a key
+     * pressed before `reviewStarted` came back steps behind it — until the
+     * page shows no changes.
+     */
+    private reviewKeys = false;
 
     constructor(
         private readonly document: vscode.TextDocument,
@@ -448,7 +521,10 @@ export class VisualEditorSession implements vscode.Disposable {
                     e.waitUntil(this.queue);
                 }
             }),
-            host.onDidChangeEngine(() => this.enqueue(() => this.post())),
+            host.onDidChangeEngine(() => this.enqueue(() => {
+                this.reviewDue = true;
+                return this.post();
+            })),
             vscode.workspace.onDidChangeConfiguration(e => {
                 if (READ_ONLY_SETTINGS.some(setting => e.affectsConfiguration(setting, this.document.uri))) {
                     this.readReadOnly(true);
@@ -461,6 +537,11 @@ export class VisualEditorSession implements vscode.Disposable {
         sessions.set(key, [...sessions.get(key) ?? [], this]);
         this.pendingReveal = pendingReveals.get(key);
         pendingReveals.delete(key);
+        const review = pendingReviews.get(key);
+        pendingReviews.delete(key);
+        if (review !== undefined) {
+            this.startReview(review);
+        }
     }
 
     /**
@@ -491,11 +572,100 @@ export class VisualEditorSession implements vscode.Disposable {
     }
 
     /**
+     * Show the page's changes against an earlier version (1B), or say that it
+     * could not be read: posted behind the page's document, at once where it
+     * has one. A second request replaces the first.
+     */
+    startReview(request: ReviewRequest): void {
+        this.enqueue(async () => {
+            this.review = request;
+            this.reviewDue = true;
+            if (this.postedVersion >= 0 && !this.broken) {
+                await this.postReview();
+            }
+        });
+    }
+
+    /** Leave the review as the page's **Hide changes** does; the page answers `reviewEnded`. */
+    endReview(): void {
+        this.enqueue(() => this.postQuietly({ type: 'reviewEnd' }));
+    }
+
+    /** Step to the next (`1`) or previous (`-1`) change. */
+    stepReview(direction: 1 | -1): void {
+        this.enqueue(() => this.postQuietly({ type: 'reviewStep', direction }));
+    }
+
+    /** Whether the page shows changes, or is about to. */
+    get reviewing(): boolean {
+        return this.reviewShown || this.review !== undefined;
+    }
+
+    /** Post the review that is due, the earlier version parsed as the document is; one that cannot be is said to the page, and over. */
+    private async postReview(): Promise<void> {
+        const review = this.review;
+        if (review === undefined || !this.reviewDue) {
+            return;
+        }
+        this.reviewDue = false;
+        if (!('failed' in review)) {
+            try {
+                const md = await this.host.engine();
+                const base = parsedDocumentToJSON(parseDocument(md, review.baseText, this.env(), inlineEngineDefinition(md)));
+                // Waited for: once the page shows "Change 1 of …", VS Code knows the keys are the page's.
+                await this.setReviewKeys(true);
+                await this.webview.postMessage({ type: 'review', base, label: review.label });
+                return;
+            } catch (error) {
+                this.host.log(`[INFO] Visual Editor: the changes of ${this.document.uri.toString()} are not shown: the earlier version could not be parsed: ${message(error)}`);
+            }
+        }
+        this.reviewOver();
+        await this.postQuietly({ type: 'reviewFailed', reason: 'unreadable' });
+    }
+
+    /** The page shows no changes any more: it writes again, and the context key says so. */
+    private reviewOver(): void {
+        this.review = undefined;
+        this.setReviewShown(false);
+    }
+
+    /** By the page's own word, or because it was lost: shown, the keys are the page's too (it may start behind an end it crossed). */
+    private setReviewShown(shown: boolean): void {
+        this.reviewShown = shown;
+        void this.setReviewKeys(shown);
+    }
+
+    private async setReviewKeys(on: boolean): Promise<void> {
+        this.reviewKeys = on;
+        if (contextSession === this) {
+            await this.tellReviewContext(on);
+        }
+    }
+
+    /** Never rejects: without the key the row's buttons still step. */
+    private async tellReviewContext(reviewing: boolean): Promise<void> {
+        if (reviewing === reviewContext) {
+            return;
+        }
+        reviewContext = reviewing;
+        try {
+            await this.execute('setContext', REVIEW_CONTEXT, reviewing);
+        } catch (error) {
+            this.host.log(`[WARN] Visual Editor: the context key ${REVIEW_CONTEXT} could not be set: ${message(error)}`);
+        }
+    }
+
+    /**
      * This editor's panel became the active editor: a request by uri for its
      * document comes here now, and after it loses the focus, until another
-     * Visual Editor over the file is active.
+     * Visual Editor over the file is active. The review's keys follow it.
      */
     activated(): void {
+        if (!this.disposed) {
+            setContextSession(this);
+            void this.tellReviewContext(this.reviewKeys);
+        }
         const key = this.document.uri.toString();
         const open = sessions.get(key);
         if (!this.disposed && open !== undefined && open[0] !== this) {
@@ -600,6 +770,10 @@ export class VisualEditorSession implements vscode.Disposable {
 
     dispose(): void {
         this.disposed = true;
+        this.reviewOver();
+        if (contextSession === this) {
+            setContextSession(undefined);
+        }
         if (this.resyncTimer !== undefined) {
             clearTimeout(this.resyncTimer);
         }
@@ -635,7 +809,8 @@ export class VisualEditorSession implements vscode.Disposable {
 
     /** Every message from the page, handed to the session and to each controller that answers its own. */
     private received(msg: WebviewMessage): void {
-        if (this.readOnly !== undefined && this.answeredReadOnly(msg)) {
+        // Judged by what the page showed as it sent it, here and not in the queue: what came before `reviewStarted` is written.
+        if ((this.readOnly !== undefined || this.reviewShown) && this.answeredLocked(msg)) {
             return;
         }
         if (msg.type === 'applyCompletion' || msg.type === 'runAction' || msg.type === 'runLens' || msg.type === 'runHoverCommand') {
@@ -700,15 +875,30 @@ export class VisualEditorSession implements vscode.Disposable {
     }
 
     /**
-     * A request that would write, asked while the document is read-only: the
-     * page offers none of them then, so one that comes anyway — a page a
-     * moment behind the host's word — is answered with nothing, as a request
-     * with no result is, and nothing is written: no code action or quick fix,
-     * no completion, no include, no file linked or saved beside the
-     * document. True when it was answered here.
+     * A request that would write, asked while the page is locked — the
+     * document read-only (#190), or its changes shown (1B): the page offers
+     * none of them then, so one that comes anyway — a page a moment behind the
+     * host's word — is answered with nothing, as a request with no result is,
+     * and nothing is written: no code action or quick fix, no completion, no
+     * include, no file linked or saved beside the document. True when it was
+     * answered here.
+     *
+     * While changes are shown, also no command of another extension's lens or
+     * hover: nobody can tell one that writes the file from one that only goes
+     * somewhere. On a read-only document without them they run, as VS Code
+     * refuses what they would write. The page's own text — `edit`,
+     * `history` — is refused where it would be written (`applyEdit`,
+     * `runHistory`), which shows the page the document again.
      */
-    private answeredReadOnly(msg: WebviewMessage): boolean {
+    private answeredLocked(msg: WebviewMessage): boolean {
         switch (msg.type) {
+            case 'runLens':
+            case 'runHoverCommand':
+                if (!this.reviewShown) {
+                    return false;
+                }
+                this.host.log('[INFO] Visual Editor: another extension\'s command was not run: the changes are shown.');
+                return true;
             case 'actionsFor':
                 void this.postQuietly({ type: 'actions', requestId: msg.requestId, blockIndex: msg.blockIndex, items: [] });
                 return true;
@@ -730,7 +920,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 void this.postQuietly({ type: 'filesChosen', requestId: msg.requestId, files: [] });
                 return true;
             case 'runAction':
-                this.host.log('[INFO] Visual Editor: a code action was not run: the document is read-only.');
+                this.host.log('[INFO] Visual Editor: a code action was not run: the page is read-only.');
                 return true;
             default:
                 return false;
@@ -751,15 +941,18 @@ export class VisualEditorSession implements vscode.Disposable {
             this.readReadOnly(true);
             return;
         }
-        const open = vscode.window.tabGroups.all.find(group => group.tabs.some(tab => tab.input instanceof vscode.TabInputCustom
-            && tab.input.viewType === VISUAL_EDITOR_VIEW_TYPE && tab.input.uri.toString() === file.toString()));
-        const column = open?.viewColumn ?? this.host.viewColumn?.() ?? vscode.ViewColumn.Active;
+        const column = visualEditorColumns(file)[0] ?? this.host.viewColumn?.() ?? vscode.ViewColumn.Active;
         await this.execute('vscode.openWith', file, VISUAL_EDITOR_VIEW_TYPE, { viewColumn: column, preview: false });
     }
 
     private receive(msg: WebviewMessage): void {
+        // The page showed its changes as it sent this: read here, not in the queue (`received`).
+        const locked = this.reviewShown;
         switch (msg.type) {
             case 'ready':
+                // A page loaded anew shows no changes: they go behind its document again.
+                this.setReviewShown(false);
+                this.reviewDue = true;
                 // Read again for a page loaded anew: the file a version from git belongs to may be gone, or back.
                 this.readReadOnly(false);
                 this.enqueue(() => {
@@ -769,7 +962,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 });
                 break;
             case 'edit':
-                this.enqueue(() => this.applyEdit(msg.text, msg.baseVersion, msg.reparse === true, msg.insert, msg.baseSeq));
+                this.enqueue(() => this.applyEdit(msg.text, msg.baseVersion, msg.reparse === true, msg.insert, msg.baseSeq, locked));
                 if (msg.save) {
                     // After the edit, but outside the queue: the save runs the
                     // will-save listener, which waits on the queue, and a save
@@ -781,7 +974,7 @@ export class VisualEditorSession implements vscode.Disposable {
                 break;
             case 'history':
                 // Behind the edit the page flushed before it asked.
-                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text, msg.until, msg.baseSeq));
+                this.enqueue(() => this.runHistory(msg.kind, msg.steps, msg.baseVersion, msg.text, msg.until, msg.baseSeq, locked));
                 break;
             case 'render':
                 void this.render(msg.requestId, msg.src);
@@ -913,8 +1106,12 @@ export class VisualEditorSession implements vscode.Disposable {
                     this.host.log(`[WARN] Visual Editor: the export settings could not be shown: ${message(error)}`);
                 });
                 break;
+            case 'reviewStarted':
+                this.setReviewShown(true);
+                break;
             case 'reviewEnded':
-                // The review mode is entered only through the protocol so far (1B cut 2): the session keeps no review yet.
+                // Left — or never entered (`refused`), said on the page.
+                this.reviewOver();
                 break;
         }
     }
@@ -974,13 +1171,14 @@ export class VisualEditorSession implements vscode.Disposable {
                     return;
                 }
                 // A document VS Code cannot write takes no block, whatever the page shows; the caller says so (#190).
+                // Nor does one whose changes are shown, or about to be: the page is read-only then (1B).
                 await this.readOnlyRead;
                 // Closed during the wait, which the close ends.
                 if (this.disposed) {
                     resolve({ inserted: false, reason: 'closed' });
                     return;
                 }
-                if (this.readOnly !== undefined) {
+                if (this.readOnly !== undefined || this.reviewing) {
                     resolve({ inserted: false, reason: 'read-only' });
                     return;
                 }
@@ -1288,6 +1486,7 @@ export class VisualEditorSession implements vscode.Disposable {
         this.postedReadOnly = JSON.stringify(readOnly ?? null);
         // A link followed here before the page had the document lands now.
         await this.postReveal();
+        await this.postReview();
         this.lenses.schedule();
         this.language.documentPosted();
     }
@@ -1330,6 +1529,9 @@ export class VisualEditorSession implements vscode.Disposable {
 
     private fail(reason: string): void {
         this.broken = true;
+        // The page's error state drops its changes with its document: shown again once the document can be.
+        this.setReviewShown(false);
+        this.reviewDue = true;
         this.webviewText = undefined;
         this.setCaret(undefined);
         this.host.log(`[WARN] Visual Editor: ${this.document.uri.toString()} stays in the text editor: ${reason}`);
@@ -1349,8 +1551,11 @@ export class VisualEditorSession implements vscode.Disposable {
      * it is written the page is told (`insertBlockRefused`) and shown the
      * parse, which takes them out, and the extension hears `not-separate`. An
      * edit dropped for another writer's change is `changed`, blocks or not.
+     *
+     * `locked`: the page showed its changes as it sent the edit — it sends none
+     * then, so this is the second gate, as for a read-only document.
      */
-    private async applyEdit(text: string, baseVersion: number, reparse = false, insert?: InsertedBlocks, baseSeq?: number): Promise<void> {
+    private async applyEdit(text: string, baseVersion: number, reparse = false, insert?: InsertedBlocks, baseSeq?: number, locked = false): Promise<void> {
         this.lastEditLanded = false;
         if (this.broken || !this.holdsBase(baseVersion, baseSeq)) {
             // Broken: never write. Stale base: a newer document is on its way,
@@ -1363,8 +1568,8 @@ export class VisualEditorSession implements vscode.Disposable {
         }
         // What the page holds now, written or not (read-only, a refused insertion).
         this.pageSaid = text;
-        if (this.readOnly !== undefined) {
-            // VS Code cannot write it (#190): nothing is, and a page that holds another text is shown the document's.
+        if (this.readOnly !== undefined || locked) {
+            // VS Code cannot write it (#190), or the page showed its changes (1B): nothing is, and a page that holds another text is shown the document's.
             if (text !== this.webviewText || reparse) {
                 this.host.log(`[WARN] Visual Editor: an edit to the read-only ${this.document.uri.toString()} was not written.`);
                 await this.post();
@@ -1591,9 +1796,9 @@ export class VisualEditorSession implements vscode.Disposable {
      * text (else a newer document is on its way, and the step is dropped as a
      * stale edit is), and only while the page's panel is the active editor:
      * VS Code's commands act on the active one. A read-only document has no
-     * history to run.
+     * history to run, nor has a page that shows its changes (`locked`).
      */
-    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string, until?: string, baseSeq?: number): Promise<void> {
+    private async runHistory(kind: HistoryKind, steps: number, baseVersion: number, text?: string, until?: string, baseSeq?: number, locked = false): Promise<void> {
         // A press made before the answer to the one before it arrived (`pressBases`) is VS Code's step, never the page's own.
         const onShown = this.holdsBase(baseVersion, baseSeq) || (typeof text !== 'string' && this.pressBases.has(baseVersion));
         if (this.broken || !onShown || (kind !== 'undo' && kind !== 'redo')) {
@@ -1603,8 +1808,8 @@ export class VisualEditorSession implements vscode.Disposable {
             // The page shows that text now.
             this.pageSaid = text;
         }
-        if (this.readOnly !== undefined) {
-            // Nothing is undone in a read-only document. A page that took a step of its own back already is shown
+        if (this.readOnly !== undefined || locked) {
+            // Nothing is undone in a read-only document, nor while its changes are shown. A page that took a step of its own back already is shown
             // the text again, as a refused edit is.
             if (typeof text === 'string') {
                 await this.post();

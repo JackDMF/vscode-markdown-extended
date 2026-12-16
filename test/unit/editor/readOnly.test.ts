@@ -3,8 +3,10 @@ import * as childProcess from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as sinon from 'sinon';
 import * as vscode from 'vscode';
 import { buildEditorEngine } from '../../../src/editor/host/engineHost';
+import { editorPage, localResourceRoots } from '../../../src/editor/host/html';
 import { InsertBlockResult, VisualEditorApi } from '../../../src/editor/host/activeEditor';
 import { VISUAL_EDITOR_VIEW_TYPE } from '../../../src/editor/host/provider';
 import { readOnlyOf, workingFileOf } from '../../../src/editor/host/readOnly';
@@ -244,6 +246,56 @@ suite('Editor read-only: the rule and its words', () => {
         assert.strictEqual(workingFileOf(git)?.toString(), file.toString());
         assert.strictEqual(workingFileOf(file.with({ scheme: 'git', query: 'not json' }))?.toString(), file.toString());
         assert.strictEqual(workingFileOf(file), undefined);
+    });
+});
+
+suite('Editor read-only: a version from git looks as its file', () => {
+    const dir = path.join(os.tmpdir(), `mep-git-look-${process.pid}-${Date.now()}`);
+    const file = vscode.Uri.file(path.join(dir, 'notes', 'lesson.md'));
+    const version = file.with({ scheme: 'git', query: JSON.stringify({ path: file.fsPath, ref: 'HEAD' }) });
+    const asWebviewUri = (uri: vscode.Uri) => vscode.Uri.parse(`https://${uri.scheme}.webview.test${uri.path}`);
+
+    suiteSetup(() => {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'page.css'), '.mep-test-sheet { color: teal; }');
+    });
+    suiteTeardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+    teardown(() => sinon.restore());
+
+    test('a relative markdown.styles entry is the workspace folder\'s: the version is drawn with it, as the file is', () => {
+        const extension = vscode.extensions.getExtension(EXTENSION_ID);
+        assert.ok(extension);
+        const folder = { uri: vscode.Uri.file(dir), name: 'garden', index: 0 };
+        // As VS Code: a `git:` uri is in no workspace folder.
+        sinon.stub(vscode.workspace, 'getWorkspaceFolder').callsFake(uri => (uri.scheme === 'file' && uri.path.startsWith(folder.uri.path) ? folder : undefined));
+        const real = vscode.workspace.getConfiguration;
+        sinon.stub(vscode.workspace, 'getConfiguration').callsFake((section, scope) => (section === 'markdown' && (scope as vscode.Uri | undefined)?.toString() === folder.uri.toString()
+            ? { inspect: () => ({ key: 'styles', workspaceFolderValue: ['page.css'] }) } as unknown as vscode.WorkspaceConfiguration
+            : real.call(vscode.workspace, section, scope)));
+        const webview = { cspSource: 'https://webview.test', asWebviewUri } as unknown as vscode.Webview;
+        for (const uri of [file, version]) {
+            assert.ok(editorPage(webview, extension.extensionUri, uri).includes('<!-- page.css -->'), uri.scheme);
+        }
+    });
+
+    test('its images are those beside its file, from a folder the webview may read', async function () {
+        this.timeout(10000);
+        const extension = vscode.extensions.getExtension(EXTENSION_ID);
+        assert.ok(extension);
+        assert.ok(localResourceRoots(extension.extensionUri, version).map(r => r.toString()).includes(vscode.Uri.joinPath(file, '..').toString()));
+        const webview = new FakeWebview();
+        const engine = buildEditorEngine(EXTENSION_ID, () => undefined);
+        const changed = new vscode.EventEmitter<void>();
+        const document = { uri: version, languageId: 'markdown', version: 1, getText: () => SOURCE } as unknown as vscode.TextDocument;
+        const session = new VisualEditorSession(document, Object.assign(webview, { asWebviewUri }), { engine: () => engine, onDidChangeEngine: changed.event, log: () => undefined });
+        try {
+            webview.send({ type: 'resolveImages', requestId: 1, srcs: ['plan.png'] });
+            const answer = await until(() => webview.posted.find((m): m is Extract<HostMessage, { type: 'imagesResolved' }> => m.type === 'imagesResolved'), 3000);
+            assert.deepStrictEqual(answer?.sources, { 'plan.png': asWebviewUri(vscode.Uri.joinPath(file, '..', 'plan.png')).toString() });
+        } finally {
+            session.dispose();
+            changed.dispose();
+        }
     });
 });
 

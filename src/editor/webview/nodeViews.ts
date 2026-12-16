@@ -55,6 +55,8 @@ export interface EditorPort {
      * what changes a block now is not the person's doing in the page.
      */
     takingHostDocument(): boolean;
+    /** Whether the page turns locked by itself — it begins to show changes (1B) — and draws its node views anew: the boxes are committed, a property being added is in no document. */
+    enteringReview?(): boolean;
     /**
      * An open source box closed unapplied because a document from the host
      * changed or removed its block (#23). The page says so once the document

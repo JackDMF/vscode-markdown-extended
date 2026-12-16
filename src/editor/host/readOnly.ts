@@ -89,6 +89,16 @@ export function workingFileOf(uri: vscode.Uri): vscode.Uri | undefined {
 }
 
 /**
+ * The uri whose place in the workspace `uri`'s styles and images are looked
+ * up from: the file a version from git belongs to — a `git:` uri is in no
+ * workspace folder for VS Code, and a path joined to it loses the ref its
+ * query holds —, else `uri` itself.
+ */
+export function placeOf(uri: vscode.Uri): vscode.Uri {
+    return workingFileOf(uri) ?? uri;
+}
+
+/**
  * The person's settings make `document` read-only, decided as VS Code's
  * `FilesConfigurationService` does: where `files.readonlyInclude` matches,
  * `files.readonlyExclude` alone decides — a file included and excluded is

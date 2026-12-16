@@ -5,6 +5,7 @@ import { message } from './errors';
 import { IMAGE_EXTENSIONS, displaySources, linkedFiles, savePastedImage, uriOf } from './images';
 import { SessionPort } from './lenses';
 import { FileLister, LinkChoiceController } from './linkChoices';
+import { placeOf } from './readOnly';
 
 /** What the links and images of a page need from the session around them. */
 export interface LinksAndImagesHost {
@@ -136,11 +137,14 @@ export class LinksAndImages {
      * naming a file, resolved against this document as a followed link is,
      * as a webview uri. Resolved on every request, against the document as it
      * is: a document that is renamed opens as a new editor, with its own session.
+     * A version from git shows the images as its file would (`placeOf`): those
+     * on disk now, not the commit's.
      */
     private async resolveImages(requestId: number, srcs: readonly string[]): Promise<void> {
         const asWebviewUri = this.host.asWebviewUri;
-        const folder = vscode.workspace.getWorkspaceFolder(this.document.uri)?.uri;
-        const sources = asWebviewUri ? displaySources(srcs, this.document.uri, folder, asWebviewUri) : {};
+        const place = placeOf(this.document.uri);
+        const folder = vscode.workspace.getWorkspaceFolder(place)?.uri;
+        const sources = asWebviewUri ? displaySources(srcs, place, folder, asWebviewUri) : {};
         await this.answer({ type: 'imagesResolved', requestId, sources });
     }
 }

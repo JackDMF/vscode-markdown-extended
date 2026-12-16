@@ -10,7 +10,7 @@
  * The page cannot type while it reviews (the lock), so documents are rare and
  * the changes are found again at once, in `apply`.
  *
- * No DOM here: the decorations, the bars and the keys are `review.ts`'s.
+ * No DOM here: the decorations, the bars and the hovers are `review.ts`'s.
  */
 
 import type { Node } from 'prosemirror-model';

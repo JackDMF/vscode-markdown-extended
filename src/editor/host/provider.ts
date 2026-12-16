@@ -4,6 +4,7 @@ import { ActiveVisualEditorTracker, TrackedEditor, TrackedPanel } from './active
 import { EditorEngineHost } from './engineHost';
 import { editorPage, localResourceRoots } from './html';
 import { collectIncludeProviders } from './includes';
+import { CommandHideChanges, CommandShowChanges, CommandStepChange } from './review';
 import { VisualEditorSession, sortFootnotesIn } from './session';
 
 import { VISUAL_EDITOR_VIEW_TYPE } from './viewType';
@@ -159,5 +160,9 @@ export function registerVisualEditor(
         }),
         new CommandOpenVisualEditor(),
         new CommandSortFootnotes(tracker),
+        new CommandShowChanges(),
+        new CommandHideChanges(tracker),
+        new CommandStepChange(tracker, 1),
+        new CommandStepChange(tracker, -1),
     );
 }

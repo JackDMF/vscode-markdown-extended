@@ -508,6 +508,45 @@ find field as from VS Code's find widget; `Ctrl+Z` there undoes only the field.
 
 There is no replace yet: replace in a text editor of the file.
 
+### Showing changes
+
+A text diff of a Markdown file — from Source Control, the Timeline, **Compare with Saved** or
+**Compare with Selected** — has a button in its title bar, **Show Changes in Visual Editor**
+(also in the command palette). The Visual Editor over the diff's right side comes to the front with
+the changes against the left side marked in your own layout: the one already open on the file,
+in whichever group, else a new tab beside the diff's, which stays open.
+
+- **Words added** are underlined; **words removed** stand where they were, muted, in a thin
+  bracket. **The same words formatted otherwise** — `*` for `_` too — have a dotted underline.
+- **A removed block** is shown whole, muted, marked `removed`. A bar at the text's left edge
+  stands beside every block that changed, in VS Code's colours for added, changed and removed.
+- Hovering a mark or a bar says what it is: *Formatting changed — was Italic (\*), now Emphasis
+  (\_)*, *Link target changed — was a.md, now b.md*.
+
+| Keys | Does |
+| ---- | ---- |
+| `Alt+F5` / `Shift+Alt+F5`, or ↓ / ↑ in the row | Next / previous change, round the end — VS Code's keys in its diff editor |
+| **Hide changes** in the row | Leaves; the caret goes to the change you were at. `Esc` does not leave |
+
+The palette has **Hide Changes**, **Next Change** and **Previous Change in Visual Editor** while
+changes are shown. The editor is read-only until you hide them — typing says so, find, copy and
+export work, and none of the marks is ever copied, exported or written. Other extensions' lens
+and hover commands do not run meanwhile. The earlier version is the one the diff had when you
+pressed the button; when the file changes meanwhile, in the diff's right side say, the marks
+follow.
+
+Not marked:
+
+- Spaces, blank lines and where lines break. Where nothing else differs the row says *No visible
+  changes*; the text diff shows them.
+- What changed *inside* a source block, a code block or the front matter, or in a table that
+  gained or lost rows or columns: the block is framed as changed, the text diff shows the lines.
+- A moved paragraph as a move: it is removed in one place and added in the other.
+- An included snippet that changed: both sides show it as it is now.
+
+A merge editor, the multi-file diff (**Open Changes** of a whole commit) and the first commit of
+a file, which has no version before it, have no such button.
+
 ### Every object carries its verbs
 
 A note, a link, an image, a source block, an included snippet: each is an *object*, and

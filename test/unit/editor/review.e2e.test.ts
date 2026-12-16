@@ -168,6 +168,11 @@ suite('Editor review: the page (e2e)', () => {
             noteCut: note !== null && (note as HTMLElement).scrollWidth > (note as HTMLElement).clientWidth + 1,
         };
     });
+    /** The host's step, as the keys and the palette send it. */
+    const step = async (direction: 1 | -1) => {
+        await (editor as EditorPage).send({ type: 'reviewStep', direction });
+        await delay(150);
+    };
     const press = async (id: string) => {
         await page.click(`[data-lock-action="${id}"]`);
         await delay(150);
@@ -337,6 +342,31 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual(drawn.removedEm, drawn.liveEm);
     });
 
+    test('removed headings, paragraphs, list items and quotes are muted where a user stylesheet colours them; the marks in them keep their colours', async function () {
+        this.timeout(30000);
+        await open(this);
+        await page.addStyleTag({ content: 'h2, p, li, blockquote { color: rgb(200, 0, 0); } :is(h2, p) > em { color: rgb(10, 120, 60); }' });
+        const kept = '# Notes\n\nFirst words stay.\n\n## Kept\n';
+        await show(kept, undefined, 'First words');
+        await review(`${kept}\n## Gone _with_ it\n\nOld _words_ go.\n\n- An item\n\n> A quote\n`);
+        const colours = await page.evaluate(() => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--vscode-descriptionForeground, GrayText)';
+            document.querySelector('.ProseMirror')?.parentElement?.append(probe);
+            const muted = getComputedStyle(probe).color;
+            probe.remove();
+            const of = (selector: string) => Array.from(document.querySelectorAll(`.ProseMirror .mep-chg-removed ${selector}`), el => {
+                const colour = getComputedStyle(el).color;
+                return colour === muted ? 'muted' : colour;
+            });
+            return { h2: of('h2'), p: of('p'), li: of('li'), quote: of('blockquote'), em: of('em'), live: getComputedStyle(document.querySelector('.ProseMirror > h2') as Element).color };
+        });
+        assert.deepStrictEqual(colours, {
+            h2: ['muted'], p: ['muted', 'muted', 'muted'], li: ['muted'], quote: ['muted'],
+            em: ['rgb(10, 120, 60)', 'rgb(10, 120, 60)'], live: 'rgb(200, 0, 0)',
+        });
+    });
+
     test('removed words keep a space\'s room where the earlier text had a space: before punctuation none after, mid-sentence on both sides, at a start none before', async function () {
         this.timeout(30000);
         await open(this);
@@ -378,7 +408,7 @@ suite('Editor review: the page (e2e)', () => {
         assert.deepStrictEqual(gaps, ['space [on the left side] none', 'space [in rows] space', 'space [plain] space', 'edge [Now] space']);
     });
 
-    test('↑ ↓, Alt+F5 and Shift+Alt+F5 step round, the caret where it was, each step said; focus stays on ↓; the host\'s reviewStep steps', async function () {
+    test('↑ ↓ and the host\'s reviewStep step round, the caret where it was, each step said; focus stays on ↓; Alt+F5 is left to VS Code', async function () {
         this.timeout(30000);
         await reviewing(this);
         assert.deepStrictEqual((await row()).actions, ['[Previous Change]', '[Next Change]', 'Hide changes']);
@@ -390,14 +420,23 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual(await live(), `Change 2 of 7: ${FORMATTING}`);
         assert.strictEqual(await caret(), before, 'the caret does not move');
         await clickText(page, 'The shed', 2);
-        await key('F5', 'Alt');
+        await step(1);
         assert.strictEqual((await row()).note, 'Change 3 of 7');
-        await key('F5', 'Shift', 'Alt');
-        await key('F5', 'Shift', 'Alt');
-        await key('F5', 'Shift', 'Alt');
+        await step(-1);
+        await step(-1);
+        await step(-1);
         assert.strictEqual((await row()).note, 'Change 7 of 7', 'round from the first to the last');
-        await key('F5', 'Alt');
+        await step(1);
         assert.strictEqual((await row()).note, 'Change 1 of 7', 'and from the last to the first');
+        // The keys are the extension's keybindings: VS Code gets them from the page only where the page let them pass, and answers with `reviewStep`.
+        await page.evaluate(() => {
+            (window as unknown as { f5: boolean[] }).f5 = [];
+            window.addEventListener('keydown', e => e.key === 'F5' && (window as unknown as { f5: boolean[] }).f5.push(e.defaultPrevented));
+        });
+        await key('F5', 'Alt');
+        await key('F5', 'Shift', 'Alt');
+        assert.deepStrictEqual(await page.evaluate(() => (window as unknown as { f5: boolean[] }).f5), [false, false], 'both reach VS Code');
+        assert.strictEqual((await row()).note, 'Change 1 of 7', 'and the page does not step on its own');
         assert.strictEqual(await caret(), before);
         // The keyboard on ↓: Enter and Space step, and the focus stays there.
         await page.focus('[data-lock-action="next-change"]');
@@ -406,11 +445,97 @@ suite('Editor review: the page (e2e)', () => {
         await key('Enter');
         assert.strictEqual((await row()).note, 'Change 4 of 7');
         assert.strictEqual(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.lockAction), 'next-change');
-        await (editor as EditorPage).send({ type: 'reviewStep', direction: -1 });
-        await delay(150);
+        await step(-1);
         assert.strictEqual((await row()).note, 'Change 3 of 7');
         await settle();
         assert.deepStrictEqual(await edits(), []);
+    });
+
+    test('typing still in its delay as the changes are asked for goes to the host first, then reviewStarted; each review is answered', async function () {
+        this.timeout(30000);
+        await open(this);
+        await show();
+        await clickText(page, 'The shed', 2);
+        await page.keyboard.type('XY');
+        await review();
+        const order = (await posted()).map(m => m.type).filter(t => t === 'edit' || t.startsWith('review'));
+        assert.deepStrictEqual(order, ['edit', 'reviewStarted']);
+        assert.ok((await edits())[0].text.includes('ThXYe shed'), (await edits())[0].text);
+        await review();
+        assert.strictEqual((await ofType('reviewStarted')).length, 2);
+    });
+
+    for (const stage of ['name', 'value'] as const) {
+        test(`a property being added as the changes are asked for (its ${stage} typed): on the clipboard and said in view, nothing written`, async function () {
+            this.timeout(30000);
+            await open(this);
+            // The one change far below: entering scrolls to it, away from the properties.
+            const filler = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}.`).join('\n\n');
+            const front = `---\ntitle: Garden\n---\n\n# Garden notes\n\n${filler}\n\n`;
+            await show(`${front}The new end.\n`);
+            await page.click('.mep-properties .mep-props-toggle');
+            await page.click('.mep-properties .mep-prop-add-button');
+            await page.waitForSelector('[data-slot="add:name"]', { visible: true });
+            await page.keyboard.type('speaker');
+            if (stage === 'value') {
+                await page.keyboard.press('Enter');
+                await page.keyboard.type('Ann Lee');
+            }
+            await review(`${front}The old end.\n`);
+            assert.strictEqual((await row()).note, 'Change 1 of 1', 'the changes are shown all the same');
+            assert.deepStrictEqual((await ofType('copyText')).map(m => m.text), [stage === 'name' ? 'speaker: ' : 'speaker: Ann Lee']);
+            assert.deepStrictEqual(await hint(), { text: 'Not applied — the changes are shown now. Your text is on the clipboard.', shown: true, tone: 'refusal' });
+            const box = await page.$eval('.mep-hint', el => {
+                const r = el.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom, height: window.innerHeight };
+            });
+            assert.ok(box.top >= 0 && box.bottom <= box.height, `in view: ${JSON.stringify(box)}`);
+            assert.ok(await page.evaluate(() => window.scrollY > 200), 'scrolled to the change');
+            assert.deepStrictEqual(await edits(), []);
+        });
+    }
+
+    test('a properties field typed in, and a new property without typing, as the changes are asked for: the typing written, the clipboard and the hint left alone', async function () {
+        this.timeout(30000);
+        await open(this);
+        const text = '---\ntitle: Garden\n---\n\n# Garden notes\n\nThe new end.\n';
+        await show(text);
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.click('.mep-prop-row[data-key="title"] input.mep-prop-input');
+        await page.keyboard.press('End');
+        await page.keyboard.type(' typed');
+        await review(text.replace('new', 'old'));
+        assert.ok((await edits())[0]?.text.includes('title: Garden typed'), JSON.stringify(await edits()));
+        assert.deepStrictEqual(await ofType('copyText'), []);
+        await press('hide-changes');
+        if (await page.$('.mep-prop-add-button') === null) {
+            await page.click('.mep-properties .mep-props-toggle');
+        }
+        await page.click('.mep-properties .mep-prop-add-button');
+        await hideHint();
+        await review(text.replace('new', 'old'));
+        assert.deepStrictEqual(await ofType('copyText'), []);
+        assert.strictEqual((await hint()).shown, false, (await hint()).text);
+    });
+
+    test('another extension\'s lens is refused while the changes are shown, its refusal under the lens; run again after Hide', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await (editor as EditorPage).send({ type: 'lenses', version, blocks: 8, rows: [{ blockIndex: 6, items: [{ id: '1.0', title: 'Approve' }] }] });
+        await page.waitForSelector('.mep-lens');
+        await page.click('.mep-lens');
+        await delay(120);
+        assert.deepStrictEqual(await hint(), { text: REVIEW_REFUSAL, shown: true, tone: 'refusal' });
+        const [lens, said] = await Promise.all(['.mep-lens', '.mep-hint'].map(at => page.$eval(at, el => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom };
+        })));
+        assert.ok(Math.min(Math.abs(said.top - lens.bottom), Math.abs(lens.top - said.bottom)) < 40, `at the lens: ${JSON.stringify({ lens, said })}`);
+        assert.deepStrictEqual(await ofType('runLens'), []);
+        await press('hide-changes');
+        await page.click('.mep-lens');
+        await delay(120);
+        assert.deepStrictEqual((await ofType('runLens')).map(m => m.id), ['1.0']);
     });
 
     test('Esc does not leave; the find bar\'s Esc closes the bar and the changes stay', async function () {
@@ -587,10 +712,24 @@ suite('Editor review: the page (e2e)', () => {
         await delay(150);
         assert.strictEqual((await row()).note, null, 'normal mode');
         assert.strictEqual((await hint()).text, REVIEW_UNREADABLE);
-        assert.deepStrictEqual(await ofType('reviewEnded'), [], 'the host let it go already');
+        // Behind its `reviewStarted`, which may reach the host after it let the review go: without this one the host would write no typing.
+        assert.deepStrictEqual((await posted()).map(m => m.type).filter(t => t.startsWith('review')), ['reviewStarted', 'reviewEnded']);
         await page.keyboard.type('Q');
         await settle();
         assert.strictEqual((await edits()).length, 1, 'editable again');
+    });
+
+    test('leaving that fails half-way still tells the host', async function () {
+        this.timeout(30000);
+        await reviewing(this);
+        await page.evaluate(() => {
+            (document.querySelector('.ProseMirror') as HTMLElement).focus = () => {
+                throw new Error('no focus');
+            };
+        });
+        await (editor as EditorPage).send({ type: 'reviewEnd' }).catch(() => undefined);
+        await delay(150);
+        assert.strictEqual((await ofType('reviewEnded')).length, 1);
     });
 
     test('a document from outside while the changes are shown: the count follows, the current change kept', async function () {
@@ -713,7 +852,7 @@ suite('Editor review: the page (e2e)', () => {
             const out: number[] = [];
             for (let i = 0; i < 30; i++) {
                 const t = performance.now();
-                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', code: 'F5', altKey: true, bubbles: true, cancelable: true }));
+                window.dispatchEvent(new MessageEvent('message', { data: { type: 'reviewStep', direction: 1 } }));
                 out.push(performance.now() - t);
             }
             return out.sort((a, b) => a - b);

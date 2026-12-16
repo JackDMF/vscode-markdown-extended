@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { ContributesService } from '../../services/contributes/contributesService';
 import { BUILTIN_MARKDOWN_EXTENSION } from './engineHost';
+import { placeOf } from './readOnly';
 import { documentRoots } from './roots';
 
 function escapeAttribute(value: string): string {
@@ -29,7 +30,8 @@ function fontVariables(): string {
  * editor's stylesheet and the codicon font under `dist/codicons`), the built-in Markdown extension (the preview's
  * stylesheets), the workspace folders and the document's own folder — for the
  * images the document shows, whose `src` the page loads through
- * `asWebviewUri` (`host/images.ts`), a document outside any workspace included.
+ * `asWebviewUri` (`host/images.ts`), a document outside any workspace included;
+ * of a version from git, its file's folder (`placeOf`).
  */
 export function localResourceRoots(extensionUri: vscode.Uri, documentUri?: vscode.Uri): vscode.Uri[] {
     const roots = [extensionUri];
@@ -38,7 +40,7 @@ export function localResourceRoots(extensionUri: vscode.Uri, documentUri?: vscod
         roots.push(builtin.extensionUri);
     }
     // The same folders an export embeds a document's files from (`documentRoots`).
-    return [...roots, ...documentRoots(documentUri)];
+    return [...roots, ...documentRoots(documentUri && placeOf(documentUri))];
 }
 
 /**
@@ -48,7 +50,8 @@ export function localResourceRoots(extensionUri: vscode.Uri, documentUri?: vscod
  * it looks in the preview: the built-in `markdown.css` and `highlight.css`,
  * then every extension's `markdown.previewStyles` (official, then third-party —
  * Req Explorer's `req-status.css` and this extension's own arrive here), then
- * the person's `markdown.styles`, and last the editor's own chrome, which
+ * the person's `markdown.styles` (of a version from git, its file's: a
+ * relative entry is the workspace folder's), and last the editor's own chrome, which
  * styles only what the preview does not have.
  *
  * `<body>` carries `markdown-body vscode-body` and nothing else: VS Code adds
@@ -74,7 +77,7 @@ export function editorPage(webview: vscode.Webview, extensionUri: vscode.Uri, do
             link(vscode.Uri.joinPath(builtin.extensionUri, 'media', 'highlight.css'))].join('\n')
         : '';
     const contributed = ContributesService.instance.styles.contributed();
-    const userStyles = ContributesService.instance.styles.user(documentUri);
+    const userStyles = ContributesService.instance.styles.user(placeOf(documentUri));
     // The codicon font, copied beside the script by the build (esbuild.js): `$(icon)` in a lens or code-action title.
     const codicons = link(vscode.Uri.joinPath(extensionUri, 'dist', 'codicons', 'codicon.css'));
     const editorStyle = link(vscode.Uri.joinPath(extensionUri, 'styles', 'editor.css'));

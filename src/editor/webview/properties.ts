@@ -239,9 +239,10 @@ export class PropertiesView implements NodeView, SourceEditor {
         // The front matter removed by a document from the host under the open box: what was typed is kept (#23).
         if (this.area !== null && this.port.takingHostDocument()) {
             this.closeForChangeOutside(false);
-        } else if (this.port.takingHostDocument()) {
+        } else if (this.port.takingHostDocument() || this.port.enteringReview?.() === true) {
             // A field's typing not yet in the document, the panel drawn away under it — the page locked by the host's
-            // document (`lockToggled`), the front matter replaced: on the clipboard and said, never dropped (#209, D1).
+            // document (`lockToggled`) or to show changes, the front matter replaced: on the clipboard and said, never
+            // dropped (#209, D1).
             this.typingDrawnAway();
         }
         this.untrackArea?.();

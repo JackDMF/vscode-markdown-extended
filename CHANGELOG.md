@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- See what changed in your own layout: a text diff of a Markdown file (Source Control, Timeline, Compare with Saved) has a new title bar button, "Show Changes in Visual Editor". The Visual Editor — the one already open on the file, else a new tab beside the diff — underlines added words, shows removed words muted in a bracket and removed paragraphs whole, and gives a dotted underline to words whose formatting changed, `*` to `_` too. A bar at the text's left edge marks every changed block; hovering says what changed. Changes of spaces and line breaks alone are not marked.
+- Step through the changes with Alt+F5 and Shift+Alt+F5 (VS Code's diff keys) or ↑ ↓ in the formatting row. The editor is read-only while they are shown; "Hide changes" puts the caret at the current change so you edit there. Nothing of the marks is copied, exported or saved, and `visualEditor.insertBlock` answers `read-only` meanwhile.
 - Ctrl+Z (Cmd+Z) in the Visual Editor now takes back the latest change to the file, whoever made it — your typing, a Replace All, another extension, Claude Code — in the order it came. Ctrl+Shift+Z (Cmd+Shift+Z, Ctrl+Y on Windows) brings it back.
 - After Ctrl+Z or the redo key takes back or brings again a change made outside, the caret goes to the changed place nearest to it, scrolling only when that place is off screen, and a hint names the key that reverses it.
 - While you are in the Visual Editor, another writer changing the text on screen says so: `Changed outside the editor — Ctrl+Z undoes`. A replace you made yourself in the search view or a text editor beside says nothing when you come back.
@@ -15,6 +17,7 @@
 - Esc closes find with the caret at the end of the current hit, nothing selected, so you type on there. Opening it puts the selected word in the field, as VS Code's `editor.find.seedSearchStringFromSelection` says.
 - Find counts and reaches every hit, past 999 too, and VS Code's shortcuts such as Ctrl+P, F1 and Ctrl+Tab work from its field.
 - The properties panel already open when the document turns read-only in the Visual Editor now turns read-only too: its fields could still be typed in, though nothing was saved. An Edit source box with typed text open at that moment closes, its text on the clipboard with a hint.
+- A version from git in the Visual Editor is drawn with the workspace's own stylesheets (a relative path in `markdown.styles`) and shows the images beside its file — as they are on disk now; both were missing.
 - A read-only document changed outside the Visual Editor no longer says `Ctrl+Z undoes` (or `redoes`), nor moves the caret to the change: Ctrl+Z does nothing there.
 
 ## v4.17.0 — Read-Only Versions and Quieter Typing

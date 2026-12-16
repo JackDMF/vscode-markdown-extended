@@ -1373,6 +1373,10 @@ text the other — never a diff:
 | host → page | `diagnostics { version, items }` | Every diagnostic VS Code holds for the document, `{ range, severity, message, code?, source? }` each, in the text the host holds for the page |
 | host → page | `quickFixes { requestId, items }` | The quick fixes for a diagnostic's range, `CodeActionItem`s run with `runAction` |
 | host → page | `hoverResult { requestId, html, range? }` | The hover providers' Markdown, rendered by the host with only trusted command links kept (as `data-mep-command` ids), and its source range |
+| host → page | `review { base, label }` | Show the page's changes against `base`, the earlier version parsed as the document is; `label` names it (`Compared with …`). A second one replaces the base and starts at change 1 (below, *Showing changes*) |
+| host → page | `reviewFailed { reason }` | The earlier version could not be read or parsed (`unreadable`): the page stays as it is and says so |
+| host → page | `reviewEnd` | The palette's **Hide Changes**: leave as the page's own button does; always answered with `reviewEnded` |
+| host → page | `reviewStep { direction }` | Alt+F5, Shift+Alt+F5 and the palette: the next (`1`) or previous (`-1`) change |
 | page → host | `ready` | Loaded; send the document |
 | page → host | `edit { text, baseVersion, baseSeq, save?, reparse? }` | The whole text as the page would save it (250 ms after the last change); with `save`, the person pressed Ctrl+S and the host saves after applying it; with `reparse`, the host posts the document back after applying it, although it is the page's own text (the toolbar wrote syntax as source) |
 | page → host | `history { kind, steps, baseVersion, baseSeq, text? }` | Ctrl+Z or the redo key in the page. With `text`, the page took back (brought again) a step of its own, and the host runs VS Code's `undo` (`redo`) up to `steps` times until the document holds `text`; without, the step is VS Code's and the host runs it once (below, *One timeline*) |
@@ -1402,6 +1406,8 @@ text the other — never a diff:
 | page → host | `export { format }` | **Export** in the toolbar: `exportUri` in a format of the table (`formats.ts`), no format pick; the page commits its open boxes and flushes first, and the host starts it in its queue behind that edit, without waiting for it there, unless another export runs |
 | host → page | `exportDone { outcome }` | The answer to every `export`: `settled` (done, cancelled, failed) and `refused` (a format the export does not make; the page says so) offer Export again; `busy` (another runs) leaves the page showing that one |
 | page → host | `exportSettings` | **Export → Export settings…**: Settings filtered to `markdownExtended.export` |
+| page → host | `reviewStarted` | The page shows the changes of the last `review` and is locked, its last typing sent before: from here to `reviewEnded` the host writes nothing for it |
+| page → host | `reviewEnded { refused? }` | The page shows no changes any more; with `refused: 'source-open'` it did not start, because a source box holds text not applied |
 
 A raw block's source commit sends its `edit` with `reparse` too, at once (or inside the
 save's own edit when Ctrl+S commits it): what the source now says may no longer be a
@@ -3265,7 +3271,8 @@ and a file over Remote (SSH, WSL, a container) stay editable.
 - **Host.** A read-only session writes nothing: an `edit` is not applied (the page is shown
   the document again when its text differs), `insertBlock` is refused with `read-only`, and the
   page's write requests (code actions, quick fixes, completions, includes, files, images) get
-  empty answers; `runAction` is dropped. `openFile` opens the working file in the Visual Editor
+  empty answers; `runAction` is dropped (`answeredLocked`, which the review shares). Other
+  extensions' lens and hover commands run: VS Code refuses what they would write. `openFile` opens the working file in the Visual Editor
   — the group of a Visual Editor tab already showing it, else the version's own group — and
   leaves the version's tab open.
 - **Page** (`webview/readOnly.ts`). A `PageLock` — the note in full and short, the words said
@@ -3283,8 +3290,10 @@ and a file over Remote (SSH, WSL, a container) stay editable.
   source block's double click and the properties panel's YAML open nothing; its fields are
   read-only inputs, its add, remove and source buttons hidden (`.mep-read-only`). Ctrl/Cmd+S is
   left to VS Code.
-- **Reuse.** The diff's review mode (1B) is meant to be the same `PageLock` with its own words
-  and buttons; `PageLockAction.id` grows with it.
+- **Reuse.** The lock is a query over what holds it (`lockOf`): the document's `readOnly` and
+  the review mode's state (below, *Showing changes*). Over a read-only document the review's
+  note and buttons stand with the read-only refusal, and the read-only note comes back with
+  **Hide changes**.
 
 ### Finding text
 
@@ -3367,6 +3376,70 @@ content.
 - **Read-only.** Find changes no document, so it works unchanged under a `PageLock`.
 - **Later.** Replace (in the text editor, then in the page), whole word and regular
   expressions.
+
+### Showing changes (review mode)
+
+The button **Show Changes in Visual Editor** in the title bar of a Markdown text diff brings the
+Visual Editor over the diff's right side to the front with its changes against the left side
+marked (1B). The page is read-only until **Hide changes**.
+
+- **Why in the page, on the documents.** The host parses the left side once, with the
+  document's engine, and posts it (`review`); the page compares the two ProseMirror documents
+  (`changes.ts`, pure, own Myers in `sequenceDiff.ts`). Compared as source lines, a rewrap would
+  be a change and `*` → `_` two characters; on the documents soft breaks are spaces, blank
+  lines and wrap widths are attributes classed as *meta*, and a formatting change is the same
+  words with other marks. `ATTRIBUTE_CLASSES` names every attribute of the schema, and a test
+  fails on one it does not name.
+- **Comparing.** A node's children by their visible signature; siblings of one kind are paired
+  by how much of their text stayed, a paired paragraph compared word by word, then mark by mark
+  inside the words that stayed. A paragraph is shown as removed and added when less than half
+  of it stayed, it changed in three or more places and it lost words. Source blocks, code and
+  front matter are compared whole, tables cell by cell where their shape is the same.
+- **State** (`webview/reviewState.ts`, `reviewPlugin` before `findPlugin`). The base, the
+  changes and the current one are plugin state: a document from outside is compared with the
+  same base at once, and the reader stays at the change they were at (`mapAcross`). Marks are
+  decorations (`webview/review.ts`), what was removed a widget drawn by the page's own schema
+  (`removedDom.ts`), the bars a layer of the mount (`changeBars.ts`): the document, the
+  serializer, copy, find and export never see any of it.
+- **The lock** (`review.ts`, `lockOf`) is #190's `PageLock` with the note `Change 2 of 7`
+  (`2/7` below 600 px), ↑ ↓ and **Hide changes**; the transaction guard, the bars and the
+  properties are read-only through it. Entering commits an open box and flushes the typing
+  still in its delay; a source box holding text not applied refuses it.
+- **The way in** (`host/review.ts`). A title button is handed the right side's uri and nothing
+  of the left one, so the diff is read off its tab (`diffTabFor`, `TabInputTextDiff`). The left
+  side is read as a document, never through `workspace.fs`: the saved version of **Compare with
+  Saved** and an untitled file have no file system behind them. `vscode.openWith` finds an open
+  Visual Editor only in the group it is told, so the group is looked up (`reviewColumn`: the
+  one active last, else the diff's), and `preview: false` keeps the diff's tab. A page still
+  being made takes the review as it takes a link's reveal (`pendingReviews`).
+- **The session** posts the base behind the document, and again to a page that lost it — loaded
+  anew, back from the error state — or whose engine was rebuilt, so both sides always come from
+  one engine. `reviewFailed` where the left side cannot be read or parsed.
+- **The write gate.** What the page sends while it shows changes writes nothing: `edit` and
+  `history` are not applied, requests that would write are answered with nothing
+  (`answeredLocked`), `insertBlock` is refused with `read-only`. No command of another
+  extension's lens or hover runs either, since one that writes cannot be told from one that
+  only goes somewhere; the page says the lock's refusal under the lens. The gate stands from
+  `reviewStarted` to `reviewEnded`, judged as a message arrives, not when its turn in the queue
+  comes: the page sends its last typing as it enters, and a gate from the moment the review is
+  asked for would lose it. Another writer — the text diff's right side, another extension,
+  another Visual Editor of the file — is not held up; its change is a document like any other.
+- **Keys.** Alt+F5 and Shift+Alt+F5 are keybindings of the manifest, on the context key
+  `markdownExtended.visualEditor.reviewing` together with `activeCustomEditorId`: the key
+  follows the panel active last and keeps its value while none is. It is set before `review` is
+  posted, not with `reviewStarted`: a key pressed as the page first shows its changes would
+  still be VS Code's, and a step asked for early queues behind the review. `reviewEnded`
+  (refused too) and `reviewFailed` clear it. The page takes neither key —
+  VS Code hears a key from a webview only where the page did not prevent it — so they work from
+  the find field too. Esc does not leave.
+- **Limit.** The button hands over the right side's uri alone. With two text diffs of the same
+  right side in front of two groups (`HEAD` and a commit against the working file) and
+  `workbench.editor.alwaysShowEditorActions` on, the button of the group without the focus
+  shows the changes against the focused group's left side: which group it was pressed in is an
+  id no extension can match to a group. The note's hover names the side compared with.
+- **No button:** the merge editor and the multi-file diff (other tab inputs, outside
+  `isInDiffEditor`), and a file's first commit against its parent, a diff VS Code cannot open:
+  there is no version before it.
 
 ### Inserting blocks for another extension
 
