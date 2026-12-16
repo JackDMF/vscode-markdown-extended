@@ -7,7 +7,7 @@ export const WEBVIEW_DEFAULT_STYLES_ID = '_defaultStyles';
 
 /**
  * The stylesheet VS Code puts into every webview before the page's own, copied
- * from VS Code 1.145.0, `out/vs/workbench/contrib/webview/
+ * from VS Code 1.151.0, `out/vs/workbench/contrib/webview/
  * browser/pre/index.html`: the `defaultStyles` element, `id="_defaultStyles"`,
  * prepended to the document's `<head>` (`newDocument.head.prepend`), so it is
  * the head's first child. Its rules sit in `@layer vscode-default`, so any
@@ -122,9 +122,11 @@ export const WEBVIEW_DEFAULT_STYLES = `
     }
     ::highlight(find-highlight) {
         background-color: var(--vscode-editor-findMatchHighlightBackground);
+        color: var(--vscode-editor-findMatchHighlightForeground);
     }
     ::highlight(current-find-highlight) {
         background-color: var(--vscode-editor-findMatchBackground);
+        color: var(--vscode-editor-findMatchForeground);
     }
 }`;
 
