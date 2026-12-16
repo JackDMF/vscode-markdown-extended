@@ -440,6 +440,59 @@ suite('Editor review: the page (e2e)', () => {
         assert.strictEqual((await ofType('reviewStarted')).length, 2);
     });
 
+    for (const stage of ['name', 'value'] as const) {
+        test(`a property being added as the changes are asked for (its ${stage} typed): on the clipboard and said in view, nothing written`, async function () {
+            this.timeout(30000);
+            await open(this);
+            // The one change far below: entering scrolls to it, away from the properties.
+            const filler = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}.`).join('\n\n');
+            const front = `---\ntitle: Garden\n---\n\n# Garden notes\n\n${filler}\n\n`;
+            await show(`${front}The new end.\n`);
+            await page.click('.mep-properties .mep-props-toggle');
+            await page.click('.mep-properties .mep-prop-add-button');
+            await page.waitForSelector('[data-slot="add:name"]', { visible: true });
+            await page.keyboard.type('speaker');
+            if (stage === 'value') {
+                await page.keyboard.press('Enter');
+                await page.keyboard.type('Ann Lee');
+            }
+            await review(`${front}The old end.\n`);
+            assert.strictEqual((await row()).note, 'Change 1 of 1', 'the changes are shown all the same');
+            assert.deepStrictEqual((await ofType('copyText')).map(m => m.text), [stage === 'name' ? 'speaker: ' : 'speaker: Ann Lee']);
+            assert.deepStrictEqual(await hint(), { text: 'Not applied — the changes are shown now. Your text is on the clipboard.', shown: true, tone: 'refusal' });
+            const box = await page.$eval('.mep-hint', el => {
+                const r = el.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom, height: window.innerHeight };
+            });
+            assert.ok(box.top >= 0 && box.bottom <= box.height, `in view: ${JSON.stringify(box)}`);
+            assert.ok(await page.evaluate(() => window.scrollY > 200), 'scrolled to the change');
+            assert.deepStrictEqual(await edits(), []);
+        });
+    }
+
+    test('a properties field typed in, and a new property without typing, as the changes are asked for: the typing written, the clipboard and the hint left alone', async function () {
+        this.timeout(30000);
+        await open(this);
+        const text = '---\ntitle: Garden\n---\n\n# Garden notes\n\nThe new end.\n';
+        await show(text);
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.click('.mep-prop-row[data-key="title"] input.mep-prop-input');
+        await page.keyboard.press('End');
+        await page.keyboard.type(' typed');
+        await review(text.replace('new', 'old'));
+        assert.ok((await edits())[0]?.text.includes('title: Garden typed'), JSON.stringify(await edits()));
+        assert.deepStrictEqual(await ofType('copyText'), []);
+        await press('hide-changes');
+        if (await page.$('.mep-prop-add-button') === null) {
+            await page.click('.mep-properties .mep-props-toggle');
+        }
+        await page.click('.mep-properties .mep-prop-add-button');
+        await hideHint();
+        await review(text.replace('new', 'old'));
+        assert.deepStrictEqual(await ofType('copyText'), []);
+        assert.strictEqual((await hint()).shown, false, (await hint()).text);
+    });
+
     test('another extension\'s lens is refused while the changes are shown, its refusal under the lens; run again after Hide', async function () {
         this.timeout(30000);
         await reviewing(this);
