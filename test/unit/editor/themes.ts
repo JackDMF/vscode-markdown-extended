@@ -345,7 +345,8 @@ export async function applyTheme(page: puppeteer.Page, theme: Theme, settings: H
         document.body.classList.add(bodyClass);
         document.body.dataset.vscodeThemeId = id;
     }, themeCss(theme, settings), theme.bodyClass, theme.id);
-    // VS Code's webviews answer `prefers-color-scheme` by the theme's kind, not by the machine's
-    // setting: a stylesheet that follows it (Daniel's petrol one) shows its light face in Light Modern.
+    // VS Code's webviews answer `prefers-color-scheme` by the machine's setting, not by the theme's kind.
+    // Emulated here is a machine set as the theme is: a stylesheet that follows it (Daniel's petrol one)
+    // shows its light face in Light Modern. A theme chosen against the machine is not what these suites show.
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme.bodyClass === 'vscode-light' ? 'light' : 'dark' }]);
 }
