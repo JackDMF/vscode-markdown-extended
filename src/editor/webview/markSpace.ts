@@ -38,7 +38,9 @@
  * none is forgotten. The filter lets an edit through where its document stands
  * with the owed spaces in (`owes`), what is written has them already
  * (`settled`), and they go into the page as soon as no composition runs and
- * the page is not locked.
+ * the page is not locked: at the latest before the next key acts, or text
+ * comes in without one, so that however fast it follows, the composed text is
+ * still the last change and the space pending beside it, in its step.
  */
 import { Mark, Node } from 'prosemirror-model';
 import { undoDepth } from 'prosemirror-history';
@@ -417,9 +419,18 @@ function stands(tr: Transaction, state: EditorState): boolean {
     return noteRefusal(tr) === null || owingAfter(tr, (key.getState(state) ?? NOTHING).owed).stands;
 }
 
-/** `text` typed at the selection: the pending space passed, or one put in. Whether it was handled here. */
+/**
+ * `text` typed at the selection: the pending space passed, or one put in. An
+ * owed one goes in first, and the text then is typed here whatever it is:
+ * where the caller would put it is a place in the document before. Whether it
+ * was handled here.
+ */
 function type(view: EditorView, text: string): boolean {
-    const tr = typedOverSpace(view.state, text) ?? typedWithSpace(view.state, text);
+    const owed = view.composing ? null : settling(view.state);
+    if (owed !== null) {
+        view.dispatch(owed);
+    }
+    const tr = typedOverSpace(view.state, text) ?? typedWithSpace(view.state, text) ?? (owed === null ? null : view.state.tr.insertText(text));
     if (tr === null) {
         return false;
     }
@@ -500,8 +511,12 @@ class Settling {
         return !this.view.composing && !this.locked() && (key.getState(this.view.state) ?? NOTHING).owed.length > 0;
     }
 
-    private now(): void {
+    now(): void {
+        clearTimeout(this.timer);
         this.timer = undefined;
+        if (!this.due()) {
+            return;
+        }
         if (this.view.hasFocus()) {
             // A click that ended the composition: ProseMirror reads where it put the caret before the space is drawn.
             this.view.dom.ownerDocument.dispatchEvent(new Event('selectionchange'));
@@ -568,6 +583,8 @@ export function markSpacePlugin(locked: () => boolean = () => false): Plugin {
                 keydown(view, event) {
                     if (!event.isComposing && event.keyCode !== 229) {
                         endLostComposition(view);
+                        // The key acts on the text with its space in; its timer may not have fired yet.
+                        settlings.get(view)?.now();
                     }
                     return false;
                 },

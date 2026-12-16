@@ -1803,8 +1803,9 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   stands with the owed spaces in (`owes`), and everything the page writes or compares has
   them (`settled`, `pageText` in `webview/main.ts`), so the file never holds the glued text.
   They go into the page right after the first moment no composition runs and the page is not
-  locked (`Settling`): after `compositionend`, after a key that is no input method's, after
-  the review or a read-only lock ends — in the composition's own history step while that is
+  locked (`Settling`): after `compositionend`, after the review or a read-only lock ends, and
+  always before the next key that is no input method's acts, or text comes in without one
+  (`type`), so typing faster than a timer finds the space in and pending — in the composition's own history step while that is
   the last change, else outside the history, so no undo takes a space alone.
 - **`webview/pastedEmphasis.ts`** — HTML from outside names no delimiter: `<em>` and
   `<strong>` are read as `_` and `__`, and the runs of a paste or a drop the parser does not

@@ -3,6 +3,7 @@ import { Node } from 'prosemirror-model';
 import { deleteSelection, joinBackward, joinForward, splitBlock } from 'prosemirror-commands';
 import { closeHistory, redo, undo } from 'prosemirror-history';
 import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
+import { EditorView } from 'prosemirror-view';
 import { parseDocument, serializeDocument } from '../../../src/editor';
 import { attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
 import { editorSchema as S } from '../../../src/editor/schema';
@@ -324,6 +325,22 @@ suite('Editor mark space: a composition right beside _x_ (#226)', () => {
         const away = caretAt(owing, owing.doc.content.size - 4);
         const [before, after] = around(away);
         assert.deepStrictEqual(around(settle(away)), [before, after]);
+    });
+
+    test('text that comes before the space is in, with no key to announce it: the space first, pending, and all of it one step', () => {
+        const state = at('Ein _check_ hier.\n', 'check');
+        const { head } = state.selection;
+        for (const [texts, shown] of [[['n', ' ', '('], ['Ein 한n (', 'check hier.']], [['n'], ['Ein 한n', ' check hier.']], [[' '], ['Ein 한 ', 'check hier.']]] as const) {
+            const view = { state: state.apply(compose(state, 1, head, head, '한')), composing: false, dispatch(tr: Transaction) { this.state = this.state.apply(tr); } };
+            for (const text of texts) {
+                if (!typedBesideMark.type(view as unknown as EditorView, text)) {
+                    view.dispatch(view.state.tr.insertText(text));
+                }
+            }
+            assert.deepStrictEqual(around(view.state), shown);
+            assert.ok(settled(view.state) === view.state, 'nothing is owed');
+            assert.strictEqual(write(run(view.state, undo).doc), 'Ein _check_ hier.\n');
+        }
     });
 
     test('one no space would help is refused as typed text is', () => {
