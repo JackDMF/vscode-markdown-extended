@@ -37,6 +37,18 @@ function posOf(doc: Node, needle: string, offset: number): number {
     return found;
 }
 
+/** The text of each link and where it leads. */
+function links(doc: Node): string[] {
+    const out: string[] = [];
+    doc.descendants(node => {
+        const link = node.marks.find(m => m.type.name === 'link');
+        if (link !== undefined) {
+            out.push(`${node.text ?? ''} -> ${String(link.attrs.href)}`);
+        }
+    });
+    return out;
+}
+
 /** `pieces` put in one after the other right after the first `after` in `source`, each taken: the state then. `null`: the character before the caret deleted. */
 function typed(source: string, after: string, pieces: Iterable<string | null>): EditorState {
     let state = stateOf(source);
@@ -139,5 +151,37 @@ suite('Editor addresses: those the file holds (#231)', () => {
         const tr = state.tr.addMark(from, from + 'https://x.de/a b'.length, state.schema.marks.mark.create());
         assert.strictEqual(noteRefusal(tr), null);
         assert.strictEqual(write(state.applyTransaction(tr).state.doc), 'Ein ==<https://x.de/a%20b>== hier.');
+    });
+
+    for (const [source, after, pieces, wanted, link] of [
+        ['Ein <https://x.de/a> hier.', 'x.de/a', 'b_c', 'Ein <https://x.de/ab_c> hier.', 'https://x.de/ab_c -> https://x.de/ab_c'],
+        ['Ein https://x.de/a hier.', 'x.de/a', 'b_c', 'Ein https://x.de/ab_c hier.', 'https://x.de/ab_c -> https://x.de/ab_c'],
+        ['Ein ==x <https://x.de/a>== hier.', 'x.de/a', 'b', 'Ein ==x <https://x.de/ab>== hier.', 'https://x.de/ab -> https://x.de/ab'],
+        // A full stop ends the sentence, until more of the address follows it.
+        ['Ein <https://x.de/a> hier.', 'x.de/a', '.', 'Ein <https://x.de/a>. hier.', 'https://x.de/a -> https://x.de/a'],
+        ['Ein <https://x.de/a> hier.', 'x.de/a', '.html', 'Ein <https://x.de/a.html> hier.', 'https://x.de/a.html -> https://x.de/a.html'],
+        ['Ein https://x.de/a hier.', 'x.de/a', ' b', 'Ein https://x.de/a b hier.', 'https://x.de/a -> https://x.de/a'],
+        // In its middle, and at its end taken away.
+        ['Ein https://x.de/ac hier.', 'x.de/a', 'b', 'Ein https://x.de/abc hier.', 'https://x.de/abc -> https://x.de/abc'],
+        ['Ein https://x.de/ac hier.', 'x.de/ac', [null], 'Ein https://x.de/a hier.', 'https://x.de/a -> https://x.de/a'],
+        ['Ein https://x.de/a%20c hier.', 'a c', 'd%20e', 'Ein https://x.de/a%20cd%20e hier.', 'https://x.de/a cd%20e -> https://x.de/a%20cd%20e'],
+        ['Ein https://x.de/a%20c hier.', 'x.de/a', 'b', 'Ein https://x.de/ab%20c hier.', 'https://x.de/ab c -> https://x.de/ab%20c'],
+        ['Ein https://x.de/ac hier.', 'x.de/a', ' ', 'Ein https://x.de/a c hier.', 'https://x.de/a -> https://x.de/a'],
+        ['Ein <a@x.de> hier.', 'a@x.de', '.at', 'Ein <a@x.de.at> hier.', 'a@x.de.at -> mailto:a@x.de.at'],
+        ['Ein <vscode://x/a> hier.', 'x/a', 'b', 'Ein <vscode://x/ab> hier.', 'vscode://x/ab -> vscode://x/ab'],
+        // A link with a text of its own is no address: what is typed after it stays outside.
+        ['Ein [Seite](https://x.de/a) hier.', 'Seite', 'n', 'Ein [Seite](https://x.de/a)n hier.', 'Seite -> https://x.de/a'],
+    ] as const) {
+        test(`${source} + ${JSON.stringify(pieces)} after ${after}: ${wanted}`, () => {
+            const state = typed(source, after, pieces);
+            assert.deepStrictEqual([write(state.doc), links(state.doc)], [wanted, [link]]);
+            // Read again, it is the same link.
+            assert.deepStrictEqual(links(stateOf(wanted).doc).map(l => l.split(' -> ')[1]), [link.split(' -> ')[1]]);
+        });
+    }
+
+    test('text that is no address any more is no link', () => {
+        const state = typed('Ein https://x.de/a hier.', 'https:/', [null]);
+        assert.deepStrictEqual([write(state.doc), links(state.doc)], ['Ein https:/x.de/a hier.', []]);
     });
 });

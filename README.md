@@ -896,7 +896,9 @@ inside a word.
 
 **A web address is saved as you type it.** Only where what follows would be read as part of
 it — a closing `_`, `~~` or `==`, a sidebar — is it written in angle brackets
-(`==see <https://example.com/a>==`), which Markdown reads as the same link.
+(`==see <https://example.com/a>==`), which Markdown reads as the same link. Type on at the
+end of a link whose text is its address, or change it, and it leads to the address it then
+shows; a full stop after it stays outside until more of the address follows.
 
 **Insert → Table makes a table in place**: a header row (`Column 1` … `Column 3`, the first
 one's text selected, so typing names the column) and two empty rows.

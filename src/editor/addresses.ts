@@ -1,4 +1,5 @@
 import { Mark, Node } from 'prosemirror-model';
+import type { Transform } from 'prosemirror-transform';
 import { MarkdownIt, StateBase, Token } from '../@types/markdown-it';
 import { UrlMatcher, bareUrlAt } from '../syntax/linkify';
 
@@ -150,4 +151,200 @@ export function addressesIn(md: MarkdownIt, text: string): TypedAddress[] {
     }
     found.push(...wwwIn(text).filter(a => free(a.from, a.to)));
     return found.sort((a, b) => a.from - b.from);
+}
+
+/** How an address is spelled in the file and shown on the page, piece by piece: the two texts of each, in order. */
+type Pieces = [written: string, shown: string][];
+
+/** markdown-it's URL library, which the project's declaration leaves out. */
+interface UrlLibrary {
+    mdurl: { decode: { (text: string, keep?: string): string; defaultChars: string } };
+}
+
+/**
+ * `source` in pieces that say which part of what is written each part of what
+ * is shown stands for: the host as one (it may be spelled in punycode), an
+ * escaped character (`%C3%A4`) as one, every other character by itself.
+ * `null` where the two do not go together so.
+ */
+function piecesOf(md: MarkdownIt, { written, shown }: AddressSource): Pieces | null {
+    const { decode } = (md.utils as unknown as { lib: UrlLibrary }).lib.mdurl;
+    const host = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i;
+    const heads = [host.exec(written)?.[0] ?? '', host.exec(shown)?.[0] ?? ''];
+    const pieces: Pieces = heads[0] === '' ? [] : [[heads[0], heads[1]]];
+    let [i, j] = heads.map(h => h.length);
+    while (i < written.length) {
+        const first = /^%([0-9a-f])[0-9a-f]/i.exec(written.slice(i, i + 3));
+        const lead = first === null ? 0 : parseInt(first[1], 16);
+        const bytes = lead < 0xc ? 1 : lead < 0xe ? 2 : lead === 0xe ? 3 : 4;
+        const escaped = written.slice(i, i + 3 * bytes);
+        const readable = first === null ? '' : decode(escaped, `${decode.defaultChars}%`);
+        // Shown as it is written too: an escape the engine leaves (`%25`), or one typed since.
+        const piece: [string, string] = readable !== '' && shown.startsWith(readable, j) ? [escaped, readable] : [written[i], written[i]];
+        if (!shown.startsWith(piece[1], j)) {
+            return null;
+        }
+        pieces.push(piece);
+        i += piece[0].length;
+        j += piece[1].length;
+    }
+    return j === shown.length ? pieces : null;
+}
+
+/**
+ * The pieces of `shown`, what an edit made of the text of the address `source`:
+ * what is left of it at its start and its end is written as it was, what the
+ * edit put in as it was typed.
+ */
+function piecesAfterEdit(md: MarkdownIt, source: AddressSource | null, shown: string): Pieces {
+    const typed = (text: string): Pieces => [...text].map(ch => [ch, ch]);
+    const old = source === null ? null : piecesOf(md, source);
+    if (old === null) {
+        return typed(shown);
+    }
+    const head: Pieces = [];
+    let from = 0;
+    while (head.length < old.length && shown.startsWith(old[head.length][1], from)) {
+        from += old[head.length][1].length;
+        head.push(old[head.length]);
+    }
+    const tail: Pieces = [];
+    let to = shown.length;
+    while (tail.length < old.length - head.length) {
+        const piece = old[old.length - 1 - tail.length];
+        if (to - piece[1].length < from || !shown.slice(0, to).endsWith(piece[1])) {
+            break;
+        }
+        to -= piece[1].length;
+        tail.unshift(piece);
+    }
+    return [...head, ...typed(shown.slice(from, to)), ...tail];
+}
+
+/**
+ * Where the address that starts `text` ends, by linkify-it: what the parser
+ * would read there bare; 0 where none starts it. `angled`: an address in
+ * `<…>`, which may be one linkify knows nothing of — another scheme
+ * (`vscode://…`, `tel:…`), a mail address at any host; what it cannot answer
+ * ends before the punctuation at its end.
+ */
+function addressEnd(md: MarkdownIt, text: string, angled: boolean): number {
+    const linkify = md.linkify as unknown as Linkifier;
+    const read = (prefix: string, from: number) => Math.max(0, (linkify.matchAtStart(prefix + text.slice(from))?.url.length ?? 0) - prefix.length + from);
+    const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(text)?.[1];
+    const mail = scheme === undefined && /^[^\s<>:/]*@/.test(text);
+    const first = scheme === undefined ? linkify.match(text)?.[0] : undefined;
+    const end = scheme !== undefined ? read('', 0) : first?.index === 0 ? first.lastIndex : 0;
+    if (end > 0 || !angled) {
+        return end;
+    }
+    const other = mail ? read('mailto:', 0) : scheme !== undefined ? read('http', scheme.length) : 0;
+    return other > 0 || mail ? other : /^[a-z][a-z0-9+.-]{1,31}:[^\s<>]*[^\s<>.,;:!?)\]]/i.exec(text)?.[0].length ?? 0;
+}
+
+/** A link the parser read by itself, on the page: where its text stands, its mark, the marks beside it, and the text it stands right against. */
+interface AddressLink {
+    from: number;
+    to: number;
+    mark: Mark;
+    text: string;
+    /** What follows it up to white space, under the same marks. */
+    after: string;
+}
+
+/** The address links of `textblock`, whose content starts at `start`. */
+function addressLinksIn(textblock: Node, start: number): AddressLink[] {
+    const found: AddressLink[] = [];
+    let last: { link: AddressLink; beside: readonly Mark[] } | null = null;
+    textblock.forEach((child, offset) => {
+        const mark = addressMarkOf(child.marks);
+        const beside = child.marks.filter(m => m !== mark);
+        if (last !== null && mark !== null && child.isText && mark.eq(last.link.mark)) {
+            last.link.to += child.nodeSize;
+            last.link.text += child.text ?? '';
+            last.beside = beside;
+            return;
+        }
+        if (last !== null && last.link.to === start + offset && last.link.after === '' && child.isText && mark === null && Mark.sameSet(child.marks, last.beside)) {
+            last.link.after = /^\S*/.exec(child.text ?? '')?.[0] ?? '';
+        }
+        last = null;
+        if (mark !== null && child.isText) {
+            const link = { from: start + offset, to: start + offset + child.nodeSize, mark, text: child.text ?? '', after: '' };
+            found.push(link);
+            last = { link, beside };
+        }
+    });
+    return found;
+}
+
+/** Whether `text` is the address `mark` leads to, as the file spells it or as the parser shows it. */
+function showsItsAddress(md: MarkdownIt, mark: Mark, text: string): boolean {
+    const { href, source } = mark.attrs as { href: string; source: AddressSource | null };
+    return source !== null ? source.shown === text : md.normalizeLink(text) === href || md.normalizeLink(`mailto:${text}`) === href;
+}
+
+/**
+ * The text of an address link is its address, so an edit of the one is an edit
+ * of the other (#231): where an edit changed the text of a link the parser read
+ * by itself, or put text right against its end (`changed`, the ranges of
+ * `tr.doc` it touched), the link leads to what its text now says — an address
+ * typed on at its end grows as it would have when typed (a full stop stays
+ * outside until more of the address follows it, `.html`), one cut by a space ends
+ * there, and text that is no address any more is no link. The steps are added
+ * to `tr`; they set marks and move no position. A link an edit does not touch,
+ * and every `[text](href)`, stays as it is. Whether there was one to change.
+ */
+export function followAddresses(md: MarkdownIt, tr: Transform, changed: readonly { from: number; to: number }[]): boolean {
+    const blocks = new Map<number, Node>();
+    const size = tr.doc.content.size;
+    for (const { from, to } of changed) {
+        tr.doc.nodesBetween(Math.max(0, from), Math.min(size, to), (node, pos) => {
+            if (node.inlineContent) {
+                blocks.set(pos + 1, node);
+            }
+            return true;
+        });
+    }
+    const before = tr.steps.length;
+    blocks.forEach((block, start) => {
+        for (const link of addressLinksIn(block, start)) {
+            const { from, to, mark, text, after } = link;
+            const whole = showsItsAddress(md, mark, text);
+            const touched = (start: number, end: number) => changed.some(c => c.from <= end && c.to >= start);
+            if (whole ? after === '' || !touched(to, to + after.length) : !touched(from, to)) {
+                continue;
+            }
+            const pieces = piecesAfterEdit(md, mark.attrs.source as AddressSource | null, text);
+            const spelled = pieces.map(([written]) => written).join('');
+            const angled = mark.attrs.markup === 'autolink';
+            let end = addressEnd(md, spelled + after, angled);
+            if (whole && end === 0 && !/[\p{L}\p{N}]/u.test(after)) {
+                // Punctuation alone: more of the address may follow it (`https://x.de-` typed on).
+                continue;
+            }
+            if (angled && end > 0) {
+                // An address in `<…>` may hold at its end what linkify would leave out.
+                end = Math.max(end, whole ? spelled.length : /^[^\s<>]*/.exec(spelled)?.[0].length ?? 0);
+            }
+            let written = '';
+            let shown = '';
+            for (const piece of [...pieces, ...[...after].map((ch): [string, string] => [ch, ch])]) {
+                if (written.length + piece[0].length > end) {
+                    break;
+                }
+                written += piece[0];
+                shown += piece[1];
+            }
+            if (whole && shown === text) {
+                continue;
+            }
+            tr.removeMark(from, to, mark);
+            const href = md.normalizeLink(/^[a-z][a-z0-9+.-]*:|^\/\//i.test(written) ? written : `mailto:${written}`);
+            if (written !== '' && md.validateLink(href)) {
+                tr.addMark(from, from + shown.length, mark.type.create({ ...mark.attrs, href, source: written === shown ? null : { shown, written } satisfies AddressSource }));
+            }
+        }
+    });
+    return tr.steps.length > before;
 }

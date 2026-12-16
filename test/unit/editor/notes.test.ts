@@ -653,12 +653,11 @@ suite('Editor notes: a seam the file already holds is never refused, only one th
         assert.strictEqual(noteRefusal(closed), null, '"]" typed at the end of the sidebar');
         assert.strictEqual(text(bracket.apply(closed)), 'See <http://e.com/>\\[$note\\]$ here.\n');
         assert.deepStrictEqual(sidebarsAfterSave(bracket.apply(closed)), ['left_sidebar'], '"]" typed: read back');
-        // A `/` typed in place of the `)` is text after the link, not part of it: linkify would read it in,
-        // so the link is written `<…>`, which ends it before the sidebar, and the edit applies.
+        // A `/` typed in place of the `)` is the address' next character, and the link leads there (#231).
         const slashed = read('See (http://e.com)$note$ here.\n');
         const slash = slashed.tr.insertText('/', sidebarAt(slashed.doc) - 1, sidebarAt(slashed.doc));
         assert.strictEqual(noteRefusal(slash), null, 'replace ")" by "/"');
-        assert.strictEqual(text(slashed.apply(slash)), 'See (<http://e.com>/$note$ here.\n');
+        assert.strictEqual(text(slashed.apply(slash)), 'See (<http://e.com/>$note$ here.\n');
         assert.deepStrictEqual(sidebarsAfterSave(slashed.apply(slash)), ['left_sidebar'], 'replace ")" by "/": read back');
         // Text before the scheme is not linkify's: deleting the `(` keeps the run, and the sidebar.
         const opened = read('See (http://e.com)$note$ here.\n');
@@ -917,19 +916,19 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         const state = read(source);
         const tr = typeAtEnd(state);
         assert.strictEqual(noteRefusal(tr), null);
-        assert.strictEqual(text(state.apply(tr)), 'x.<http://e.com/$x$>Z\n');
+        assert.strictEqual(text(state.apply(tr)), 'x.<http://e.com/$x$Z>\n');
         assert.deepStrictEqual(sidebarsIn(text(state.apply(tr))), []);
         assert.strictEqual(markRefusal(select(state, 'x'), editorSchema.marks.strong, '**'), null, 'bold is not disabled');
     });
 
-    test('a link whose scheme an edit breaks stays the link the page shows, and what it holds no sidebar', () => {
-        // The address holds `$x$`; with its scheme broken it is no URL to linkify, so it is written `[…](…)`.
+    test('a link whose scheme an edit breaks is text, as the page shows it, and what it holds no sidebar', () => {
+        // The address holds `$x$`; with its scheme broken it is no URL, and no link to one the page does not show (#231).
         const state = read('See http://e.com/$x$ here.\n');
         assert.deepStrictEqual(sidebarsIn('See http://e.com/$x$ here.\n'), []);
         const p = posOf(state.doc, 'http') + 3;
         const tr = state.tr.delete(p, p + 1);
         assert.strictEqual(noteRefusal(tr), null);
-        assert.strictEqual(text(state.apply(tr)), 'See [htt://e.com/\\$x\\$](http://e.com/$x$) here.\n');
+        assert.strictEqual(text(state.apply(tr)), 'See htt://e.com/\\$x\\$ here.\n');
         assert.deepStrictEqual(sidebarsIn(text(state.apply(tr))), []);
         // Text elsewhere in it is typed: the address and what it holds are read as they were.
         const typed = state.apply(state.tr.insertText('X', posOf(state.doc, 'See') + 1));

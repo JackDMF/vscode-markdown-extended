@@ -494,7 +494,11 @@ The parser shows an address made readable (`a%20b` as `a b`) and keeps no spelli
 editor's engines record it (`useAddressSources` in `addresses.ts`: `normalizeLinkText` hands
 the address on with the text, taken off again right after the rules that call it). The link
 mark carries it as `source` where it is not the text; the writer (`spelledOut`) and the
-comparison (`readItems`) take the address as written, so its bytes stay.
+comparison (`readItems`) take the address as written, so its bytes stay. Where an edit changes
+such a link's text, or puts text against its end, the fidelity plugin brings `href` and
+`source` in step (`followAddresses`), in the same step of the history and in the document the
+check reads (`writtenEdit`); for a composition it waits until that is over
+(`composedAddressPlugin`), since drawing the text anew under the link would break it off.
 
 A sidebar's or a note part's text is judged within the textblock that holds it. The render
 takes each text's escapes from the trial by the order of the `esc` calls, checked by the
