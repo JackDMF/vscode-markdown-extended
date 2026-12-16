@@ -80,7 +80,7 @@ const BETWEEN = ' ↔ ';
  * The git extension's `~` reads the file from the index where the index
  * lists a change of it, else from HEAD. `staged` says which (`stagedIn`):
  * `false` names HEAD, `true` the index; `undefined` — not known — the index,
- * as before: the label the git extension itself gives that side.
+ * the index, as before.
  */
 export function baseLabel(original: vscode.Uri, tabLabel: string, staged?: boolean): string {
     if (original.scheme === SAVED_SCHEME) {
@@ -227,7 +227,8 @@ export async function showChanges(target?: vscode.Uri): Promise<void> {
     const api = isWorkingTreeBase(original) ? await gitApi() : undefined;
     const baseText = await readBase(original);
     const file = isWorkingTreeBase(original) ? gitFileOf(original) : undefined;
-    const staged = api !== undefined && file !== undefined ? stagedIn(api, file) : undefined;
+    // Git slower than the wait to start: it is ready once the text is read.
+    const staged = file !== undefined ? stagedIn(api ?? await gitApi(), file) : undefined;
     const request: ReviewRequest = baseText === undefined ? { failed: 'unreadable' } : { baseText, label: baseLabel(original, tab.label, staged) };
     const column = reviewColumn(modified, diff, lastActiveColumn(modified));
     // Not a preview: that would take the place of the diff's own preview tab.

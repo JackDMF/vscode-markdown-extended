@@ -415,6 +415,13 @@ suite('Editor review entry, live (e2e)', function () {
             await click();
             const staged = await reviewing(/^Change 1 of \d+$/);
             assert.ok(staged.description?.includes('Compared with open.md (Index)'), staged.description ?? '');
+            // `~` of the staged file against a commit: the left side's file decides, not the right side's.
+            await closeAll();
+            await vscode.commands.executeCommand('vscode.diff', git.toGitUri(file, '~'), git.toGitUri(file, run('rev-parse', 'HEAD')), 'open.md (index ↔ commit)');
+            await delay(1200);
+            await click();
+            const against = await reviewing(/^Change 1 of \d+$|^No visible changes/);
+            assert.ok(against.description?.includes('Compared with open.md (Index)'), against.description ?? '');
             await closeAll();
             run('reset', '-q', 'open.md');
             await vscode.commands.executeCommand('git.refresh');
