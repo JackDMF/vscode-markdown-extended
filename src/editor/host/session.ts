@@ -21,7 +21,7 @@ import { LinksAndImages } from './linksImages';
 import { fragmentHeading, fragmentLine, headingAnchors, resolveLinkTarget } from './links';
 import { minimalReplacement } from '../minimalEdit';
 import { InsertionVerdict, judgeInsertion, textWithout } from './insertCheck';
-import { VISUAL_EDITOR_VIEW_TYPE } from './viewType';
+import { VISUAL_EDITOR_VIEW_TYPE, visualEditorColumns } from './viewType';
 import { inPlaceEnv } from '../footnoteEngine';
 import { ReadOnly } from '../readOnly';
 import { READ_ONLY_SETTINGS, readOnlyOf, readOnlyOfScheme, workingFileOf } from './readOnly';
@@ -751,9 +751,7 @@ export class VisualEditorSession implements vscode.Disposable {
             this.readReadOnly(true);
             return;
         }
-        const open = vscode.window.tabGroups.all.find(group => group.tabs.some(tab => tab.input instanceof vscode.TabInputCustom
-            && tab.input.viewType === VISUAL_EDITOR_VIEW_TYPE && tab.input.uri.toString() === file.toString()));
-        const column = open?.viewColumn ?? this.host.viewColumn?.() ?? vscode.ViewColumn.Active;
+        const column = visualEditorColumns(file)[0] ?? this.host.viewColumn?.() ?? vscode.ViewColumn.Active;
         await this.execute('vscode.openWith', file, VISUAL_EDITOR_VIEW_TYPE, { viewColumn: column, preview: false });
     }
 
