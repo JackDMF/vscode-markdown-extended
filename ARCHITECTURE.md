@@ -696,9 +696,11 @@ compared with the model's, character by character — the same characters that a
 white space, the same atoms, each with the same marks and literals. Only what is known
 to be harmless is not compared: white space (the writer moves it out of a run, the parser
 trims a line), a hard break's marks (the writer drops them), Req Explorer's decoration
-(not written), a bare address linkify reads on one side only (the writer writes
-`[url](url)` where it must) and emphasis' delimiter (the writer writes `*x*` where `_x_`
-would not be read, as before a letter). A link's address and an image's path are compared
+(not written) and a bare address linkify reads on one side only (the writer writes
+`[url](url)` where it must). Emphasis' delimiter is compared (`markKind`, #226): `*x*`,
+`_x_`, `**x**` and `__x__` are four elements in four colours, so the writer always writes
+the one the source has, and an edit after which `_x_` would not be read, as before a letter,
+is refused. A link's address and an image's path are compared
 as the engine reads a destination (`normalizeLink`), their title by its text
 (`targetDiffers`): the writer percent-encodes what a destination cannot hold raw (a space,
 `<`, a backslash), escapes the `&` of a character reference, and writes a title's line
@@ -1778,6 +1780,14 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
 - **`webview/plugins.ts`** — `Enter` inside a heading with a requirement id or attribute
   suffix starts a paragraph instead of a second heading; the fidelity rule is the guard
   behind it.
+- **`webview/markSpace.ts`** — text *typed* right beside a `_x_` or `__x__` run gets a space
+  (`n _x_`), where the filter's own check (`noteRefusal`) refuses the edit without one and
+  lets it through with one (#226); every other such edit stays refused. The space is pending,
+  in the plugin's state, while the caret is in the text typed beside it: a typed space goes
+  past it, deleting that text takes it along. A composition is never changed while it runs:
+  the filter lets its steps through where the space will do (`owes`), `flush` writes the
+  document with the space (`settledDoc`), and `compositionend` puts it in, in the
+  composition's own history step.
 - **`webview/resync.ts`** — takes the host's document in place, so the page's own
   history and the host's attributes both survive.
 - **`serialize.ts`** — emits `src` where it is set, and a stable rule-based form for

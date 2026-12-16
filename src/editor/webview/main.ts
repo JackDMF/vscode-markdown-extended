@@ -43,6 +43,7 @@ import { BoxText, EditorPort, HeadingView, InjectedBlockView, InlineAtomView, Ra
 import { PropertiesView } from './properties';
 import { lensPlugin, lensVerbsAt, setLensesTransaction } from './lenses';
 import { linkClickPlugin } from './links';
+import { settledDoc } from './markSpace';
 import { objectToolbarPlugin } from './objectToolbar';
 import { HistoryCommands, editorPlugins } from './plugins';
 import { sortFootnotesCommand } from './footnotes';
@@ -196,7 +197,8 @@ function flush(save = false, reparse = false, insert?: InsertedBlocks): boolean 
         return false;
     }
     reparse = reparse || reparseWanted;
-    const text = serialize(view.state.doc);
+    // While a composition runs, with the space its text gets when it ends (`markSpace.ts`).
+    const text = serialize(settledDoc(view.state));
     const changes = text !== hostText;
     const posted = changes || save || reparse;
     if (changes) {

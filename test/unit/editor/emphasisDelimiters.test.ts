@@ -14,7 +14,9 @@ import { hostEngine, topChildren, touched } from './helpers';
  * `==x==` `<mark>` — so the save never writes one for another. Where an edit
  * leaves a `_` or `__` run against a letter, which CommonMark cannot read as
  * emphasis there, the save keeps the delimiter and the edit is refused (the
- * mark would be lost), rather than written `*x*` in another colour.
+ * mark would be lost), rather than written `*x*` in another colour. Text typed
+ * there gets a space instead (`markSpace.test.ts`); these are the edits themselves,
+ * as a paste makes them.
  */
 
 interface Kind {
@@ -155,10 +157,10 @@ suite('Editor emphasis delimiters: a mark keeps its delimiter, its colour (#226)
 
     for (const kind of SIX) {
         const d = kind.delimiter;
-        test(`typing next to ${d}check${d}: before it ${kind.insideWords ? 'is saved' : 'is refused'}, at its end joins it, after it with no mark ${kind.insideWords ? 'is saved' : 'is refused'}`, () => {
+        test(`a letter put in next to ${d}check${d}: before it ${kind.insideWords ? 'is saved' : 'is refused'}, at its end joins it, after it with no mark ${kind.insideWords ? 'is saved' : 'is refused'}`, () => {
             const state = stateOf(`Ein ${d}check${d} hier.\n`);
             const at = posOf(state.doc, 'check');
-            // Before: the space before gives the typed letter its marks, none.
+            // Before: the space before gives the letter its marks, none.
             const typedBefore = state.tr.insertText('X', at);
             if (kind.insideWords) {
                 const out = saved(state, typedBefore);
@@ -169,7 +171,7 @@ suite('Editor emphasis delimiters: a mark keeps its delimiter, its colour (#226)
             }
             // At its end: the mark is inclusive, the letter is in it.
             assert.strictEqual(saved(state, state.tr.insertText('Y', at + 5)), `Ein ${d}checkY${d} hier.\n`);
-            // After it with no mark (the formatting turned off before typing).
+            // After it with no mark (as where the formatting is turned off).
             const typedAfter = state.tr.insert(at + 5, t('Y'));
             if (kind.insideWords) {
                 assert.strictEqual(saved(state, typedAfter), `Ein ${d}check${d}Y hier.\n`);
@@ -186,7 +188,7 @@ suite('Editor emphasis delimiters: a mark keeps its delimiter, its colour (#226)
         });
     }
 
-    test('typing at the start of a paragraph before _check_ takes its mark: saved green', () => {
+    test('a letter at the start of a paragraph before _check_ takes its mark: saved green', () => {
         for (const d of ['_', '__']) {
             const state = stateOf(`${d}check${d} hier.\n`);
             assert.strictEqual(saved(state, state.tr.insertText('X', posOf(state.doc, 'check'))), `${d}Xcheck${d} hier.\n`);

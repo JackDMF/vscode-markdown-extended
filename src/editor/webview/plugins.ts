@@ -14,6 +14,7 @@ import { footnoteIndexPlugin, footnoteInputRules, footnoteKeymap } from './footn
 import { currentReadsWikiEmbeds } from '../inlineEngine';
 import { editorSchema } from '../schema';
 import { hintPlugin } from './hint';
+import { markSpacePlugin, typedBesideMark } from './markSpace';
 import { noteKeymap, notesPlugin } from './notes';
 import { sourceBlockHintPlugin, sourceBlockKeymap, sourceBlockPlugin } from './sourceBlock';
 import { tableKeymap, tablesPlugins } from './tables';
@@ -192,6 +193,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         // `![[name]]` typed: an embed atom, where the engine reads embeds; a plugin of its own,
         // which a note's own text insertion runs and no other rule (`wikiEmbeds.ts`).
         embedInput,
+        // Text typed right beside `_x_` or `__x__`: the space the parser needs there. After every rule typed text may fire.
+        markSpacePlugin(),
         // Ahead of the Markdown keys: Tab, Enter and Backspace mean something else inside a note,
         // Enter and Backspace in an empty paragraph of a container or an admonition,
         // and Tab, Enter and Shift+Enter in a table cell (a sidebar in a cell keeps its own keys).
@@ -215,7 +218,7 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         footnoteIndexPlugin(),
         // After the hint's own update, which clears the previous change's hint.
         sourceBlockHintPlugin(),
-        notesPlugin(embedInput),
+        notesPlugin(embedInput, typedBesideMark),
         wikiEmbedPastePlugin(wikiEmbeds),
         admonitionTitlesPlugin(),
         ...tablesPlugins(),
