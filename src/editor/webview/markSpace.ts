@@ -50,6 +50,7 @@ import { opensInsideWords } from '../../syntax/markers';
 import { HISTORY_META, PRESERVE_SOURCE_META, asRepair, isRepair } from '../fidelity';
 import { editorSchema } from '../schema';
 import { TypedBesideMark, noteRefusal } from './notes';
+import { readUnreadClick } from './unreadClick';
 
 interface Range {
     from: number;
@@ -520,7 +521,7 @@ class Settling {
         }
         if (this.view.hasFocus()) {
             // A click that ended the composition: ProseMirror reads where it put the caret before the space is drawn.
-            this.view.dom.ownerDocument.dispatchEvent(new Event('selectionchange'));
+            readUnreadClick(this.view);
         }
         const tr = this.due() ? settling(this.view.state) : null;
         if (tr !== null) {

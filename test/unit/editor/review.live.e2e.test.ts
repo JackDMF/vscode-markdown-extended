@@ -193,7 +193,7 @@ suite('Editor review entry, live (e2e)', function () {
         const { frame, note: said, description } = await reviewing(/^Change 1 of 3$/);
         assert.strictEqual(said, 'Change 1 of 3');
         note('git working tree', { description, tabs: tabs() });
-        assert.ok(description?.includes('Compared with plain.md (Index)'), description ?? '');
+        assert.ok(description?.includes('Compared with plain.md (HEAD)'), description ?? '');
         assert.deepStrictEqual(tabs(), [['diff', 'visual*']]);
         assert.ok(await inView(frame), 'the first change in view');
         await shot('entry-review');
@@ -399,6 +399,42 @@ suite('Editor review entry, live (e2e)', function () {
         note('multi-diff', vscode.window.tabGroups.activeTabGroup.activeTab?.label ?? null);
         await shot('entry-multi-diff');
         assert.strictEqual(await button(), null, 'the multi-file diff');
+    });
+
+    test('a working tree diff of a file with staged changes: "(Index)", as the git extension lists it; once unstaged, "(HEAD)" again', async function () {
+        this.timeout(120000);
+        const file = at('open.md');
+        const original = fs.readFileSync(file.fsPath, 'utf8');
+        try {
+            run('add', 'open.md');
+            fs.writeFileSync(file.fsPath, `${original}\nA line the index does not have.\n`);
+            await vscode.commands.executeCommand('git.refresh');
+            await delay(1500);
+            await vscode.commands.executeCommand('vscode.diff', git.toGitUri(file, '~'), file, 'open.md (Working Tree)');
+            await delay(1200);
+            await click();
+            const staged = await reviewing(/^Change 1 of \d+$/);
+            assert.ok(staged.description?.includes('Compared with open.md (Index)'), staged.description ?? '');
+            // `~` of the staged file against a commit: the left side's file decides, not the right side's.
+            await closeAll();
+            await vscode.commands.executeCommand('vscode.diff', git.toGitUri(file, '~'), git.toGitUri(file, run('rev-parse', 'HEAD')), 'open.md (index ↔ commit)');
+            await delay(1200);
+            await click();
+            const against = await reviewing(/^Change 1 of \d+$|^No visible changes/);
+            assert.ok(against.description?.includes('Compared with open.md (Index)'), against.description ?? '');
+            await closeAll();
+            run('reset', '-q', 'open.md');
+            await vscode.commands.executeCommand('git.refresh');
+            await delay(1500);
+            await vscode.commands.executeCommand('vscode.diff', git.toGitUri(file, '~'), file, 'open.md (Working Tree)');
+            await delay(1200);
+            await click();
+            const plain = await reviewing(/^Change 1 of \d+$/);
+            assert.ok(plain.description?.includes('Compared with open.md (HEAD)'), plain.description ?? '');
+        } finally {
+            run('reset', '-q', 'open.md');
+            fs.writeFileSync(file.fsPath, original);
+        }
     });
 
     const real = JSON.parse(process.env.MEP_REVIEW_FILES ?? '[]') as { name: string; path: string; left: string; right: string; version?: boolean; local?: boolean }[];

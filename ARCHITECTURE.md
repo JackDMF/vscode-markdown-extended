@@ -1787,6 +1787,11 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
 - **`webview/plugins.ts`** — `Enter` inside a heading with a requirement id or attribute
   suffix starts a paragraph instead of a second heading; the fidelity rule is the guard
   behind it.
+- **`webview/unreadClick.ts`** — a click moves the DOM caret at once, but ProseMirror reads it
+  only in a later `selectionchange`. A dispatch between the two that redraws anything, a
+  decoration included, writes the old caret back and the click is lost (#236). So whatever
+  the page draws unasked — from a timer, a frame, or a message of the host — calls
+  `readUnreadClick` first and makes its transaction after it; so does a key.
 - **`webview/markSpace.ts`** — text *typed* right beside a `_x_` or `__x__` run gets a space
   (`n _x_`), where the filter's own check (`noteRefusal`) refuses the edit without one and
   lets it through with one (#226). It goes in with the

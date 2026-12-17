@@ -34,6 +34,7 @@ import { announceHint } from './hint';
 import { FIND_BAR_CLASS } from './focusPlace';
 import { AtomFrames } from './findFrames';
 import { Tooltips } from './tooltip';
+import { readUnreadClick } from './unreadClick';
 
 /** What the bar needs from the page: an atom's rendered text, and VS Code's seeding setting. */
 export interface FindHost {
@@ -531,6 +532,7 @@ class FindBarView implements PluginView {
             clearTimeout(this.refreshTimer);
             this.refreshTimer = setTimeout(() => {
                 if (findKey.getState(this.view.state)?.stale) {
+                    readUnreadClick(this.view);
                     this.dispatch({ kind: 'refresh' });
                 }
             }, REFRESH_MS);
@@ -606,6 +608,7 @@ class FindBarView implements PluginView {
                 return;
             }
         }
+        readUnreadClick(this.view);
         this.dispatch({ kind: 'window', from: shown.from, to: shown.to });
     }
 

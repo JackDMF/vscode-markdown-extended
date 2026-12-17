@@ -97,6 +97,7 @@ import type { CodeActionItem, LensItem, LinkChoice } from '../protocol';
 import { chevronNode, lensLabelNodes, lensName } from './lenses';
 import { Said, Tip, plainTip, said, saidText, tipText, value } from '../tips';
 import { Tooltips } from './tooltip';
+import { readUnreadClick } from './unreadClick';
 import { HideReason, LayerClaim, LayerSlot, REST_MS, anchorOf, blockAnchor, blockFieldAnchor, caretRect, floatedAround, floatedBox, placeMenu, rangeAnchor, revealField } from './placement';
 
 /**
@@ -1726,6 +1727,7 @@ class ObjectToolbarView implements PluginView {
                 const dropped = pendingRangeId(this.view.state);
                 setTimeout(() => {
                     if (!this.destroyed) {
+                        readUnreadClick(this.view);
                         clearPendingRange(this.view, dropped);
                     }
                 }, 0);

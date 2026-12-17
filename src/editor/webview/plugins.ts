@@ -21,6 +21,7 @@ import { sourceBlockHintPlugin, sourceBlockKeymap, sourceBlockPlugin } from './s
 import { tableKeymap, tablesPlugins } from './tables';
 import { TOOLBAR_ACTIONS } from './toolbar/actions';
 import { toggleMarkType } from './toolbar/commands';
+import { readUnreadClick } from './unreadClick';
 import { wikiEmbedInputRules, wikiEmbedPastePlugin } from './wikiEmbeds';
 import { admonitionTitlesPlugin, wrapperKeymap } from './wrappers';
 
@@ -164,7 +165,7 @@ export function domSelectionFirst(): Plugin {
             handleDOMEvents: {
                 keydown(view, event) {
                     if (event.target === view.dom && !event.isComposing && event.keyCode !== 229 && view.hasFocus()) {
-                        view.dom.ownerDocument.dispatchEvent(new Event('selectionchange'));
+                        readUnreadClick(view);
                     }
                     return false;
                 },
