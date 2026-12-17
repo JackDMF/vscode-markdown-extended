@@ -76,33 +76,117 @@ const BETWEEN = ' ↔ ';
  * by the first 8 of its hash —; **Compare with Saved**'s by what it is; any
  * other by the left part of the diff tab's label, or the whole of a label
  * that names no two sides.
+ *
+ * The git extension's `~` reads the file from the index where the index
+ * lists a change of it, else from HEAD. `staged` says which (`stagedIn`):
+ * `false` names HEAD, `true` the index; `undefined` — not known — the index,
+ * the index, as before.
  */
-export function baseLabel(original: vscode.Uri, tabLabel: string): string {
+export function baseLabel(original: vscode.Uri, tabLabel: string, staged?: boolean): string {
     if (original.scheme === SAVED_SCHEME) {
         return 'Saved version';
     }
     if (original.scheme === 'git') {
         const file = original.path.slice(original.path.lastIndexOf('/') + 1);
-        const ref = gitRef(original);
+        const ref = gitRef(original, staged);
         return ref === undefined ? file : `${file} (${ref})`;
     }
     const between = tabLabel.indexOf(BETWEEN);
     return between > 0 ? tabLabel.slice(0, between) : tabLabel;
 }
 
-/** The version a `git:` uri names (the git extension's `{ path, ref }`), in words; `undefined` where it names none. */
-function gitRef(uri: vscode.Uri): string | undefined {
-    let ref: unknown;
+/** Whether a `git:` uri names the git extension's `~` — the index or HEAD, as it finds the file — and not a ref (`''` is the index, of a staged diff). */
+export function isWorkingTreeBase(original: vscode.Uri): boolean {
+    return original.scheme === 'git' && queryRef(original) === '~';
+}
+
+/** The slice of the git extension's API (`vscode.git`, `getAPI(1)`) the label reads; the rest of it is not ours to type. */
+export interface GitApiView {
+    readonly state?: string;
+    readonly onDidChangeState?: vscode.Event<string>;
+    getRepository(uri: vscode.Uri): GitRepositoryView | null;
+}
+
+export interface GitRepositoryView {
+    readonly state: { readonly indexChanges: readonly GitChangeView[] };
+}
+
+export interface GitChangeView {
+    readonly uri: vscode.Uri;
+}
+
+/** The file a `git:` uri names, by its query's `path` — what `~` is asked of; `undefined` where the query is not the git extension's. */
+export function gitFileOf(original: vscode.Uri): vscode.Uri | undefined {
     try {
-        ref = (JSON.parse(uri.query) as { ref?: unknown } | null)?.ref;
+        const file = (JSON.parse(original.query) as { path?: unknown } | null)?.path;
+        return typeof file === 'string' ? vscode.Uri.file(file) : undefined;
     } catch {
-        // Not the git extension's query.
-    }
-    if (typeof ref !== 'string') {
         return undefined;
     }
-    // `~`: the git extension's "what the working tree is compared with" — the index, which is HEAD where nothing is staged.
-    if (ref === '' || ref === '~') {
+}
+
+/**
+ * Whether the index lists a change of `file`, the question the git extension
+ * asks to resolve `~` (its own test: the change's uri as a string equals the
+ * file's). `undefined` where that cannot be told: no API, no repository for
+ * the file (not scanned yet, or none), or a state that does not read.
+ */
+export function stagedIn(api: GitApiView | undefined, file: vscode.Uri): boolean | undefined {
+    try {
+        const repository = api?.getRepository(file);
+        if (!repository) {
+            return undefined;
+        }
+        return repository.state.indexChanges.some(change => change.uri.toString() === file.toString());
+    } catch {
+        return undefined;
+    }
+}
+
+/** How long the git extension is given to activate and to have scanned its repositories: the label is not worth more of a wait. */
+const GIT_WAIT_MS = 400;
+
+/** The git extension's API, `undefined` where it is missing, disabled, or not ready within `GIT_WAIT_MS`. */
+export async function gitApi(wait = GIT_WAIT_MS): Promise<GitApiView | undefined> {
+    const timeout = new Promise<undefined>(resolve => setTimeout(resolve, wait));
+    const ready = (async (): Promise<GitApiView | undefined> => {
+        const extension = vscode.extensions.getExtension<{ getAPI(version: 1): GitApiView }>('vscode.git');
+        const exports = await extension?.activate();
+        const api = exports?.getAPI(1);
+        if (api?.state === 'uninitialized' && api.onDidChangeState) {
+            await new Promise<void>(resolve => {
+                const listener = api.onDidChangeState?.(() => {
+                    listener?.dispose();
+                    resolve();
+                });
+            });
+        }
+        return api;
+    })().catch(() => undefined);
+    return Promise.race([ready, timeout]);
+}
+
+/** The `ref` in a `git:` uri's query; `undefined` where there is none. */
+function queryRef(uri: vscode.Uri): string | undefined {
+    try {
+        const ref = (JSON.parse(uri.query) as { ref?: unknown } | null)?.ref;
+        return typeof ref === 'string' ? ref : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The version a `git:` uri names (the git extension's `{ path, ref }`), in words; `undefined` where it names none. */
+function gitRef(uri: vscode.Uri, staged: boolean | undefined): string | undefined {
+    const ref = queryRef(uri);
+    if (ref === undefined) {
+        return undefined;
+    }
+    // `~`: the git extension's "what the working tree is compared with" — the index where it lists the file, else HEAD.
+    if (ref === '~') {
+        return staged === false ? 'HEAD' : 'Index';
+    }
+    if (ref === '') {
         return 'Index';
     }
     // A commit, or the one before it (`<hash>^`).
@@ -137,8 +221,15 @@ export async function showChanges(target?: vscode.Uri): Promise<void> {
         return;
     }
     const { original, modified, tab } = diff;
+    // The API first, then the text and the list of staged changes back to back, so they are as close in time as can be: asked once, the label
+    // names what was read, and staging while the changes are shown changes neither. (The git extension's own document follows its list
+    // by about a second after staging, so right after it the two can differ; that is not told apart here.)
+    const api = isWorkingTreeBase(original) ? await gitApi() : undefined;
     const baseText = await readBase(original);
-    const request: ReviewRequest = baseText === undefined ? { failed: 'unreadable' } : { baseText, label: baseLabel(original, tab.label) };
+    const file = isWorkingTreeBase(original) ? gitFileOf(original) : undefined;
+    // Git slower than the wait to start: it is ready once the text is read.
+    const staged = file !== undefined ? stagedIn(api ?? await gitApi(), file) : undefined;
+    const request: ReviewRequest = baseText === undefined ? { failed: 'unreadable' } : { baseText, label: baseLabel(original, tab.label, staged) };
     const column = reviewColumn(modified, diff, lastActiveColumn(modified));
     // Not a preview: that would take the place of the diff's own preview tab.
     await vscode.commands.executeCommand('vscode.openWith', modified, VISUAL_EDITOR_VIEW_TYPE, { viewColumn: column, preview: false });
