@@ -41,6 +41,15 @@ export const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, 
  * there — a bar hidden until the caret leaves its object — is over. A suite whose next document holds
  * an object where the last test's did calls it before it blurs the page, so no test starts with
  * the bar of the one before still dismissed (a click back into the same object does not end it).
+ *
+ * Returned once the editor holds the caret there. ProseMirror's focus handler, 20 ms after the focus
+ * came to the text, writes the selection it holds back over the DOM's where it has not read the DOM's
+ * yet. The Esc before this hands the focus back from a bar or a field; on a busy machine the click
+ * landed in those 20 ms, the timer came before the browser's `selectionchange`, and the click was
+ * undone: the caret stayed in the object, the dismissal with it, and the next test's bar never came
+ * (the full suite, "typing " .x" …"; the event log showed the click's caret written back by that
+ * timer). So a page timer set after ProseMirror's runs out before the click, and after it (a focus
+ * the click brought itself); a click ProseMirror undid all the same is made again.
  */
 export async function leaveObjects(page: puppeteer.Page): Promise<void> {
     const start = await page.evaluate(() => {
@@ -55,10 +64,29 @@ export async function leaveObjects(page: puppeteer.Page): Promise<void> {
         const r = range.getBoundingClientRect();
         return { x: r.left + 1, y: (r.top + r.bottom) / 2 };
     });
-    if (start) {
-        await page.mouse.click(start.x, start.y);
-        await delay(120);
+    if (!start) {
+        return;
     }
+    const focusTimerPassed = () => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 30)));
+    for (let tries = 0; tries < 2; tries++) {
+        await focusTimerPassed();
+        await page.mouse.click(start.x, start.y);
+        await focusTimerPassed();
+        const atStart = await page.evaluate(() => {
+            const first = document.createTreeWalker(document.querySelector('.ProseMirror') as HTMLElement, NodeFilter.SHOW_TEXT).nextNode();
+            const sel = document.getSelection() as Selection;
+            return sel.isCollapsed && sel.anchorNode === first && sel.anchorOffset <= 1;
+        });
+        if (atStart) {
+            break;
+        }
+    }
+    // Read by the editor now, not when the browser gets to its `selectionchange` (`selectionRead`, `objectToolbar.e2e.test.ts`).
+    await page.evaluate(() => new Promise(resolve => {
+        document.dispatchEvent(new Event('selectionchange'));
+        requestAnimationFrame(() => resolve(null));
+    }));
+    await delay(120);
 }
 
 /** With `MEP_SHOTS_DIR` set, the suites save a screenshot of each state they name there; without it, none. */
