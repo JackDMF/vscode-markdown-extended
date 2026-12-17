@@ -234,6 +234,16 @@ suite('Editor addresses: typed and pasted in the page (e2e)', () => {
         assert.strictEqual(await save(), 'Ein ==gelb <https://x.de/a%20b_(c)>== und <https://x.de/a_>~~rot~~ hier.\n');
     });
 
+    test('emphasis inside a word and addresses pasted from outside together: each as #234 and #231 write it', async function () {
+        await open(this, 'Ende.\n');
+        await caretAfter('Ende');
+        await page.keyboard.type(' ');
+        await paste({ 'text/html': '<p>Die <strong>A</strong>PI unter <a href="https://x.de/a_b">https://x.de/a_b</a>x, <a href="https://x.de/a%20b">https://x.de/a b</a> und <em>un</em>glaub</p>' });
+        assert.strictEqual(await hint(), '');
+        assert.deepStrictEqual(await links(), ['https://x.de/a_b -> https://x.de/a_b', 'https://x.de/a b -> https://x.de/a%20b']);
+        assert.strictEqual(await save(), 'Ende Die **A**PI unter <https://x.de/a_b>x, https://x.de/a%20b und *un*glaub.\n');
+    });
+
     test('an address copied in the editor, or with its link from elsewhere, is pasted as the address, not [text](address)', async function () {
         await open(this, 'https://x.de/a%20b\n\nEnde.\n');
         await page.evaluate(() => {

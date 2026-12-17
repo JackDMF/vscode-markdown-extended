@@ -280,12 +280,15 @@ function pastedAddress(dom: HTMLElement): { markup: string | null; source: Addre
             return false;
         }
     };
-    const isAddress = written !== null ? reads(written) : !/\s/.test(shown) && (reads(href) || href === `mailto:${shown}`);
+    // The address itself has no space; what it shows may (`a b` for `a%20b`).
+    const isAddress = written !== null ? reads(written) : !/\s/.test(href) && (reads(href) || href === `mailto:${shown}`);
     if (!isAddress || !/^(?:[a-z][a-z0-9+.-]*:|\/\/)\S/i.test(href)) {
         return { markup: null, source: null };
     }
     const markup = dom.getAttribute(LINK_MARKUP_ATTR) === 'autolink' ? 'autolink' : 'linkify';
-    return { markup, source: written === null ? null : { shown, written } };
+    // An address shown readable (`a b` for `a%20b`) is written as it leads, as a copy from the editor says it.
+    const spelled = written ?? (href !== shown && href !== `mailto:${shown}` ? href : null);
+    return { markup, source: spelled === null ? null : { shown, written: spelled } };
 }
 
 /** A wiki embed's tooltip: what it is, and the two ways to its text and the one way back. */
