@@ -1825,7 +1825,8 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   and only what the paste put in: a delimiter of the document, of a copy or of text dragged in
   the page is somebody's and is never changed — such a paste, and a letter pasted against the
   document's own `_word_`, stay refused. A paste the filter refuses for another reason (a sidebar,
-  a literal) is refused as before.
+  a literal) is refused as before. A paste into a note's part never gets here: the notes'
+  plugin puts its text in, unformatted and without a hint (`notePasteTransaction`).
 - **`webview/resync.ts`** — takes the host's document in place, so the page's own
   history and the host's attributes both survive.
 - **`serialize.ts`** — emits `src` where it is set, and a stable rule-based form for

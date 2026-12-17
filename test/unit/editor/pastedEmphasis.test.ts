@@ -5,7 +5,7 @@ import { fidelityPlugin, parseDocument, serializeDocument } from '../../../src/e
 import { attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
 import { editorSchema as S } from '../../../src/editor/schema';
 import { noteRefusal } from '../../../src/editor/webview/notes';
-import { pasteFixes } from '../../../src/editor/webview/pastedEmphasis';
+import { pasteFixes, strippedNotice } from '../../../src/editor/webview/pastedEmphasis';
 import { hostEngine } from './helpers';
 
 /**
@@ -84,6 +84,13 @@ suite('Editor pasted emphasis: from outside, inside a word (#234)', () => {
             assert.strictEqual(pasted(at(SOURCE, 'hier'), slice), saved);
         });
     }
+
+    test('the hint names the words left without formatting, not punctuation or spaces alone', () => {
+        const said = 'Pasted without the formatting Markdown can\'t save inside a word';
+        assert.strictEqual(strippedNotice(['glaub', '-', ' ', 'glaub', 'Link ']), `${said}: “glaub”, “Link”`);
+        assert.strictEqual(strippedNotice(['-', ' ', '…', '“”']), `${said}.`);
+        assert.strictEqual(strippedNotice(['7', 'B2B']), `${said}: “7”, “B2B”`);
+    });
 
     test('a whole word pasted against a letter of the document, before, after and inside a word', () => {
         assert.strictEqual(pasted(at(SOURCE, 'Wort', 4), line(t('x', em))), 'Ein Wort*x* _check_ hier.\n');

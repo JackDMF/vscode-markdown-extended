@@ -205,10 +205,11 @@ export function pasteFixes(tr: Transaction): PasteFix[] | null {
     return noteRefusal(withFixes(probe, fixes)) === null ? fixes : null;
 }
 
-/** The hint for runs pasted without their formatting: the text of each, as it now stands. */
+/** The hint for runs pasted without their formatting: the text of each, as it now stands, but punctuation and spaces alone, which name no word. */
 export function strippedNotice(texts: readonly string[]): string {
-    const quoted = [...new Set(texts)].map(text => `“${text}”`).join(', ');
-    return `Pasted without the formatting Markdown can't save inside a word: ${quoted}`;
+    const said = 'Pasted without the formatting Markdown can\'t save inside a word';
+    const words = [...new Set(texts.map(text => text.trim()))].filter(text => /[^\p{P}\p{S}\s]/u.test(text));
+    return words.length === 0 ? `${said}.` : `${said}: ${words.map(text => `“${text}”`).join(', ')}`;
 }
 
 /** Whether pasted HTML, as the browser parsed it, holds anything copied in a Visual Editor: its delimiters are somebody's. */
