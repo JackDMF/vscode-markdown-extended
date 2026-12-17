@@ -1,3 +1,5 @@
+import type { EditorState, Transaction } from 'prosemirror-state';
+import { textTyped } from '../../../src/editor/addresses';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Node } from 'prosemirror-model';
@@ -52,4 +54,10 @@ export function replaceChild(doc: Node, index: number, replacement: Node): Node 
 /** A copy of `node` with `src` cleared: what the fidelity plugin leaves after an edit. */
 export function touched(node: Node, content = node.content): Node {
     return node.type.create({ ...node.attrs, src: null }, content, node.marks);
+}
+
+/** `text` typed over `[from, to)`, as the page's text input puts it in (`typedTextPlugin`): an edit by a test is none unless it says so. */
+export function typeText(state: EditorState, text: string, from: number, to = from): Transaction {
+    textTyped(state.doc, from, to, text);
+    return state.tr.insertText(text, from, to);
 }

@@ -187,11 +187,11 @@ suite('Editor emphasis delimiters: a mark keeps its delimiter, its colour (#226)
         }
     });
 
-    test('a URL a place takes in no other form is refused, not written as `*`', () => {
+    test('a URL a place takes in no other form is written as text, its `_` kept', () => {
         const p = S.nodes.table_cell.create(null, [t('dort https://example.com/a|b', S.marks.em.create({ markup: '_' }))]);
         const table = touched(S.nodes.table.create(null, [S.nodes.table_row.create(null, [S.nodes.table_header.create(null, [t('a')])]), S.nodes.table_row.create(null, [p])]));
-        assert.ok(write(S.nodes.doc.create(null, [table])).includes('_dort https://example.com/a'), 'still `_`');
-        assert.ok(literalNotReadBack(table) !== null);
+        assert.ok(write(S.nodes.doc.create(null, [table])).includes('_dort https:\\//example.com/a\\|b_'), write(S.nodes.doc.create(null, [table])));
+        assert.strictEqual(literalNotReadBack(table), null);
     });
 
     for (const kind of SIX) {

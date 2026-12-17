@@ -45,7 +45,8 @@ interface RuleList {
     __rules__?: { name: string; fn: unknown }[];
 }
 
-function ruleOf(ruler: unknown, name: string): ((...args: unknown[]) => unknown) | undefined {
+/** The rule of `ruler` named `name`. */
+export function ruleOf(ruler: unknown, name: string): ((...args: unknown[]) => unknown) | undefined {
     return (ruler as RuleList).__rules__?.find(rule => rule.name === name)?.fn as ((...args: unknown[]) => unknown) | undefined;
 }
 

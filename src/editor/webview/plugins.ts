@@ -10,6 +10,7 @@ import { DEFAULT_FENCE } from '../fences';
 import { fidelityPlugin } from '../fidelity';
 import { REDO_BINDINGS, UNDO_BINDING } from '../keys';
 import { emojiKeymap, emojiPlugin } from './emoji';
+import { addressPlugin, typedTextPlugin } from './addresses';
 import { footnoteIndexPlugin, footnoteInputRules, footnoteKeymap } from './footnotes';
 import { currentReadsWikiEmbeds } from '../inlineEngine';
 import { editorSchema } from '../schema';
@@ -187,6 +188,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
     return [
         // First: every key below reads the selection the DOM shows.
         domSelectionFirst(),
+        // Before every plugin that puts typed text in itself: what is typed is said (an address' end asks for it).
+        typedTextPlugin(),
         // Before every rule and key that would replace a selection: a selected source block refuses them
         // (and any transaction that would remove it, `filterTransaction`).
         sourceBlockPlugin(),
@@ -225,6 +228,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         wikiEmbedPastePlugin(wikiEmbeds, pasted.parses),
         admonitionTitlesPlugin(),
         ...tablesPlugins(),
+        // Before the emoji plugin, which reads the document with the addresses followed.
+        addressPlugin(),
         // Before the fidelity plugin, which then clears `src` for the whole edit, this plugin's included.
         emojiPlugin(),
         // HTML pasted from outside: its formatting inside a word, written as the parser reads it there. After the hint's plugin, whose view it shows a hint in.

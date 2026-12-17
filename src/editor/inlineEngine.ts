@@ -10,6 +10,7 @@ import { WIKI_EMBED_TOKEN, readsWikiEmbeds } from '../plugin/markdownItWikiEmbed
 import { EMOJI_RULE, readsEmoji } from '../plugin/markdownItEmoji';
 import { hasEnabledRule } from '../plugin/shared';
 import { configureLinkify } from '../syntax/linkify';
+import { addressSourceOf, useAddressSources, wwwIn } from './addresses';
 import { EMOJI_PLACES_OPTION, WIKI_EMBED_TOKENS_OPTION } from '../syntax/markers';
 
 /**
@@ -259,7 +260,11 @@ export function createInlineEngine(definition: InlineEngineDefinition, withFront
     }
     // As the host's engine reads them in place (`createEditorEngine`), where a read-back asks for it.
     useFootnotesInPlace(md);
-    return definition.math ? useMathStandIn(md) : md;
+    if (definition.math) {
+        useMathStandIn(md);
+    }
+    useAddressSources(md);
+    return md;
 }
 
 /** The definition the page reads with now (`setCurrentInlineDefinition`), and the engines built from it, made when first asked. */
@@ -407,37 +412,42 @@ export function sidebarsIn(tokens: readonly Token[]): ReadSidebar[] {
 }
 
 /**
- * A link the parser read by itself in a text, not from `[…](…)`: its text and
- * address as the parser gives them, and where that text stands — `null` when
+ * A link the parser read by itself in a text, not from `[…](…)`: its text as
+ * that text spells it (`addresses.ts`), its address as the parser gives it, and where that text stands — `null` when
  * that is not certain (`readAutoLinks`).
  */
 export interface ReadAutoLink {
     text: string;
     href: string;
+    /** Read without `<…>`: linkify's. */
+    bare: boolean;
     start: number | null;
 }
 
 /**
  * The links `md` reads in `text`, a textblock's inline content, by
- * themselves (`info` `auto`: linkify's and `<…>` autolinks), in their order.
+ * themselves (`info` `auto`: linkify's and `<…>` autolinks), and the `www.…` it
+ * reads whole in a text (`wwwIn`, no `href`), in their order.
  * The parser gives no source offsets, so a link is placed only where its
  * text stands in `text` exactly as many times as links of that text were
  * read: then the k-th such link is the k-th place. Links never overlap, so
  * a place inside a link already placed is none of another text's, and the
  * count is taken again without it until no more are placed
  * (`http://e.com/p1` inside a placed `http://e.com/p10`). Otherwise — the
- * text stands elsewhere too (`thttp://x.com and http://x.com`), or the
- * parser normalised it (`%41` read as `A`) — none of those links is placed,
- * and the caller is told so rather than given a guess. What reads where a
+ * text stands elsewhere too (`thttp://x.com and http://x.com`) — none of
+ * those links is placed, and the caller is told so rather than given a guess. What reads where a
  * bare link starts and ends, so nothing models it.
  */
 export function readAutoLinks(md: MarkdownIt, text: string): ReadAutoLink[] {
-    const read: { text: string; href: string }[] = [];
+    const read: Omit<ReadAutoLink, 'start'>[] = [];
     const children = md.parseInline(text, {}).flatMap(t => t.children ?? []);
     children.forEach((token, i) => {
         if (token.type === 'link_open' && token.info === 'auto') {
             const next = children[i + 1];
-            read.push({ text: next !== undefined && next.type === 'text' ? next.content : '', href: token.attrGet('href') ?? '' });
+            const shown = next !== undefined && next.type === 'text' ? next.content : '';
+            read.push({ text: addressSourceOf(token)?.written ?? shown, href: token.attrGet('href') ?? '', bare: token.markup === 'linkify' });
+        } else if (token.type === 'text' && children[i - 1]?.type !== 'link_open') {
+            read.push(...wwwIn(token.content).map(a => ({ text: token.content.slice(a.from, a.to), href: a.href, bare: true })));
         }
     });
     const counts = new Map<string, number>();

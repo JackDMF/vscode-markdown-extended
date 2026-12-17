@@ -43,7 +43,7 @@ import { BoxText, EditorPort, HeadingView, InjectedBlockView, InlineAtomView, Ra
 import { PropertiesView } from './properties';
 import { lensPlugin, lensVerbsAt, setLensesTransaction } from './lenses';
 import { linkClickPlugin } from './links';
-import { settled } from './markSpace';
+import { settledPage } from './settled';
 import { objectToolbarPlugin } from './objectToolbar';
 import { HistoryCommands, editorPlugins } from './plugins';
 import { sortFootnotesCommand } from './footnotes';
@@ -155,10 +155,11 @@ function serialize(doc: Node): string {
 
 /**
  * The text of the page as it is written: with the spaces beside emphasised
- * words it still owes, as while a composition runs (`markSpace.ts`).
+ * words it still owes and the addresses it has typed into followed, as while
+ * a composition runs (`settledPage`).
  */
 function pageText(shown: EditorView): string {
-    return serialize(settled(shown.state).doc);
+    return serialize(settledPage(shown.state).doc);
 }
 
 /**
@@ -174,7 +175,7 @@ const caretReporter = new CaretReporter({
         if (!view || !current) {
             return undefined;
         }
-        const { doc, selection } = settled(view.state);
+        const { doc, selection } = settledPage(view.state);
         const map = pageMap(doc);
         // A source box or a property's field is not a place in the text: no caret while one has the focus.
         if (inControl()) {
@@ -740,7 +741,7 @@ function insertBlock(msg: Extract<HostMessage, { type: 'insertBlock' }>): void {
     }
     const at = before.resolve(inserted.pos).index(0);
     // As written, and so as the host's parse will have it.
-    const now = settled(view.state).doc;
+    const now = settledPage(view.state).doc;
     insertedBlock = {
         requestId: msg.requestId,
         start: inserted.pos,

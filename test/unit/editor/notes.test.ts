@@ -24,7 +24,7 @@ import { editorPlugins } from '../../../src/editor/webview/plugins';
 import { MarkdownIt } from '../../../src/@types/markdown-it';
 import { createEditorEngine } from '../../../src/editor';
 import { plugins } from '../../../src/plugin/plugins';
-import { hostEngine, repoRoot, topChildren, touched } from './helpers';
+import { hostEngine, repoRoot, topChildren, touched, typeText } from './helpers';
 import { saidText } from '../../../src/editor/tips';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -574,12 +574,12 @@ suite('Editor notes: a seam the file already holds is never refused, only one th
     });
 
     test('a seam the edit makes is still refused, in a plain paragraph and beside one the file holds', () => {
-        // Deleting the space glues the sidebar to the link: written `[…](…)`, the link ends before the marker.
+        // Deleting the space glues the sidebar to the link: written `<…>`, the link ends before the marker.
         const spaced = read('See http://e.com/ $note$ here.\n');
         const sidebar = posOf(spaced.doc, 'note') - 1;
         const glue = spaced.tr.delete(sidebar - 1, sidebar);
         assert.strictEqual(noteRefusal(glue), null);
-        assert.strictEqual(text(spaced.apply(glue)), 'See [http://e.com/](http://e.com/)$note$ here.\n');
+        assert.strictEqual(text(spaced.apply(glue)), 'See <http://e.com/>$note$ here.\n');
         assert.deepStrictEqual(sidebarsAfterSave(spaced.apply(glue)), ['left_sidebar']);
         // A second sidebar in a paragraph whose first one is held after a URL is judged on its own.
         const both = read('See (http://e.com)$note$ and $more$ here.\n');
@@ -616,20 +616,20 @@ suite('Editor notes: a seam the file already holds is never refused, only one th
         }
     });
 
-    test('an edit after which linkify would read a marker the file holds into a bare link applies: the link is written [url](url), wherever the edit is made', () => {
+    test('an edit after which linkify would read a marker the file holds into a bare link applies: the link is written <url>, wherever the edit is made', () => {
         const at = (needle: string, offset = 0) => (s: EditorState) => posOf(s.doc, needle) + offset;
         const edits: [string, string, (state: EditorState) => Transaction, string][] = [
             // The URL's closing bracket or quote deleted, or replaced by a character a URL holds.
-            ['delete ")"', 'See (http://e.com/)$note$ here.\n', s => s.tr.delete(sidebarAt(s.doc) - 1, sidebarAt(s.doc)), 'See ([http://e.com/](http://e.com/)$note$ here.\n'],
-            ['delete the closing quote', 'See "http://e.com/"$note$ here.\n', s => s.tr.delete(sidebarAt(s.doc) - 1, sidebarAt(s.doc)), 'See "[http://e.com/](http://e.com/)$note$ here.\n'],
-            ['replace ")" by ","', 'See (http://e.com/)$note$ here.\n', s => s.tr.insertText(',', sidebarAt(s.doc) - 1, sidebarAt(s.doc)), 'See ([http://e.com/](http://e.com/),$note$ here.\n'],
+            ['delete ")"', 'See (http://e.com/)$note$ here.\n', s => s.tr.delete(sidebarAt(s.doc) - 1, sidebarAt(s.doc)), 'See (<http://e.com/>$note$ here.\n'],
+            ['delete the closing quote', 'See "http://e.com/"$note$ here.\n', s => s.tr.delete(sidebarAt(s.doc) - 1, sidebarAt(s.doc)), 'See "<http://e.com/>$note$ here.\n'],
+            ['replace ")" by ","', 'See (http://e.com/)$note$ here.\n', s => s.tr.insertText(',', sidebarAt(s.doc) - 1, sidebarAt(s.doc)), 'See (<http://e.com/>,$note$ here.\n'],
             // A bracket the URL opened, closed by the sidebar's text or the text after it: linkify would read on through the marker.
-            ['")" typed at the end of the sidebar', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')', at('note', 4)(s)), 'See [http://e.com/](http://e.com/)($note)$ here.\n'],
-            ['")" typed at the start of the sidebar', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')', at('note')(s)), 'See [http://e.com/](http://e.com/)($)note$ here.\n'],
-            ['")" typed right after the closer', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')', at(' here')(s)), 'See [http://e.com/](http://e.com/)($note$) here.\n'],
-            ['")x" typed right after the closer', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')x', at(' here')(s)), 'See [http://e.com/](http://e.com/)($note$)x here.\n'],
-            ['" x" deleted after the closer', 'See http://e.com/($note$ x) here.\n', s => s.tr.delete(at(' x')(s), at(' x', 2)(s)), 'See [http://e.com/](http://e.com/)($note$) here.\n'],
-            ['"}" typed at the end of the sidebar', 'See http://e.com/{$note$ here.\n', s => s.tr.insertText('}', at('note', 4)(s)), 'See [http://e.com/](http://e.com/){$note}$ here.\n'],
+            ['")" typed at the end of the sidebar', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')', at('note', 4)(s)), 'See <http://e.com/>($note)$ here.\n'],
+            ['")" typed at the start of the sidebar', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')', at('note')(s)), 'See <http://e.com/>($)note$ here.\n'],
+            ['")" typed right after the closer', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')', at(' here')(s)), 'See <http://e.com/>($note$) here.\n'],
+            ['")x" typed right after the closer', 'See http://e.com/($note$ here.\n', s => s.tr.insertText(')x', at(' here')(s)), 'See <http://e.com/>($note$)x here.\n'],
+            ['" x" deleted after the closer', 'See http://e.com/($note$ x) here.\n', s => s.tr.delete(at(' x')(s), at(' x', 2)(s)), 'See <http://e.com/>($note$) here.\n'],
+            ['"}" typed at the end of the sidebar', 'See http://e.com/{$note$ here.\n', s => s.tr.insertText('}', at('note', 4)(s)), 'See <http://e.com/>{$note}$ here.\n'],
         ];
         for (const [label, source, edit, saved] of edits) {
             const state = read(source);
@@ -647,18 +647,17 @@ suite('Editor notes: a seam the file already holds is never refused, only one th
             assert.deepStrictEqual(sidebarsAfterSave(after), ['left_sidebar'], `${label}: after the sidebar, read back`);
         }
         // A `[` after the URL is written escaped, and linkify would take that backslash into a bare
-        // link: the link is written `[…](…)`, which ends it there, so a `]` typed closes nothing.
+        // link: the link is written `<…>`, which ends it there, so a `]` typed closes nothing.
         const bracket = read('See http://e.com/[$note$ here.\n');
         const closed = bracket.tr.insertText(']', posOf(bracket.doc, 'note') + 4);
         assert.strictEqual(noteRefusal(closed), null, '"]" typed at the end of the sidebar');
-        assert.strictEqual(text(bracket.apply(closed)), 'See [http://e.com/](http://e.com/)\\[$note\\]$ here.\n');
+        assert.strictEqual(text(bracket.apply(closed)), 'See <http://e.com/>\\[$note\\]$ here.\n');
         assert.deepStrictEqual(sidebarsAfterSave(bracket.apply(closed)), ['left_sidebar'], '"]" typed: read back');
-        // A `/` typed in place of the `)` is text after the link, not part of it: linkify would read it in,
-        // so the link is written `[…](…)`, which ends it before the sidebar, and the edit applies.
+        // A `/` typed in place of the `)` is the address' next character, and the link leads there (#231).
         const slashed = read('See (http://e.com)$note$ here.\n');
-        const slash = slashed.tr.insertText('/', sidebarAt(slashed.doc) - 1, sidebarAt(slashed.doc));
+        const slash = typeText(slashed, '/', sidebarAt(slashed.doc) - 1, sidebarAt(slashed.doc));
         assert.strictEqual(noteRefusal(slash), null, 'replace ")" by "/"');
-        assert.strictEqual(text(slashed.apply(slash)), 'See ([http://e.com](http://e.com)/$note$ here.\n');
+        assert.strictEqual(text(slashed.apply(slash)), 'See (<http://e.com/>$note$ here.\n');
         assert.deepStrictEqual(sidebarsAfterSave(slashed.apply(slash)), ['left_sidebar'], 'replace ")" by "/": read back');
         // Text before the scheme is not linkify's: deleting the `(` keeps the run, and the sidebar.
         const opened = read('See (http://e.com)$note$ here.\n');
@@ -793,7 +792,7 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         });
         return state.tr.delete(at - 1, at);
     };
-    const typeAtEnd = (state: EditorState) => state.tr.insertText('Z', state.doc.child(0).nodeSize - 1);
+    const typeAtEnd = (state: EditorState) => typeText(state, 'Z', state.doc.child(0).nodeSize - 1);
 
     test('the page\'s engine is the host\'s: every inline plugin its registry runs, in its order, with its settings', () => {
         assert.deepStrictEqual(inlineEngineDefinition(hostEngine()), DEFAULT_INLINE_ENGINE);
@@ -841,20 +840,21 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         assert.ok(emojiOf(page, 'Hello :) there\n').includes('EMOJI(smiley=:))'));
     });
 
-    test('a space deleted before a sidebar after an address is refused where the line as written lets linkify read on, unless the address is a link', () => {
-        // `C\+\+http…`: the escape ends the text before the scheme, and linkify reads the URL the page holds as text.
+    test('a space deleted before a sidebar after an address applies: the address ends before the marker, however the line is written', () => {
+        // `C\+\+http…`: the escape ends the text before the scheme, and linkify would read the URL the page holds as text.
         const plain = read('C++http://e.com/ $x$ here.\n');
         assert.deepStrictEqual(sidebarsIn('C++http://e.com/ $x$ here.\n'), ['left_sidebar']);
         const plainTr = deleteBeforeSidebar(plain);
-        assert.strictEqual(noteRefusal(plainTr), SIDEBAR_GLUED_URL);
-        assert.ok(plain.apply(plainTr).doc === plain.doc, 'the filter refuses it');
-        // At the line start the page holds a link: written `[…](…)`, it ends before the marker.
+        assert.strictEqual(noteRefusal(plainTr), null);
+        assert.strictEqual(text(plain.apply(plainTr)), 'C\\+\\+http:\\//e.com/$x$ here.\n');
+        assert.deepStrictEqual(sidebarsIn(text(plain.apply(plainTr))), ['left_sidebar']);
+        // At the line start the page holds a link: written `<…>`, it ends before the marker.
         for (const source of ['-http://e.com/ $x$ here.\n']) {
             const state = read(source);
             assert.deepStrictEqual(sidebarsIn(source), ['left_sidebar'], source);
             const tr = deleteBeforeSidebar(state);
             assert.strictEqual(noteRefusal(tr), null, source);
-            assert.ok(text(state.apply(tr)).includes('[http://e.com/](http://e.com/)$x$ here.'), text(state.apply(tr)));
+            assert.ok(text(state.apply(tr)).includes('<http://e.com/>$x$ here.'), text(state.apply(tr)));
             assert.deepStrictEqual(sidebarsIn(text(state.apply(tr))), ['left_sidebar'], `${source}: read back`);
         }
         // In the middle of a line `-http` is no scheme to linkify, and the sidebar reads back.
@@ -896,10 +896,33 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         }
     });
 
+    test('a line whose character reference the editor writes out keeps its sidebar: the address it spells is written <…>', () => {
+        // The address once written out would read the sidebar in.
+        for (const source of ['See h&#116;tp://e.com/$x$ here.\n', 'See http:\\/\\/e.com/$x$ here.\n']) {
+            const state = read(source);
+            assert.deepStrictEqual(sidebarsIn(source), ['left_sidebar'], source);
+            const tr = typeAtEnd(state);
+            assert.strictEqual(noteRefusal(tr), null, source);
+            assert.strictEqual(text(state.apply(tr)), 'See <http://e.com/>$x$ here.Z\n', source);
+            assert.deepStrictEqual(sidebarsIn(text(state.apply(tr))), ['left_sidebar'], `${source}: read back`);
+            assert.strictEqual(markRefusal(select(state, 'x'), editorSchema.marks.strong, '**'), null, `${source}: bold is not disabled`);
+        }
+    });
+
+    test('an edit after which an address written behind an escape would read a sidebar in is refused', () => {
+        const source = 'SC++http://e.com/$x$ here.\n';
+        const state = read(source);
+        assert.deepStrictEqual(sidebarsIn(source), ['left_sidebar']);
+        assert.strictEqual(noteRefusal(typeAtEnd(state)), null, 'typed elsewhere');
+        const tr = state.tr.insertText(']', posOf(state.doc, 'SC') + 2);
+        assert.strictEqual(noteRefusal(tr), SIDEBAR_GLUED_URL);
+        assert.ok(state.apply(tr).doc === state.doc, 'the filter refuses it');
+    });
+
     test('a line whose character reference the editor would write out is refused with that cause', () => {
-        // The address once written out reads the sidebar in.
+        // `1\+\+http…`: the escape ends the text before the scheme, and the address once written out reads the sidebar in.
         for (const [source, before, after] of [
-            ['See h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
+            ['See 1++h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
         ] as [string, string[], string[]][]) {
             const state = read(source);
             assert.deepStrictEqual(sidebarsIn(source), before, source);
@@ -912,26 +935,26 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         }
     });
 
-    test('a link the save could only write bare so that it reads otherwise is written [text](url): the line stays editable', () => {
+    test('a link the save could only write bare so that it reads otherwise is written <url>: the line stays editable', () => {
         // The `.` once written out would take the address apart, and its `$x$` would read as a sidebar.
         const source = 'x&#46;http://e.com/$x$\n';
         assert.deepStrictEqual(sidebarsIn(source), []);
         const state = read(source);
         const tr = typeAtEnd(state);
         assert.strictEqual(noteRefusal(tr), null);
-        assert.strictEqual(text(state.apply(tr)), 'x.[http://e.com/\\$x\\$](http://e.com/$x$)Z\n');
+        assert.strictEqual(text(state.apply(tr)), 'x.<http://e.com/$x$Z>\n');
         assert.deepStrictEqual(sidebarsIn(text(state.apply(tr))), []);
         assert.strictEqual(markRefusal(select(state, 'x'), editorSchema.marks.strong, '**'), null, 'bold is not disabled');
     });
 
-    test('a link whose scheme an edit breaks stays the link the page shows, and what it holds no sidebar', () => {
-        // The address holds `$x$`; with its scheme broken it is no URL to linkify, so it is written `[…](…)`.
+    test('a link whose scheme an edit breaks is text, as the page shows it, and what it holds no sidebar', () => {
+        // The address holds `$x$`; with its scheme broken it is no URL, and no link to one the page does not show (#231).
         const state = read('See http://e.com/$x$ here.\n');
         assert.deepStrictEqual(sidebarsIn('See http://e.com/$x$ here.\n'), []);
         const p = posOf(state.doc, 'http') + 3;
         const tr = state.tr.delete(p, p + 1);
         assert.strictEqual(noteRefusal(tr), null);
-        assert.strictEqual(text(state.apply(tr)), 'See [htt://e.com/\\$x\\$](http://e.com/$x$) here.\n');
+        assert.strictEqual(text(state.apply(tr)), 'See htt://e.com/\\$x\\$ here.\n');
         assert.deepStrictEqual(sidebarsIn(text(state.apply(tr))), []);
         // Text elsewhere in it is typed: the address and what it holds are read as they were.
         const typed = state.apply(state.tr.insertText('X', posOf(state.doc, 'See') + 1));
@@ -968,33 +991,38 @@ suite('Editor notes: what the save writes again is what is read back', () => {
         const $pos = doc.resolve(posOf(doc, needle));
         return { textblock: $pos.parent, block: $pos.node(1) };
     };
-    // The other textblock spells `$x$` so that, written out, it reads otherwise: in each list, quote and table the edit is in another one.
-    const besides: [string, string, string[], string[]][] = [
-        ['a list, a sidebar lost', '- edit me\n- See h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
-        ['a quote, a sidebar lost', '> edit me\n>\n> See h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
-        ['a table, a sidebar lost', '| a | b |\n| - | - |\n| edit me | See h&#116;tp://e.com/$x$ here. |\n', ['left_sidebar'], []],
-    ];
-    // A textblock whose link would read otherwise written bare is written with the link `[…](…)`: nothing to refuse.
-    const writtenInline: [string, string][] = [
-        ['a list', '- edit me\n- x&#46;http://e.com/$x$ y\n'],
-        ['a quote', '> edit me\n>\n> x&#46;http://e.com/$x$ y\n'],
-        ['a table', '| a | b |\n| - | - |\n| edit me | x&#46;http://e.com/$x$ y |\n'],
+    // The other textblock holds an address that, written bare, would read otherwise — take the sidebar after it in, or
+    // be taken apart by the text before it: in each list, quote and table the edit is in another one.
+    const besides: [string, string, string[], string][] = [
+        ['a list, a sidebar', '- edit me\n- See h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], 'See <http://e.com/>$x$ here.'],
+        ['a quote, a sidebar', '> edit me\n>\n> See h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], 'See <http://e.com/>$x$ here.'],
+        ['a table, a sidebar', '| a | b |\n| - | - |\n| edit me | See h&#116;tp://e.com/$x$ here. |\n', ['left_sidebar'], 'See <http://e.com/>$x$ here.'],
+        ['a list, a link', '- edit me\n- x&#46;http://e.com/$x$ y\n', [], 'x.<http://e.com/$x$> y'],
+        ['a quote, a link', '> edit me\n>\n> x&#46;http://e.com/$x$ y\n', [], 'x.<http://e.com/$x$> y'],
+        ['a table, a link', '| a | b |\n| - | - |\n| edit me | x&#46;http://e.com/$x$ y |\n', [], 'x.<http://e.com/$x$> y'],
     ];
 
-    test('an edit beside a textblock whose link the save writes [text](url) applies, and that textblock reads as shown', () => {
-        for (const [label, source] of writtenInline) {
+    test('an edit beside a textblock whose address the save writes <…> applies, and that textblock reads as shown', () => {
+        for (const [label, source, sidebars, written] of besides) {
             const state = read(source);
-            assert.deepStrictEqual(sidebarsIn(source), [], label);
+            assert.deepStrictEqual(sidebarsIn(source), sidebars, label);
             const tr = state.tr.insertText('Z', posOf(state.doc, 'edit'));
             assert.strictEqual(noteRefusal(tr), null, label);
             const saved = text(state.apply(tr));
-            assert.ok(saved.includes('x.[http://e.com/\\$x\\$](http://e.com/$x$) y'), `${label}: ${saved}`);
-            assert.deepStrictEqual(sidebarsIn(saved), [], `${label}: read back`);
+            assert.ok(saved.includes(written), `${label}: ${saved}`);
+            assert.deepStrictEqual(sidebarsIn(saved), sidebars, `${label}: read back`);
         }
     });
 
+    // The other textblock holds an address behind an escape (`1\+\+http…`) that, written out, takes the sidebar after it in.
+    const rewritten: [string, string, string[], string[]][] = [
+        ['a list, a sidebar lost', '- edit me\n- See 1++h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
+        ['a quote, a sidebar lost', '> edit me\n>\n> See 1++h&#116;tp://e.com/$x$ here.\n', ['left_sidebar'], []],
+        ['a table, a sidebar lost', '| a | b |\n| - | - |\n| edit me | See 1++h&#116;tp://e.com/$x$ here. |\n', ['left_sidebar'], []],
+    ];
+
     test('an edit is refused where the save would write another item, paragraph or cell of its block so that it reads otherwise', () => {
-        for (const [label, source, before, after] of besides) {
+        for (const [label, source, before, after] of rewritten) {
             const state = read(source);
             assert.deepStrictEqual(sidebarsIn(source), before, label);
             const tr = state.tr.insertText('Z', posOf(state.doc, 'edit'));
@@ -1008,11 +1036,11 @@ suite('Editor notes: what the save writes again is what is read back', () => {
     });
 
     test('the refusal beside an edit names the block and the textblock, and the reference only where that textblock spells one', () => {
-        const state = read('| a | b |\n| - | - |\n| edit me | See h&#116;tp://e.com/$x$ here. |\n');
+        const state = read('| a | b |\n| - | - |\n| edit me | See 1++h&#116;tp://e.com/$x$ here. |\n');
         const reason = saidText(noteRefusal(state.tr.insertText('Z', posOf(state.doc, 'edit'))) ?? 'none');
         assert.strictEqual(reason, `This table can't be changed here: row 1 of it wouldn't keep its sidebar — it spells a character as &#…;. Fix row 1 once with "Show in text editor".`);
         // `&amp;` stands in the first item; the second reads otherwise for another cause (`\/` written out as `/`).
-        const source = '- Tom &amp; Jerry\n- See http:\\/\\/e.com/$x$ here.\n';
+        const source = '- Tom &amp; Jerry\n- See 1++http:\\/\\/e.com/$x$ here.\n';
         assert.deepStrictEqual(sidebarsIn(source), ['left_sidebar']);
         const list = read(source);
         assert.strictEqual(noteRefusal(list.tr.insertText('Z', posOf(list.doc, 'here'))), SIDEBAR_REWRITTEN, 'its own text holds no reference');
@@ -1021,7 +1049,7 @@ suite('Editor notes: what the save writes again is what is read back', () => {
     });
 
     test('a line whose source an earlier edit has cleared is refused without naming a cause it can no longer see', () => {
-        const state = read('See h&#116;tp://e.com/$x$ here.\n');
+        const state = read('See 1++h&#116;tp://e.com/$x$ here.\n');
         const cleared = EditorState.create({ doc: state.doc.type.create(null, topChildren(state.doc).map(n => touched(n))), plugins: editorPlugins() });
         assert.strictEqual(noteRefusal(cleared.tr.insertText('Z', posOf(cleared.doc, 'here'))), SIDEBAR_REWRITTEN);
     });
@@ -1066,6 +1094,8 @@ suite('Editor notes: what the save writes again is what is read back', () => {
 
 suite('Editor notes: the check reads the plan the fidelity plugin applies', () => {
     const SPELLED = 'See h&#116;tp://e.com/$x$ here';
+    /** Behind an escape, where the address written out takes the sidebar in. */
+    const LOST = 'See 1++h&#116;tp://e.com/$x$ here';
     const read = (source: string) => EditorState.create({ doc: parseDocument(hostEngine(), source, {}).doc, plugins: editorPlugins() });
     /** A drag-copy of the whole top-level block at `from`, dropped at `at`: its slice carries the same node object. */
     const copyBlock = (state: EditorState, from: number, at: number) => {
@@ -1075,7 +1105,7 @@ suite('Editor notes: the check reads the plan the fidelity plugin applies', () =
     };
 
     test('a copy of a heading carrying an id is written without it, by rule, and refused where it would then lose its sidebar', () => {
-        const source = `## ${SPELLED} {#t}\n\nEnd.\n`;
+        const source = `## ${LOST} {#t}\n\nEnd.\n`;
         const state = read(source);
         const tr = copyBlock(state, 0, state.doc.content.size);
         assert.strictEqual(noteRefusal(tr), SIDEBAR_REWRITTEN_REFERENCE);
@@ -1083,10 +1113,27 @@ suite('Editor notes: the check reads the plan the fidelity plugin applies', () =
     });
 
     test('a copy dropped before its original is the copy: refused for the copy, and the original is not rewritten', () => {
-        const source = `Intro.\n\n## ${SPELLED} {#t}\n\nBody.\n`;
+        const source = `Intro.\n\n## ${LOST} {#t}\n\nBody.\n`;
         const state = read(source);
         const tr = copyBlock(state, state.doc.child(0).nodeSize, 0);
         assert.strictEqual(noteRefusal(tr), SIDEBAR_REWRITTEN_REFERENCE);
+        // The plan rewrites the copy at the start, and not the original.
+        assert.deepStrictEqual(writtenEdit(tr).rewritten.map(b => [b.offset, b.copyOf]), [[0, state.doc.child(0).nodeSize]]);
+    });
+
+    test('a copy of a heading carrying an id is written without it, by rule, and keeps its sidebar', () => {
+        const source = `## ${SPELLED} {#t}\n\nEnd.\n`;
+        const state = read(source);
+        const tr = copyBlock(state, 0, state.doc.content.size);
+        assert.strictEqual(noteRefusal(tr), null);
+        assert.strictEqual(text(state.apply(tr)), `${source}\n## See <http://e.com/>$x$ here\n`);
+    });
+
+    test('a copy dropped before its original is the copy: written by rule, and the original is not rewritten', () => {
+        const source = `Intro.\n\n## ${SPELLED} {#t}\n\nBody.\n`;
+        const state = read(source);
+        const tr = copyBlock(state, state.doc.child(0).nodeSize, 0);
+        assert.strictEqual(noteRefusal(tr), null);
         // The plan rewrites the copy at the start, and not the original.
         assert.deepStrictEqual(writtenEdit(tr).rewritten.map(b => [b.offset, b.copyOf]), [[0, state.doc.child(0).nodeSize]]);
         // Where nothing reads otherwise, the copy applies, and the original keeps its id where it stands.

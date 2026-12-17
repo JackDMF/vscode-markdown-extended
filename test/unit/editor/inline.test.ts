@@ -3,7 +3,7 @@ import { Node } from 'prosemirror-model';
 import { EDITABLE_TOP_NODES, ParsedDocument, editorSchema, parseDocument, serializeDocument } from '../../../src/editor';
 import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
 import { noteRef } from '../../../src/editor/schema';
-import { OrderedInlineState, SIDEBAR_GLUED_AFTER, SIDEBAR_GLUED_BEFORE, SIDEBAR_GLUED_URL, setInlineEngine, unwritableInNote } from '../../../src/editor/serialize';
+import { OrderedInlineState, SIDEBAR_GLUED_AFTER, SIDEBAR_GLUED_BEFORE, setInlineEngine, unwritableInNote } from '../../../src/editor/serialize';
 import { MarkdownSerializerState } from 'prosemirror-markdown';
 import { drawInline } from './fakeDom';
 import { hostEngine, topChildren, touched } from './helpers';
@@ -253,10 +253,10 @@ suite('Editor inline constructs: written back by rule', () => {
         assert.strictEqual(refusal([t('see x'), badge, left(t('y')), t(' z')]), SIDEBAR_GLUED_BEFORE);
         assert.strictEqual(refusal([t('see '), left(t('y')), badge, t('5 z')]), SIDEBAR_GLUED_AFTER);
         // A link linkify would not read bare where it stands — its marker read into it, no scheme after a
-        // sidebar's `$` — is written `[…](…)`, whose brackets are no letter or digit beside the sidebar.
+        // sidebar's `$` — is written `<…>` or `[…](…)`, whose brackets are no letter or digit beside the sidebar.
         const bare = (s: string) => schema.text(s, [schema.marks.link.create({ href: s.includes(':') ? s : `http://${s}`, markup: 'linkify' })]);
         assert.strictEqual(refusal([t('visit '), bare('http://example.com'), left(t('y')), t(' z')]), null);
-        assert.strictEqual(assertRoundTrip([t('visit '), bare('http://example.com'), left(t('y')), t(' z')]), 'visit [http://example.com](http://example.com)$y$ z\n');
+        assert.strictEqual(assertRoundTrip([t('visit '), bare('http://example.com'), left(t('y')), t(' z')]), 'visit <http://example.com>$y$ z\n');
         assert.strictEqual(refusal([t('see '), left(t('y')), bare('1.example.com'), t(' z')]), null);
         assert.strictEqual(assertRoundTrip([t('see '), left(t('y')), bare('1.example.com'), t(' z')]), 'see $y$[1.example.com](http://1.example.com) z\n');
         // What the plugin reads as a sidebar is written as one.
@@ -272,7 +272,7 @@ suite('Editor inline constructs: written back by rule', () => {
         assert.strictEqual(assertRoundTrip([t('a '), left(t('y')), t('&#53; z')]), 'a $y$\\&#53; z\n');
     });
 
-    test('a sidebar right after a bare URL is refused: linkify reads its marker into the URL', () => {
+    test('a sidebar right after a URL, typed or a link: the URL ends before the marker, in <…> where linkify would read it in', () => {
         const left = (...c: Node[]) => schema.nodes.left_sidebar.create(null, c);
         const right = (...c: Node[]) => schema.nodes.right_sidebar.create(null, c);
         const refusal = (content: Node[]) => unwritableInNote(schema.topNodeType.create(null, [schema.nodes.paragraph.create(null, content)]));
@@ -292,13 +292,12 @@ suite('Editor inline constructs: written back by rule', () => {
             // A bracket the URL opened and the sidebar's text closes: linkify reads on through the marker.
             ['a bracket closed in the sidebar', [t('a http://e.com/('), left(t('y)')), t(' z')]],
         ] as [string, Node[]][]) {
-            assert.strictEqual(refusal(content), SIDEBAR_GLUED_URL, label);
-            // What the refusal prevents: written anyway, the sidebar is read into the URL.
+            assert.strictEqual(refusal(content), null, label);
             const written = serializeDocument({ doc: schema.topNodeType.create(null, [schema.nodes.paragraph.create(null, content)]), eol: '\n', tail: '' }, options);
-            assert.notStrictEqual(shape(topChildren(parseDocument(md, written).doc)[0]), shape(schema.nodes.paragraph.create(null, content)), label);
+            const back = topChildren(parseDocument(md, written).doc)[0];
+            assert.strictEqual(back.textContent, schema.nodes.paragraph.create(null, content).textContent, `${label}: ${written}`);
+            assert.ok(shape(back).includes('_sidebar'), `${label}: ${written}`);
         }
-        // Where linkify reads no URL into the marker, the sidebar is written and read back; a bare link it
-        // would read the marker into is written `[…](…)`, which ends it there.
         for (const [label, content] of [
             ['bare URL ending in /, left', [t('a '), bare('http://e.com/'), left(t('y')), t('x z')]],
             ['bare URL ending in /, right', [t('a '), bare('http://e.com/'), right(t('y')), t(' z')]],

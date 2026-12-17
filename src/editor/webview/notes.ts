@@ -32,7 +32,8 @@ import { undoInputRule } from 'prosemirror-inputrules';
 import { keymap } from 'prosemirror-keymap';
 import { EditorView } from 'prosemirror-view';
 import { Mapping } from 'prosemirror-transform';
-import { HISTORY_META, PRESERVE_SOURCE_META, asRepair, isRepair, writtenEdit } from '../fidelity';
+import { textTyped } from '../addresses';
+import { HISTORY_META, PRESERVE_SOURCE_META, asRepair, changedRangesOf, isRepair, writtenEdit } from '../fidelity';
 import { textblockSource } from '../positions';
 import { NOTE_LABELS as NOTE_NAMES } from '../refusal';
 import type { Said } from '../tips';
@@ -458,24 +459,10 @@ export function refusableRange(tr: Transaction): { from: number; to: number } | 
  * a reference anywhere else was there before them, and had its anchor.
  */
 function repairAnchors(state: EditorState, transactions: readonly Transaction[], tr: Transaction): boolean {
-    const ranges: [number, number][] = [];
-    transactions.forEach((t, k) => {
-        t.mapping.maps.forEach((map, i) => {
-            map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-                // Into the state after every transaction: the rest of this one's steps, then the later transactions.
-                let from = t.mapping.slice(i + 1).map(newStart, -1);
-                let to = t.mapping.slice(i + 1).map(newEnd, 1);
-                for (const later of transactions.slice(k + 1)) {
-                    from = later.mapping.map(from, -1);
-                    to = later.mapping.map(to, 1);
-                }
-                ranges.push([from, to]);
-            });
-        });
-    });
+    const ranges = changedRangesOf(transactions);
     let repaired = false;
     const size = state.doc.content.size;
-    for (const [from, to] of ranges) {
+    for (const { from, to } of ranges) {
         state.doc.nodesBetween(Math.max(0, from), Math.min(size, to), (node, pos, parent) => {
             if (node.type === nodes.note_ref && node.attrs.anchor === null && parent && tr.doc.nodeAt(pos)?.attrs.anchor === null) {
                 const anchor = noteRef(parent.type.name === 'marginal_note' ? 'marginal_note' : 'sidenote').attrs.anchor as string;
@@ -555,6 +542,7 @@ export function notesPlugin(embedInput: Plugin, besideMark: TypedBesideMark): Pl
                         // space beside an emphasised run, and no other: a block rule (three backticks, `# `, `- `) would turn the line holding the note into a block.
                         const { from, to } = view.state.selection;
                         const text = e.data;
+                        textTyped(view.state.doc, from, to, text);
                         if (!runWikiEmbedInput(embedInput, view, from, to, text) && !besideMark.type(view, text)) {
                             view.dispatch(view.state.tr.insertText(text).scrollIntoView());
                         }

@@ -190,7 +190,7 @@ suite('Editor notes and links (e2e)', () => {
         assert.notStrictEqual(button.disabled, 'true', button.title);
     });
 
-    test('the page reads a textblock as the engine that parsed the document: a ")" that would let linkify read a sidebar into the address is typed with linkify on, the link written [url](url), and typed as is with it off', async function () {
+    test('the page reads a textblock as the engine that parsed the document: a ")" that would let linkify read a sidebar into the address is typed with linkify on, the link written <url>, and typed as is with it off', async function () {
         this.timeout(20000);
         const source = 'See http://e.com/($note$ here.\n';
         // This extension's plugins alone: VS Code's math would claim `$…$`.
@@ -206,8 +206,8 @@ suite('Editor notes and links (e2e)', () => {
             await settle();
             assert.ok((await (editor as EditorPage).edits()).length > before, `linkify ${linkify}: typed`);
             // Written bare with linkify on, the address would run on through `($not)e$`: the link is
-            // written `[…](…)`, which ends it before the `(`, and the sidebar reads back.
-            const saved = linkify ? 'See [http://e.com/](http://e.com/)($not)e$ here.\n' : 'See http://e.com/($not)e$ here.\n';
+            // written `<…>`, which ends it before the `(`, and the sidebar reads back.
+            const saved = linkify ? 'See <http://e.com/>($not)e$ here.\n' : 'See http://e.com/($not)e$ here.\n';
             assert.strictEqual((await lastEdit())?.text, saved, `linkify ${linkify}: the save`);
             const back = parseDocument(md, saved, {}).doc;
             const sidebars: string[] = [];

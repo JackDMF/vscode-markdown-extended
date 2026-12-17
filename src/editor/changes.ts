@@ -155,7 +155,7 @@ export const MARK_CLASSES: Readonly<Record<string, typeof IGNORED | Readonly<Rec
     strike: { literal: VISIBLE },
     mark: { literal: VISIBLE },
     // `linkify` / `autolink` / `[text](href)` draw the same link.
-    link: { href: VISIBLE, title: VISIBLE, markup: META, literal: VISIBLE },
+    link: { href: VISIBLE, title: VISIBLE, markup: META, source: META, literal: VISIBLE },
     kbd: { literal: VISIBLE },
     sup: { literal: VISIBLE },
     sub: { literal: VISIBLE },

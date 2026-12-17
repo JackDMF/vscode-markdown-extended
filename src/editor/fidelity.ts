@@ -1,7 +1,9 @@
 import { Attrs, Mark, Node, Slice } from 'prosemirror-model';
 import { Plugin, PluginKey, Transaction } from 'prosemirror-state';
 import { Mapping, Transform } from 'prosemirror-transform';
+import { followAddresses, typedAfter } from './addresses';
 import { withoutId } from './attrs';
+import { currentInlineEngine } from './inlineEngine';
 import { EDITABLE_TOP_NODES } from './schema';
 import { itemTakesLiteral, literalHolder, literalsReadBack, quoteLostLiteral, unreadEmojiAsText, withFootnoteLabels } from './serialize';
 
@@ -300,10 +302,52 @@ export function applyFidelityPlan<T extends Transform>(tr: T, plan: FidelityPlan
     return tr;
 }
 
+/** The ranges `transactions`, applied one after the other, changed, in the document after them all. */
+export function changedRangesOf(transactions: readonly Transaction[]): { from: number; to: number }[] {
+    const ranges: { from: number; to: number }[] = [];
+    transactions.forEach((t, k) => {
+        t.mapping.maps.forEach((map, i) => {
+            map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+                // Into the document after them: the rest of this one's steps, then the later transactions.
+                let from = t.mapping.slice(i + 1).map(newStart, -1);
+                let to = t.mapping.slice(i + 1).map(newEnd, 1);
+                for (const later of transactions.slice(k + 1)) {
+                    from = later.mapping.map(from, -1);
+                    to = later.mapping.map(to, 1);
+                }
+                ranges.push({ from, to });
+            });
+        });
+    });
+    return ranges;
+}
+
+/**
+ * `tr` with the target of each link whose text is its address brought in step
+ * with that text, where `transactions` changed it (`followAddresses`); whether
+ * there was one, and the text typed last (`typedAfter`).
+ * Not for what puts a document back — a re-sync, an undo — nor while an input
+ * method composes, which `addressPlugin` waits out.
+ */
+export function addressesFollowed(tr: Transform, transactions: readonly Transaction[]): { followed: boolean; typed: { from: number; to: number } | null } {
+    const edits = transactions.filter(t => t.docChanged);
+    if (edits.length === 0 || edits.some(t => isPreserving(t) || isHistory(t))) {
+        return { followed: false, typed: null };
+    }
+    const typed = typedAfter(edits, isRepair);
+    if (edits.every(isRepair) || edits.some(t => t.getMeta('composition') !== undefined)) {
+        return { followed: false, typed };
+    }
+    const back = new Mapping(edits.flatMap(t => t.mapping.maps)).invert();
+    const edit = { changed: changedRangesOf(edits), before: edits[0].before, back: (pos: number) => back.map(pos), typed };
+    return { followed: followAddresses(currentInlineEngine(), tr, edit), typed };
+}
+
 /**
  * The document the save writes once `tr` is applied with the repairs the
  * page's plugins append to it — the emoji atoms it made unreadable made text
- * (`emojiPlugin`, `unreadEmojiAsText`) and `fidelityPlugin`'s attributes —
+ * (`emojiPlugin`, `unreadEmojiAsText`), the targets of the addresses it
+ * edited, before them (`addressPlugin`), and `fidelityPlugin`'s attributes —
  * and the top-level blocks of it the save writes by rule (`fidelityPlan`):
  * what the check of an edit reads (`noteRefusal` in `webview/notes.ts`), so
  * that it checks exactly the document the plugins then make: a copy whose id
@@ -314,6 +358,7 @@ export function writtenEdit(tr: Transaction): { doc: Node; rewritten: RewrittenB
     // The plan sets attributes only, so its offsets hold in the document it makes.
     const repaired = plan.updates.size === 0 ? new Transform(tr.doc) : applyFidelityPlan(new Transform(tr.doc), plan);
     const converted = new Transform(repaired.doc);
+    addressesFollowed(converted, [tr]);
     unreadEmojiAsText(converted, plan.rewritten.map(block => block.offset));
     const doc = converted.doc;
     return {
