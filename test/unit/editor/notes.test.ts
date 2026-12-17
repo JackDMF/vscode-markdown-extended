@@ -24,7 +24,7 @@ import { editorPlugins } from '../../../src/editor/webview/plugins';
 import { MarkdownIt } from '../../../src/@types/markdown-it';
 import { createEditorEngine } from '../../../src/editor';
 import { plugins } from '../../../src/plugin/plugins';
-import { hostEngine, repoRoot, topChildren, touched } from './helpers';
+import { hostEngine, repoRoot, topChildren, touched, typeText } from './helpers';
 import { saidText } from '../../../src/editor/tips';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -655,7 +655,7 @@ suite('Editor notes: a seam the file already holds is never refused, only one th
         assert.deepStrictEqual(sidebarsAfterSave(bracket.apply(closed)), ['left_sidebar'], '"]" typed: read back');
         // A `/` typed in place of the `)` is the address' next character, and the link leads there (#231).
         const slashed = read('See (http://e.com)$note$ here.\n');
-        const slash = slashed.tr.insertText('/', sidebarAt(slashed.doc) - 1, sidebarAt(slashed.doc));
+        const slash = typeText(slashed, '/', sidebarAt(slashed.doc) - 1, sidebarAt(slashed.doc));
         assert.strictEqual(noteRefusal(slash), null, 'replace ")" by "/"');
         assert.strictEqual(text(slashed.apply(slash)), 'See (<http://e.com/>$note$ here.\n');
         assert.deepStrictEqual(sidebarsAfterSave(slashed.apply(slash)), ['left_sidebar'], 'replace ")" by "/": read back');
@@ -792,7 +792,7 @@ suite('Editor notes: the page reads what it writes, with the host\'s engine', ()
         });
         return state.tr.delete(at - 1, at);
     };
-    const typeAtEnd = (state: EditorState) => state.tr.insertText('Z', state.doc.child(0).nodeSize - 1);
+    const typeAtEnd = (state: EditorState) => typeText(state, 'Z', state.doc.child(0).nodeSize - 1);
 
     test('the page\'s engine is the host\'s: every inline plugin its registry runs, in its order, with its settings', () => {
         assert.deepStrictEqual(inlineEngineDefinition(hostEngine()), DEFAULT_INLINE_ENGINE);

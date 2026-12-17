@@ -1,11 +1,14 @@
 import markdownIt from 'markdown-it';
-import { Mark, Node } from 'prosemirror-model';
-import { EditorState } from 'prosemirror-state';
+import { Fragment, Mark, Node, Slice } from 'prosemirror-model';
+import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
 import { MarkdownIt } from '../../../src/@types/markdown-it';
 import { fidelityPlugin, parseDocument, serializeDocument } from '../../../src/editor';
+import { textTyped } from '../../../src/editor/addresses';
 import { attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
 import { addressPlugin } from '../../../src/editor/webview/addresses';
-import { noteRefusal } from '../../../src/editor/webview/notes';
+import { emojiAsTextTransaction } from '../../../src/editor/webview/emoji';
+import { noteRefusal, notePasteTransaction, unwrapNote } from '../../../src/editor/webview/notes';
+import { embedAsTextTransaction } from '../../../src/editor/webview/wikiEmbeds';
 import { hostEngine } from './helpers';
 
 /**
@@ -88,6 +91,17 @@ export function* addressCases(): Generator<AddressCase> {
             }
         }
     }
+}
+
+/**
+ * Whether a key of the case makes a smiley in a note, which reads one however
+ * it is written, after an address or not, so that the key is refused: `<3`, and
+ * the `:)` the colon of a port or a password makes for one key with a `)`
+ * after it. The one limit known here, left out of the sweeps' verdict.
+ */
+export function smilesInNote(c: AddressCase): boolean {
+    const closed = c.run === '' && (c.place === 'end' || c.place === 'alone') && c.following.startsWith(')');
+    return /\+\+|!!/.test(c.line ?? '') && (c.address.includes('<3') || (!c.pasted && closed && /:\/\/[^/]*:/.test(c.address)));
 }
 
 /** What came of a case: the characters refused, what the save wrote, and why that is not what was typed, if so. */
@@ -176,6 +190,9 @@ export function outcomeOf(c: AddressCase, steps = false): AddressOutcome {
     let refused = '';
     let wrong: string | null = null;
     const apply = (piece: string) => {
+        if (!pasted) {
+            textTyped(state.doc, pos, pos, piece);
+        }
         const tr = state.tr.insert(pos, state.schema.text(piece, marks));
         if (noteRefusal(tr) !== null) {
             refused += piece;
@@ -192,6 +209,9 @@ export function outcomeOf(c: AddressCase, steps = false): AddressOutcome {
     if (place === 'alone') {
         // The run's own text gone, the address in its place: the run holds nothing else.
         const first = pasted ? insert : insert[0];
+        if (!pasted) {
+            textTyped(state.doc, at, at + 1, first);
+        }
         const tr = state.tr.replaceWith(at, at + 1, state.schema.text(first, marks));
         if (noteRefusal(tr) === null) {
             state = state.apply(tr);
@@ -298,6 +318,97 @@ export function sweepHeld(): { cases: number; changed: string[] } {
             const written = noteRefusal(tr) === null ? write(state.applyTransaction(tr).state) : 'refused';
             if (held(written) !== held(source) || written.includes('](')) {
                 tally.changed.push(`${source} -> ${written.trim()}`);
+            }
+        }
+    }
+    return tally;
+}
+
+/** The position of the first node of type `name` in `doc`. */
+function nodeAt(doc: Node, name: string): number {
+    let at = -1;
+    doc.descendants((node, pos) => {
+        at = at < 0 && node.type.name === name ? pos : at;
+        return at < 0;
+    });
+    return at;
+}
+
+/** The transaction the verb `unwrapNote(name)` dispatches with the caret in the note. */
+function textKept(state: EditorState, name: Parameters<typeof unwrapNote>[0], inside: number): Transaction {
+    let tr = state.tr;
+    const within = state.apply(state.tr.setSelection(TextSelection.create(state.doc, nodeAt(state.doc, name) + inside)));
+    unwrapNote(name)(within, made => {
+        tr = made;
+    });
+    return tr;
+}
+
+/** What puts plain text right after an address without its being typed: the line it is in, `§` the address, and the edit. */
+export const VERBS: readonly { name: string; line: string; edit: (state: EditorState) => Transaction }[] = [
+    { name: 'Remove sidebar, keep text ($)', line: 'See <§>$3$ now.', edit: s => textKept(s, 'left_sidebar', 1) },
+    { name: 'Remove sidebar, keep text (@)', line: 'See <§>@3@ now.', edit: s => textKept(s, 'right_sidebar', 1) },
+    { name: 'Remove sidenote, keep text', line: 'See <§>++3|note++ now.', edit: s => textKept(s, 'sidenote', 2) },
+    { name: 'Remove marginal note, keep text', line: 'See <§>!!3|note!! now.', edit: s => textKept(s, 'marginal_note', 2) },
+    { name: 'Emoji, Convert to text', line: 'See <§>:D now.', edit: s => emojiAsTextTransaction(s, nodeAt(s.doc, 'emoji'), nodeAt(s.doc, 'emoji') + 1) as Transaction },
+    { name: 'Wiki embed, Convert to text', line: 'See <§>![[n]] now.', edit: s => embedAsTextTransaction(s, nodeAt(s.doc, 'wiki_embed'), nodeAt(s.doc, 'wiki_embed') + 1) as Transaction },
+    ...['$x <§>$ now.', '@x <§>@ now.', '++r|x <§>++ now.', '!!r|x <§>!! now.'].map(line => ({
+        name: `a paste in ${line}`, line: `See ${line}`, edit: (s: EditorState) => {
+            const end = addressLink(s.doc).to;
+            const at = s.apply(s.tr.setSelection(TextSelection.create(s.doc, end)));
+            return notePasteTransaction(at, new Slice(Fragment.from(s.schema.text('9')), 0, 0));
+        },
+    })),
+];
+
+/** The first link in `doc`: where its text ends. */
+function addressLink(doc: Node): { to: number } {
+    let to = -1;
+    doc.descendants((node, pos) => {
+        to = to < 0 && node.marks.some(m => m.type.name === 'link') ? pos + node.nodeSize : to;
+        return to < 0;
+    });
+    return { to };
+}
+
+/** Each link of `doc`: its text and where it leads. */
+function linksOf(doc: Node): string[] {
+    const out: string[] = [];
+    doc.descendants(node => {
+        out.push(...node.marks.filter(m => m.type.name === 'link').map(m => `${node.text ?? ''} -> ${String(m.attrs.href)}`));
+    });
+    return out;
+}
+
+/** The verb `name` of `VERBS` run on `address`: the links before and after it, the file, and whether the filter refuses it. */
+export function verbOnAddress(address: string, name: string): { refused: boolean; before: string[]; after: string[]; written: string } {
+    const { line, edit } = VERBS.find(v => v.name === name) as typeof VERBS[number];
+    const state = stateOf(line.replace('§', () => address));
+    const before = linksOf(state.doc);
+    const tr = edit(state);
+    if (noteRefusal(tr) !== null) {
+        return { refused: true, before, after: [], written: write(state).trim() };
+    }
+    const next = state.applyTransaction(tr).state;
+    return { refused: false, before, after: linksOf(next.doc), written: write(next).trim() };
+}
+
+/** Every verb of `VERBS` on every address `<…>` holds whole: the cases whose link is another after it, on the page or in the file. */
+export function sweepVerbs(): { cases: number; refused: number; changed: string[] } {
+    const tally = { cases: 0, refused: 0, changed: [] as string[] };
+    for (const address of ADDRESSES) {
+        const alone = stateOf(`See <${address}> now.`).doc;
+        const whole = linksOf(alone);
+        for (const { name, line } of VERBS) {
+            const held = linksOf(stateOf(line.replace('§', () => address)).doc);
+            if (whole.length !== 1 || alone.textContent.includes('<') || held.join() !== whole.join()) {
+                continue;
+            }
+            tally.cases++;
+            const { refused, before, after, written } = verbOnAddress(address, name);
+            tally.refused += refused ? 1 : 0;
+            if (!refused && (after.join() !== before.join() || linksOf(read(`${written}\n`)).join() !== before.join())) {
+                tally.changed.push(`${name}: ${line.replace('§', () => address)} -> ${written}`);
             }
         }
     }

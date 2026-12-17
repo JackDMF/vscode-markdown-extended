@@ -1,4 +1,4 @@
-import { Mark, Node, Slice } from 'prosemirror-model';
+import { Mark, Node } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';
 import type { Transform } from 'prosemirror-transform';
@@ -445,29 +445,39 @@ export function keepTypedOn(doc: Node, typed: Range | null): void {
     }
 }
 
-/** A step that types: text in one textblock, put in or taken out, and nothing else; with the range it replaced. */
-function typingStep(tr: Transaction): (Range & { length: number }) | null {
-    const step = tr.steps[0] as unknown as { from?: number; to?: number; slice?: Slice; structure?: boolean };
-    if (tr.steps.length !== 1 || PLACED.has(String(tr.getMeta('uiEvent'))) || tr.getMeta('paste') === true || !(tr.steps[0] instanceof ReplaceStep)) {
-        return null;
-    }
-    const { from, to, slice } = step as Required<typeof step>;
-    let length = 0;
-    let textOnly = slice.openStart === 0 && slice.openEnd === 0 && tr.before.resolve(from).sameParent(tr.before.resolve(to));
-    slice.content.forEach(node => {
-        textOnly &&= node.isText;
-        length += node.nodeSize;
-    });
-    return textOnly ? { from, to, length } : null;
+/** What the keyboard is about to put into a document, by the document: the range it replaces and the text. */
+const textInput = new WeakMap<Node, Range & { text: string }>();
+
+/**
+ * Say that `text` is typed over `[from, to)` of `doc`, before the edit that
+ * puts it in: the page's text input does (`typedTextPlugin`, the notes' own
+ * `beforeinput`), and nothing else. An edit is typing only where this was
+ * said, or by an input method — so whatever else puts plain text in, a verb, a
+ * paste, one still to be written, never makes an address longer.
+ */
+export function textTyped(doc: Node, from: number, to: number, text: string): void {
+    textInput.set(doc, { from, to, text });
 }
 
-/** What puts text in that is not typed. */
-const PLACED: ReadonlySet<string> = new Set(['paste', 'drop', 'cut']);
+/** The one step of `tr` that types or takes text out, in one textblock: the range it replaced, and how much text it put in. */
+function typingStep(tr: Transaction): (Range & { length: number }) | null {
+    const step = tr.steps[0];
+    if (tr.steps.length !== 1 || !(step instanceof ReplaceStep) || step.slice.openStart > 0 || step.slice.openEnd > 0) {
+        return null;
+    }
+    const { from, to, slice: { content } } = step;
+    if (content.size === 0) {
+        return { from, to, length: 0 };
+    }
+    const input = textInput.get(tr.before);
+    const typed = input !== undefined && input.from === from && input.to === to && input.text === content.textBetween(0, content.size) && input.text.length === content.size;
+    return typed || tr.getMeta('composition') !== undefined ? { from, to, length: content.size } : null;
+}
 
 /**
  * The text typed last once `transactions` are applied, one after the other, the
  * first to `typedOn`'s document: what was, with what is typed into it or
- * deleted from it, or what is typed elsewhere now. Any other edit ends it;
+ * deleted from it, or what is typed elsewhere now (`textTyped`). Any other edit ends it;
  * `repair` says which transactions are no edit.
  */
 export function typedAfter(transactions: readonly Transaction[], repair: (tr: Transaction) => boolean): Range | null {

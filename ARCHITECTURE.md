@@ -500,6 +500,9 @@ brings `href` and `source` in step where an edit changes such a link's text
 (`followAddresses`) — a `[url](url)`'s too while its text is an address — and takes in what
 is typed at its end: that text alone, kept by the document it stands in (`typedOn`) so that
 `.` joins once `html` follows, never text that stood there, was pasted or was joined to it.
+Typed is only what the page's text input says it is (`textTyped`: `typedTextPlugin`, the notes'
+own `beforeinput`) or an input method composes; every other edit is none, so a verb that puts
+text in needs no mark of its own.
 It does so in the same step of the history, in the document the check reads (`writtenEdit`)
 and before the emoji plugin asks the parser about it; for a composition it waits until that is
 over, since drawing the text anew under the link would break it off.

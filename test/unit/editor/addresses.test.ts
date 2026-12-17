@@ -7,8 +7,8 @@ import { setInlineEngine } from '../../../src/editor/serialize';
 import { addressPlugin } from '../../../src/editor/webview/addresses';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { editorPlugins } from '../../../src/editor/webview/plugins';
-import { addressCases, holderCases, sweepAddresses, sweepHeld } from './addressSweep';
-import { hostEngine, touched } from './helpers';
+import { VERBS, addressCases, holderCases, smilesInNote, sweepAddresses, sweepHeld, sweepVerbs, verbOnAddress } from './addressSweep';
+import { hostEngine, touched, typeText } from './helpers';
 
 /**
  * #231: a web address typed in the Visual Editor lost characters — the save
@@ -57,7 +57,7 @@ function typed(source: string, after: string, pieces: Iterable<string | null>): 
     let state = stateOf(source);
     let at = posOf(state.doc, after, after.length);
     for (const piece of pieces) {
-        const tr = piece === null ? state.tr.delete(at - 1, at) : state.tr.insertText(piece, at);
+        const tr = piece === null ? state.tr.delete(at - 1, at) : typeText(state, piece, at);
         assert.strictEqual(noteRefusal(tr), null, `${JSON.stringify(piece)} in ${write(state.doc)}`);
         state = state.applyTransaction(tr).state;
         at += piece === null ? -1 : piece.length;
@@ -136,11 +136,7 @@ suite('Editor addresses: typed and pasted whole (#231)', () => {
 
     test('a subset in notes, sidebars, cells, lists, quotes and headings', function () {
         this.timeout(120000);
-        // A note reads a smiley however it is written, after an address or not: `<3`, and the `:)` a port's or a
-        // password's colon makes for one key with the text's `)` after it.
-        const smiling = (line: string, address: string, following: string) => /\+\+|!!/.test(line)
-            && (address.includes('<3') || (following.startsWith(')') && /:\/\/[^/]*:/.test(address)));
-        const tally = sweepAddresses([...holderCases()].filter(c => !smiling(c.line ?? '', c.address, c.following)), 41, 7, true);
+        const tally = sweepAddresses([...holderCases()].filter(c => !smilesInNote(c)), 41, 7, true);
         assert.ok(tally.cases > 1700, `${tally.cases} cases`);
         assert.deepStrictEqual({ refused: tally.refused, wrong: tally.wrong, needless: tally.needless }, { refused: [], wrong: [], needless: [] });
     });
@@ -258,13 +254,13 @@ suite('Editor addresses: those the file holds (#231)', () => {
     });
 
     for (const [name, source, edit, wanted] of [
-        ['typed on in the word beside it', 'The <https://example.com>-Page is.', s => s.tr.insertText('s', posOf(s.doc, 'Page', 4)), 'The <https://example.com>-Pages is.'],
+        ['typed on in the word beside it', 'The <https://example.com>-Page is.', s => typeText(s, 's', posOf(s.doc, 'Page', 4)), 'The <https://example.com>-Pages is.'],
         ['a letter of that word deleted', 'The <https://example.com>-Page is.', s => s.tr.delete(posOf(s.doc, 'Page', 1), posOf(s.doc, 'Page', 2)), 'The <https://example.com>-Pge is.'],
-        ['that word typed over', 'The <https://example.com>-Page is.', s => s.tr.insertText('H', posOf(s.doc, 'Page', 0), posOf(s.doc, 'Page', 4)), 'The <https://example.com>-H is.'],
+        ['that word typed over', 'The <https://example.com>-Page is.', s => typeText(s, 'H', posOf(s.doc, 'Page', 0), posOf(s.doc, 'Page', 4)), 'The <https://example.com>-H is.'],
         ['the paragraph made a heading', 'The <https://example.com>-Page', s => s.tr.setBlockType(1, 1, s.schema.nodes.heading, { level: 2 }), '## The <https://example.com>-Page'],
         ['its content pasted elsewhere', 'The <https://example.com>-Page is.\n\nEnd', s => s.tr.replaceWith(posOf(s.doc, 'End', 3), posOf(s.doc, 'End', 3), (s.doc.firstChild as Node).content), 'The <https://example.com>-Page is.\n\nEndThe <https://example.com>-Page is.'],
         ['text pasted at its end', 'The <https://example.com> is.', s => s.tr.insertText('/a', posOf(s.doc, '.com', 4)).setMeta('paste', true).setMeta('uiEvent', 'paste'), 'The <https://example.com>/a is.'],
-        ['the word beside a mail address', '<info@example.com>-Page is.', s => s.tr.insertText('s', posOf(s.doc, 'Page', 4)), '<info@example.com>-Pages is.'],
+        ['the word beside a mail address', '<info@example.com>-Page is.', s => typeText(s, 's', posOf(s.doc, 'Page', 4)), '<info@example.com>-Pages is.'],
         ['the next paragraph joined to it', 'See <https://example.com>\n\nWord here', s => s.tr.join((s.doc.firstChild as Node).nodeSize), 'See <https://example.com>Word here'],
         ['the space after it deleted', 'See <https://example.com> Word', s => s.tr.delete(posOf(s.doc, ' Word', 0), posOf(s.doc, ' Word', 1)), 'See <https://example.com>Word'],
         ['the space after a bare one deleted', 'See https://example.com Word', s => s.tr.delete(posOf(s.doc, ' Word', 0), posOf(s.doc, ' Word', 1)), 'See <https://example.com>Word'],
@@ -277,6 +273,21 @@ suite('Editor addresses: those the file holds (#231)', () => {
             assert.deepStrictEqual([write(next.doc), links(next.doc).every(l => /^(?:https:\/\/example\.com|info@example\.com) -> /.test(l))], [wanted, true]);
         });
     }
+
+    for (const { name } of VERBS) {
+        test(`text a verb or a paste puts right after an address stays outside its link: ${name}`, () => {
+            const { refused, before, after, written } = verbOnAddress('https://example.com/a', name);
+            assert.strictEqual(refused, false, written);
+            assert.deepStrictEqual(before, ['https://example.com/a -> https://example.com/a']);
+            assert.deepStrictEqual(after, before, written);
+        });
+    }
+
+    test('the same for every address', () => {
+        const { cases, changed } = sweepVerbs();
+        assert.ok(cases > 400, `${cases} cases`);
+        assert.deepStrictEqual(changed, []);
+    });
 
     test('typed at its end, only what is typed is taken in, not the text after it', () => {
         for (const [source, text, wanted] of [
@@ -291,8 +302,8 @@ suite('Editor addresses: those the file holds (#231)', () => {
         assert.strictEqual(write(typed('The <https://example.com> is.', '.com', '-Page').doc), 'The <https://example.com>-Page is.');
         // Typed, then something else edited: what stands there now stood there before.
         let state = typed('The <https://example.com/a> is.', '/a', '.');
-        state = state.applyTransaction(state.tr.insertText('X', 1)).state;
-        state = state.applyTransaction(state.tr.insertText('Y', posOf(state.doc, '. is', 1))).state;
+        state = state.applyTransaction(typeText(state, 'X', 1)).state;
+        state = state.applyTransaction(typeText(state, 'Y', posOf(state.doc, '. is', 1))).state;
         assert.strictEqual(write(state.doc), 'XThe <https://example.com/a>.Y is.');
     });
 
@@ -330,7 +341,7 @@ suite('Editor addresses: those the file holds (#231)', () => {
         };
         for (const [source, after, piece] of [['Sa_b@x.de:) z', 'Sa', '"'], ['https://x.de:) z', 'x.d', ' '], ['a@x.de:) z', 'x.d', 'q']]) {
             const before = EditorState.create({ doc: parsed(source), plugins: editorPlugins() });
-            const tr = before.tr.insertText(piece, posOf(before.doc, after, after.length));
+            const tr = typeText(before, piece, posOf(before.doc, after, after.length));
             assert.strictEqual(noteRefusal(tr), null, source);
             const next = before.applyTransaction(tr).state;
             assert.strictEqual(emoji(next.doc), emoji(parsed(write(next.doc))), write(next.doc));

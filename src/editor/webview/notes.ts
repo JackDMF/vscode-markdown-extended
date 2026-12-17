@@ -32,6 +32,7 @@ import { undoInputRule } from 'prosemirror-inputrules';
 import { keymap } from 'prosemirror-keymap';
 import { EditorView } from 'prosemirror-view';
 import { Mapping } from 'prosemirror-transform';
+import { textTyped } from '../addresses';
 import { HISTORY_META, PRESERVE_SOURCE_META, asRepair, changedRangesOf, isRepair, writtenEdit } from '../fidelity';
 import { textblockSource } from '../positions';
 import { NOTE_LABELS as NOTE_NAMES } from '../refusal';
@@ -541,6 +542,7 @@ export function notesPlugin(embedInput: Plugin, besideMark: TypedBesideMark): Pl
                         // space beside an emphasised run, and no other: a block rule (three backticks, `# `, `- `) would turn the line holding the note into a block.
                         const { from, to } = view.state.selection;
                         const text = e.data;
+                        textTyped(view.state.doc, from, to, text);
                         if (!runWikiEmbedInput(embedInput, view, from, to, text) && !besideMark.type(view, text)) {
                             view.dispatch(view.state.tr.insertText(text).scrollIntoView());
                         }

@@ -2,7 +2,7 @@ import { Node } from 'prosemirror-model';
 import { EditorState, Plugin, PluginKey, Transaction } from 'prosemirror-state';
 import { Mapping } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
-import { followAddresses, keepTypedOn, typedAfter } from '../addresses';
+import { followAddresses, keepTypedOn, textTyped, typedAfter } from '../addresses';
 import { addressesFollowed, asRepair, changedRangesOf, isRepair } from '../fidelity';
 import { currentInlineEngine } from '../inlineEngine';
 
@@ -34,6 +34,21 @@ function composedFollowed(state: EditorState): Transaction | null {
     }
     keepTypedOn(tr.doc, typed);
     return asRepair(tr.setStoredMarks(state.storedMarks)).setMeta('composition', composed.id).setMeta(key, true);
+}
+
+/**
+ * Says what is typed (`textTyped`), before any plugin puts it in its own way
+ * (`markSpace.ts`): first of the page's plugins, taking nothing itself.
+ */
+export function typedTextPlugin(): Plugin {
+    return new Plugin({
+        props: {
+            handleTextInput(view, from, to, text) {
+                textTyped(view.state.doc, from, to, text);
+                return false;
+            },
+        },
+    });
 }
 
 /**

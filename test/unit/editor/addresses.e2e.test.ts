@@ -130,6 +130,50 @@ suite('Editor addresses: typed and pasted in the page (e2e)', () => {
         assert.strictEqual(await save(), 'The <https://example.com>-Pages is.\n\nSee <https://example.com/a.h>Word here and <https://example.com/b>too.\n');
     });
 
+    for (const [name, source, saved] of [
+        ['a right sidebar', 'See @x <https://example.com/a>@ now.\n', 'See @x <https://example.com/a.hb>9@ now.\n'],
+        ['a sidenote', 'See ++ref|x <https://example.com/a>++ now.\n', 'See ++ref|x <https://example.com/a.hb>9++ now.\n'],
+        ['a highlight', 'See ==x <https://example.com/a>== now.\n', 'See ==x <https://example.com/a.hb>9== now.\n'],
+        ['a list item', '- See <https://example.com/a>\n', '- See <https://example.com/a.hb>9\n'],
+    ] as const) {
+        test(`at the end of an address in ${name}: typed keys are the address', a paste is not`, async function () {
+            await open(this, source);
+            await caretAfter('com/a');
+            await page.keyboard.type('.hx');
+            await page.keyboard.press('Backspace');
+            await page.keyboard.type('b');
+            assert.deepStrictEqual(await links(), ['https://example.com/a.hb -> https://example.com/a.hb']);
+            await paste({ 'text/plain': '9' });
+            assert.deepStrictEqual(await links(), ['https://example.com/a.hb -> https://example.com/a.hb']);
+            assert.strictEqual(await hint(), '');
+            assert.strictEqual(await save(), saved);
+        });
+    }
+
+    test('typed over the end of an address: what is left of it and what is typed is the address', async function () {
+        await open(this, 'See https://example.com/abc now.\n');
+        await caretAfter('com/abc');
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.up('Shift');
+        await page.keyboard.type('xy');
+        assert.deepStrictEqual(await links(), ['https://example.com/axy -> https://example.com/axy']);
+        assert.strictEqual(await save(), 'See https://example.com/axy now.\n');
+    });
+
+    test('Remove sidebar, keep text, beside an address: the text is none of it', async function () {
+        await open(this, 'See <https://example.com>@345@ now.\n');
+        await clickText(page, '345', 1);
+        const verb = await page.waitForSelector('.mep-object-toolbar[data-trigger="selection"]:not([hidden]) [data-verb="remove-note"]', { visible: true, timeout: 5000 });
+        const box = await verb?.boundingBox();
+        assert.ok(box);
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await delay(100);
+        assert.deepStrictEqual([await texts('p:first-child'), await links()], [['See https://example.com345 now.'], ['https://example.com -> https://example.com']]);
+        assert.strictEqual(await save(), 'See <https://example.com>345 now.\n');
+    });
+
     test('a letter composed at an address\' end (´ then é) is taken and followed', async function () {
         await open(this, 'Ein https://x.de/caf hier.\n');
         // The first edit of a paragraph draws it anew, which ends any composition in it, beside an address or not.

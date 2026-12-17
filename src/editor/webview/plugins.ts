@@ -10,7 +10,7 @@ import { DEFAULT_FENCE } from '../fences';
 import { fidelityPlugin } from '../fidelity';
 import { REDO_BINDINGS, UNDO_BINDING } from '../keys';
 import { emojiKeymap, emojiPlugin } from './emoji';
-import { addressPlugin } from './addresses';
+import { addressPlugin, typedTextPlugin } from './addresses';
 import { footnoteIndexPlugin, footnoteInputRules, footnoteKeymap } from './footnotes';
 import { currentReadsWikiEmbeds } from '../inlineEngine';
 import { editorSchema } from '../schema';
@@ -185,6 +185,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
     return [
         // First: every key below reads the selection the DOM shows.
         domSelectionFirst(),
+        // Before every plugin that puts typed text in itself: what is typed is said (an address' end asks for it).
+        typedTextPlugin(),
         // Before every rule and key that would replace a selection: a selected source block refuses them
         // (and any transaction that would remove it, `filterTransaction`).
         sourceBlockPlugin(),
