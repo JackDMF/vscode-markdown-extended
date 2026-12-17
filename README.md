@@ -1237,7 +1237,9 @@ reason.
 So a sidebar may not touch a letter or digit before it (or a left one a digit after it): put
 a space there. A bare web address right before a sidebar would read its marker into the
 address (`http://e.com/$x$` is one address), so there it is written in angle brackets
-(`<http://e.com/>$x$`). A
+(`<http://e.com/>$x$`); only where the editor would have to
+write the address right behind an escape of its own (`\+\+http://e.com/$x$`) is an edit that
+would read the sidebar in still refused, with the reason. A
 formatting button, **Remove link, keep text**, **Remove attributes, keep text**, **Delete image**,
 **Delete note** or **Remove sidebar, keep text** whose result would do that is
 disabled, with the reason in its tooltip. A sidebar the file already holds is never in the
