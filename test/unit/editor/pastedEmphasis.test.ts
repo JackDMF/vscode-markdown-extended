@@ -5,7 +5,7 @@ import { fidelityPlugin, parseDocument, serializeDocument } from '../../../src/e
 import { attrsEngineFor, currentInlineDefinition } from '../../../src/editor/inlineEngine';
 import { editorSchema as S } from '../../../src/editor/schema';
 import { noteRefusal } from '../../../src/editor/webview/notes';
-import { runsToChange } from '../../../src/editor/webview/pastedEmphasis';
+import { pasteFixes } from '../../../src/editor/webview/pastedEmphasis';
 import { hostEngine } from './helpers';
 
 /**
@@ -44,11 +44,12 @@ function at(source: string, word: string, skip = 0, over = 0): EditorState {
 /** What is saved after `slice` is pasted from outside; `null` where it is refused. */
 function pasted(state: EditorState, slice: Slice): string | null {
     const tr: Transaction = state.tr.replaceSelection(slice);
-    const runs = noteRefusal(tr) === null ? [] : runsToChange(tr);
-    if (runs === null) {
+    const fixes = noteRefusal(tr) === null ? [] : pasteFixes(tr);
+    if (fixes === null) {
         return null;
     }
-    runs.forEach(({ from, to, mark }) => tr.addMark(from, to, mark.type === S.marks.em ? yellow : violet));
+    fixes.filter(fix => fix.kind === 'star').forEach(({ from, to, mark }) => tr.addMark(from, to, mark.type === S.marks.em ? yellow : violet));
+    fixes.filter(fix => fix.kind === 'out').forEach(({ from, to, mark }) => tr.removeMark(from, to, mark.type));
     return write(state.apply(tr).doc);
 }
 
@@ -66,9 +67,18 @@ suite('Editor pasted emphasis: from outside, inside a word (#234)', () => {
         ['a space inside the mark', line(t('un'), t('glaub ', em), t('lich ')), 'Ein Wort _check_ un*glaub* lich hier.\n'],
         ['two paragraphs, the last against the word it is put before', new Slice(Fragment.from([S.nodes.paragraph.create(null, [t('a '), t('A', strong), t('PI')]), S.nodes.paragraph.create(null, [t('x', em)])]), 1, 1), 'Ein Wort _check_ a **A**PI\n\n*x*hier.\n'],
         ['no word beside it: as ever', line(t('x', em), t(' ')), 'Ein Wort _check_ _x_ hier.\n'],
-        // `*` reads no better there: refused, as `<i>` and `<b>` are.
-        ['a colon inside the mark, a letter after it', line(t('Name:', strong), t('Text ')), null],
-        ['a linked part of a word', line(t('glaub', em, link), t('lich ')), null],
+        // Punctuation at the edge, against a letter: out of the run, the delimiter kept.
+        ['a colon inside the mark, a letter after it', line(t('Name:', strong), t('Text ')), 'Ein Wort _check_ __Name__:Text hier.\n'],
+        ['the same in bold', line(t('Name:', violet), t('Text ')), 'Ein Wort _check_ **Name**:Text hier.\n'],
+        ['a highlight and a strikethrough', line(t('Name:', S.marks.mark.create()), t('Text, '), t('Name:', S.marks.strike.create()), t('Text ')), 'Ein Wort _check_ ==Name==:Text, ~~Name~~:Text hier.\n'],
+        ['punctuation at the start, a letter before it', line(t('Text'), t(':Name', strong), t(' ')), 'Ein Wort _check_ Text:__Name__ hier.\n'],
+        ['brackets around a part of a word', line(t('a'), t('(b)', em), t('c ')), 'Ein Wort _check_ a(_b_)c hier.\n'],
+        ['a quote mark only where a letter is against it', line(t('„Wort“', strong), t('s ')), 'Ein Wort _check_ __„Wort__“s hier.\n'],
+        // Where nothing else reads, the formatting is left out; a link and code are kept before a colour.
+        ['a linked part of a word, emphasised', line(t('glaub', em, link), t('lich ')), 'Ein Wort _check_ [glaub](u)lich hier.\n'],
+        ['code, emphasised', line(t('un'), t('glaub', em, S.marks.code.create()), t('lich ')), 'Ein Wort _check_ un`glaub`lich hier.\n'],
+        ['emphasised and highlighted', line(t('un'), t('glaub', em, S.marks.mark.create()), t('lich ')), 'Ein Wort _check_ un*glaub*lich hier.\n'],
+        ['punctuation alone', line(t('a'), t(':', strong), t('c ')), 'Ein Wort _check_ a:c hier.\n'],
     ] as const) {
         test(`${name}: ${saved === null ? 'refused' : saved.trim().replace(/\n+/g, ' ¶ ')}`, () => {
             assert.strictEqual(pasted(at(SOURCE, 'hier'), slice), saved);
@@ -91,19 +101,20 @@ suite('Editor pasted emphasis: from outside, inside a word (#234)', () => {
         assert.strictEqual(pasted(at(SOURCE, 'check'), line(t('neu'))), null);
     });
 
-    test('three runs side by side, every set of emphasis, letters and spaces around: what goes in is read back as shown, only `_` made `*`, only where it must', () => {
-        const sets: Mark[][] = [[], [em], [strong], [em, strong], [S.marks.strike.create()], [em, S.marks.mark.create()]];
+    test('three runs side by side, every set of formatting, letters and spaces around: all goes in, read back as shown, no colour swapped, changed only where it must', () => {
+        const sets: Mark[][] = [[], [em], [strong], [em, strong], [S.marks.strike.create()], [em, S.marks.mark.create()], [S.marks.code.create()], [strong, link]];
         const host = hostEngine();
-        /** Each character but white space with its marks; `anyDelimiter`: emphasis by its type alone. */
-        const shown = (doc: Node, anyDelimiter = false) => {
-            const out: string[] = [];
+        /** Each character but white space, and its marks: emphasis by its delimiter. */
+        const chars = (doc: Node) => {
+            const out: { ch: string; marks: string[] }[] = [];
             doc.descendants(node => {
-                const marks = node.marks.map(m => m.type.name + (anyDelimiter ? '' : String(m.attrs.markup ?? ''))).sort().join('+');
-                out.push(...[...(node.text ?? '')].filter(ch => /\S/.test(ch)).map(ch => `${ch}[${marks}]`));
+                const marks = node.marks.map(m => m.type.name + String(m.attrs.markup ?? '') + String(m.attrs.href ?? ''));
+                out.push(...[...(node.text ?? '')].filter(ch => /\S/.test(ch)).map(ch => ({ ch, marks })));
             });
-            return out.join(' ');
+            return out;
         };
-        const tally = { asToday: 0, changed: 0, refused: 0 };
+        const key = (doc: Node) => chars(doc).map(c => `${c.ch}[${[...c.marks].sort().join('+')}]`).join(' ');
+        const tally = { asToday: 0, starred: 0, stripped: 0, refused: 0 };
         for (const a of sets) {
             for (const b of sets) {
                 for (const c of sets) {
@@ -114,19 +125,25 @@ suite('Editor pasted emphasis: from outside, inside a word (#234)', () => {
                         const today = noteRefusal(plain) === null;
                         const saved = pasted(state, slice);
                         if (saved === null) {
-                            assert.ok(!today);
                             tally.refused++;
                             continue;
                         }
                         const read = parseDocument(host, saved, {}).doc;
-                        assert.strictEqual(shown(read, true), shown(plain.doc, true), saved);
-                        assert.strictEqual(shown(read) === shown(plain.doc), today, saved);
-                        tally[today ? 'asToday' : 'changed']++;
+                        const got = chars(read);
+                        const want = chars(plain.doc);
+                        assert.strictEqual(got.map(g => g.ch).join(''), want.map(w => w.ch).join(''), `no text lost: ${saved}`);
+                        // Each mark kept as pasted, or `_` as `*`, `__` as `**`; none another.
+                        got.forEach((g, i) => g.marks.forEach(m => assert.ok(want[i].marks.includes(m) || want[i].marks.includes(m.replace(/\*\*$/, '__').replace(/em\*$/, 'em_')), `${m} in ${saved}`)));
+                        if (today) {
+                            assert.strictEqual(key(read), key(plain.doc), `as today: ${saved}`);
+                            tally.asToday++;
+                        } else {
+                            tally[got.some((g, i) => g.marks.length < want[i].marks.length) ? 'stripped' : 'starred']++;
+                        }
                     }
                 }
             }
         }
-        // Refused, as with `*` for both: mostly a highlight on the whole part, whose `==` then stands between the delimiter and its word.
-        assert.deepStrictEqual(tally, { asToday: 146, changed: 505, refused: 213 });
+        assert.deepStrictEqual(tally, { asToday: 525, starred: 715, stripped: 808, refused: 0 });
     });
 });

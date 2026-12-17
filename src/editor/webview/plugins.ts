@@ -198,8 +198,6 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         embedInput,
         // Text typed right beside `_x_` or `__x__`: the space the parser needs there. After every rule typed text may fire.
         markSpacePlugin(locked),
-        // HTML pasted from outside: its emphasis inside a word, written as the parser reads it there.
-        pasted.plugin,
         // Ahead of the Markdown keys: Tab, Enter and Backspace mean something else inside a note,
         // Enter and Backspace in an empty paragraph of a container or an admonition,
         // and Tab, Enter and Shift+Enter in a table cell (a sidebar in a cell keeps its own keys).
@@ -229,6 +227,8 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         ...tablesPlugins(),
         // Before the fidelity plugin, which then clears `src` for the whole edit, this plugin's included.
         emojiPlugin(),
+        // HTML pasted from outside: its formatting inside a word, written as the parser reads it there. After the hint's plugin, whose view it shows a hint in.
+        pasted.plugin,
         fidelityPlugin(),
     ];
 }

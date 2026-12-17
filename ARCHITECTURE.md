@@ -1813,16 +1813,19 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   (`type`), so typing faster than a timer finds the space in and pending — in the composition's own history step while that is
   the last change, else outside the history, so no undo takes a space alone.
 - **`webview/pastedEmphasis.ts`** — HTML from outside names no delimiter: `<em>` and
-  `<strong>` are read as `_` and `__`, and the runs of a paste or a drop the parser does not
-  read so where they stand are given `*` or `**` (#234). Which ones is asked of the parser
-  (`unreadIn`: each group of touching runs as a paragraph of its own with the text beside it,
-  then the fewest of them), and the filter's check must then pass for the whole edit
-  (`runsToChange`); the change is appended as the join's space is. Only for HTML without this
-  editor's own copy anywhere in it (`OWN_COPY`), only while that event is handled, and only
-  what the paste put in: a delimiter of the document, of a copy or of text dragged in the page
-  is somebody's and is never swapped. Known limit: where `*` reads no better — a run ending in
-  punctuation before a letter (`<strong>Name:</strong>Text`), a whole link, a highlight on the
-  same part — the paste is refused as before.
+  `<strong>` are read as `_` and `__`. A run of a paste or a drop the parser does not read where
+  it stands is changed, the least change first (#234, Daniel's E4, E6 and E7 of 2026-12-16):
+  `_`/`__` given `*`/`**`; punctuation at its edge, against a letter outside it, taken out of
+  it (`__Name__:Text`); else the run left without its formatting, links and code kept before
+  emphasis, a highlight and a strikethrough, with a hint naming the words (`strippedNotice`).
+  Each is asked of the parser (`fixesIn`: each group of touching runs as a paragraph of its own
+  with the text beside it, then the fewest changes), and the filter's check must then pass for
+  the whole edit (`pasteFixes`); the changes are appended as the join's space is. Only for HTML
+  without this editor's own copy anywhere in it (`OWN_COPY`), only while that event is handled,
+  and only what the paste put in: a delimiter of the document, of a copy or of text dragged in
+  the page is somebody's and is never changed — such a paste, and a letter pasted against the
+  document's own `_word_`, stay refused. A paste the filter refuses for another reason (a sidebar,
+  a literal) is refused as before.
 - **`webview/resync.ts`** — takes the host's document in place, so the page's own
   history and the host's attributes both survive.
 - **`serialize.ts`** — emits `src` where it is set, and a stable rule-based form for

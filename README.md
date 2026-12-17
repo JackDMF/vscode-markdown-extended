@@ -895,8 +895,11 @@ space as well (`n _b_`), the caret before it. Any other edit that would glue a l
 a letter pasted beside it, a deleted space, the mark put on part of a word — is refused, saying
 so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand inside a word. Emphasis pasted or dropped from
 a browser or another app comes in as `_b_` and `__d__`; the part of a word among it, which these
-cannot mark, as `*a*` or `**c**` (`<strong>A</strong>PI` is `**A**PI`). What you copy in the
-editor keeps its delimiters. A web address that ends `_b_` or `__d__` is written in angle brackets
+cannot mark, as `*a*` or `**c**` (`<strong>A</strong>PI` is `**A**PI`). Punctuation at a mark's
+edge, against a letter, moves out of the mark (`<strong>Name:</strong>Text` is `__Name__:Text`).
+Formatting that Markdown cannot save inside a word even so — emphasis around a link or code, a
+highlight or strikethrough with emphasis — is left out, and a hint names the words; the text
+always goes in. What you copy in the editor keeps its delimiters, and is refused against a letter. A web address that ends `_b_` or `__d__` is written in angle brackets
 (`_see <https://example.com/a>_`), since the closing `_` would be read as part of it.
 
 **Insert → Table makes a table in place**: a header row (`Column 1` … `Column 3`, the first

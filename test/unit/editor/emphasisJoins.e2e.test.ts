@@ -4,6 +4,7 @@ import { buildEditorEngine } from '../../../src/editor/host/engineHost';
 import { DEFAULT_INLINE_ENGINE } from '../../../src/editor/inlineEngine';
 import { parseDocument, parsedDocumentToJSON } from '../../../src/editor/parse';
 import { causeReason } from '../../../src/editor/serialize';
+import { strippedNotice } from '../../../src/editor/webview/pastedEmphasis';
 import { OWN_COPY } from '../../../src/editor/webview/wikiEmbeds';
 import { MarkdownIt } from '../../../src/@types/markdown-it';
 import { EXTENSION_ID, EditorPage, MOD, clickText, closeEditorPage, delay, editCommand, openEditorPage, pointAt, settle } from './pageHarness';
@@ -237,6 +238,7 @@ suite('Editor emphasis: joined lines and text from outside (e2e)', () => {
         ['<p>Viel Text. <strong>A</strong>PI und mehr.</p>', 'Ein Wort _check_ hier. Viel Text. **A**PI und mehr.\n'],
         ['un<em>glaub</em>lich, <em>ganz</em>', 'Ein Wort _check_ hier. un*glaub*lich, _ganz_\n'],
         ['<b>V</b>iel, <i>ganz</i>', 'Ein Wort _check_ hier. **V**iel, *ganz*\n'],
+        ['<strong>Name:</strong>Text, <b>Ort:</b>Bern', 'Ein Wort _check_ hier. __Name__:Text, **Ort**:Bern\n'],
         ['<ul><li>un<em>glaub</em>lich</li><li><strong>zwei</strong></li></ul>', null],
     ] as const) {
         test(`pasted from outside: ${html}`, async function () {
@@ -257,6 +259,19 @@ suite('Editor emphasis: joined lines and text from outside (e2e)', () => {
             assert.deepStrictEqual(await texts('p'), ['Ein Wort check hier. '], 'one step');
         });
     }
+
+    test('a part of a word whose formatting cannot be saved there goes in without it, and a hint names it', async function () {
+        await open(this, SOURCE);
+        await clickEnd('hier.');
+        await page.keyboard.type(' ');
+        await paste('un<mark><em>glaub</em></mark>lich, <a href="https://example.com"><em>Link</em></a>s');
+        assert.strictEqual(await hint(), strippedNotice(['glaub', 'Link']));
+        assert.deepStrictEqual([await texts('i'), await texts('mark'), await texts('a')], [['glaub'], [], ['Link']]);
+        await page.keyboard.type('X');
+        await delay(50);
+        assert.strictEqual(await hint(), '', 'gone at the next change');
+        assert.strictEqual(await save(), 'Ein Wort _check_ hier. un*glaub*lich, [Link](https://example.com)sX\n');
+    });
 
     test('typed on after a paste from outside, and a paste right after a letter', async function () {
         await open(this, SOURCE);
