@@ -333,7 +333,8 @@ class OwnCopySerializer extends DOMSerializer {
  * (`clipboardTextSerializer` during a `copy` or `cut` event — a drag
  * serializes too, and is no copy). A drop is no paste: the decision belongs to
  * a paste event, and is cleared once the paste's own handling is over. Never
- * into a code block.
+ * into a code block. `parses` is told what each parse of a paste or a drop is
+ * given: the page has one clipboard parser.
  */
 /**
  * A leaf's text in a copy's `text/plain`: a source block's and the front matter's Markdown, without
@@ -347,7 +348,7 @@ export function clipboardLeafText(leaf: Node): string {
     return leaf.type.spec.leafText?.(leaf) ?? '';
 }
 
-export function wikiEmbedPastePlugin(enabled: () => boolean): Plugin {
+export function wikiEmbedPastePlugin(enabled: () => boolean, parses: (dom: PastedNode) => void = () => undefined): Plugin {
     let pasting = false;
     let ownHtml = false;
     let copying = false;
@@ -394,6 +395,7 @@ export function wikiEmbedPastePlugin(enabled: () => boolean): Plugin {
             // here; text pasted as text is parsed here too, and is no HTML.
             clipboardParser: new PasteParser(dom => {
                 ownHtml = pasting && isOwnCopyDom(dom);
+                parses(dom);
             }),
             transformPasted(slice, view, asText) {
                 const isPaste = pasting;

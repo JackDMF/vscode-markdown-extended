@@ -726,7 +726,7 @@ compared, and what made that block is the atoms' own checks' to name; where more
 distinct pairing holds, the part reads back if it does under any of them (`pairingsDiffer`),
 and past eight, which shown one it took cannot be told, and nothing is compared. Where none
 holds, the cause is named at the furthest point a pairing reaches. A row's cells one more
-or less stay the tables' (the writer pads a row, the plugin repairs one). The atoms' own checks
+or less stay the tables' (the writer pads a row, the plugin repairs one); those both hold are compared (#233). The atoms' own checks
 (an emoji made code, an embed) and a note's speak before a `block` cause, which the attribute
 fields therefore leave to the edit filter (`literalsReadBackRefusal`). Where a safe spelling
 exists the writer uses it instead: a tab and blank lines at a paragraph's start are not
@@ -1794,18 +1794,39 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   `readUnreadClick` first and makes its transaction after it; so does a key.
 - **`webview/markSpace.ts`** — text *typed* right beside a `_x_` or `__x__` run gets a space
   (`n _x_`), where the filter's own check (`noteRefusal`) refuses the edit without one and
-  lets it through with one (#226); every other such edit stays refused. It goes in with the
-  text, in one step. The space is pending, in the plugin's state, while the caret is in the
-  text typed beside it: a typed space goes past it, and it goes again where that text is
+  lets it through with one (#226). It goes in with the
+  text, in one step. So does the space of two lines *joined* there (#234): an edit that
+  deletes a line's end — a textblock's, a hard break — between a run and other text
+  (`joinsIn`, read off the transaction's mapping, whatever key or command made it) is let
+  through where its document stands with the space, and `appendTransaction` puts it in, as a
+  repair, in the same dispatch and history step (`joining`). Every other such edit — a
+  letter pasted there, a space deleted — stays refused. The space is pending, in the plugin's state, while the caret is in the
+  text typed beside it, or at the join: a typed space goes past it, and it goes again where that text is
   deleted or a line is broken before it. A composition is never changed while it runs: the
   space is *owed*, a place kept in the plugin's state through every transaction until it is
   in or the parser no longer needs it. The filter lets an edit through where its document
   stands with the owed spaces in (`owes`), and everything the page writes or compares has
   them (`settled`, `pageText` in `webview/main.ts`), so the file never holds the glued text.
   They go into the page right after the first moment no composition runs and the page is not
-  locked (`Settling`): after `compositionend`, after a key that is no input method's, after
-  the review or a read-only lock ends — in the composition's own history step while that is
+  locked (`Settling`): after `compositionend`, after the review or a read-only lock ends, and
+  always before the next key that is no input method's acts, or text comes in without one
+  (`type`), so typing faster than a timer finds the space in and pending — in the composition's own history step while that is
   the last change, else outside the history, so no undo takes a space alone.
+- **`webview/pastedEmphasis.ts`** — HTML from outside names no delimiter: `<em>` and
+  `<strong>` are read as `_` and `__`. A run of a paste or a drop the parser does not read where
+  it stands is changed, the least change first (#234, Daniel's E4, E6 and E7 of 2026-12-16):
+  `_`/`__` given `*`/`**`; punctuation at its edge, against a letter outside it, taken out of
+  it (`__Name__:Text`); else the run left without its formatting, links and code kept before
+  emphasis, a highlight and a strikethrough, with a hint naming the words (`strippedNotice`).
+  Each is asked of the parser (`fixesIn`: each group of touching runs as a paragraph of its own
+  with the text beside it, then the fewest changes), and the filter's check must then pass for
+  the whole edit (`pasteFixes`); the changes are appended as the join's space is. Only for HTML
+  without this editor's own copy anywhere in it (`OWN_COPY`), only while that event is handled,
+  and only what the paste put in: a delimiter of the document, of a copy or of text dragged in
+  the page is somebody's and is never changed — such a paste, and a letter pasted against the
+  document's own `_word_`, stay refused. A paste the filter refuses for another reason (a sidebar,
+  a literal) is refused as before. A paste into a note's part never gets here: the notes'
+  plugin puts its text in, unformatted and without a hint (`notePasteTransaction`).
 - **`webview/resync.ts`** — takes the host's document in place, so the page's own
   history and the host's attributes both survive.
 - **`serialize.ts`** — emits `src` where it is set, and a stable rule-based form for
