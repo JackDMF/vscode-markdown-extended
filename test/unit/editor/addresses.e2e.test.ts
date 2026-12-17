@@ -199,6 +199,30 @@ suite('Editor addresses: typed and pasted in the page (e2e)', () => {
         assert.deepStrictEqual(await links(), ['https://x.de/caf -> https://x.de/caf']);
     });
 
+    test('written while a letter is composed at an address\' end, the address leads to it already', async function () {
+        await open(this, 'Ein https://x.de/caf hier.\n');
+        await caretAfter('hier');
+        await page.keyboard.type('!');
+        await caretAfter('caf');
+        await delay(PAUSE);
+        const cdp = await page.createCDPSession();
+        await cdp.send('Input.imeSetComposition', { text: 'é', selectionStart: 1, selectionEnd: 1 });
+        await settle();
+        // What is written meanwhile — the composition still runs, the page's link not yet followed.
+        const edits = await (editor as EditorPage).edits();
+        assert.strictEqual(edits[edits.length - 1].text, 'Ein https://x.de/café hier!.\n');
+        await page.keyboard.down(MOD);
+        await page.keyboard.press('s', editCommand('s'));
+        await page.keyboard.up(MOD);
+        await settle();
+        const saved = await (editor as EditorPage).edits();
+        assert.strictEqual(saved[saved.length - 1].text, 'Ein https://x.de/café hier!.\n');
+        await cdp.send('Input.insertText', { text: 'é' });
+        await delay(150);
+        assert.deepStrictEqual(await links(), ['https://x.de/café -> https://x.de/caf%C3%A9']);
+        assert.strictEqual(await save(), 'Ein https://x.de/café hier!.\n');
+    });
+
     test('pasted as text at a highlight\'s end and before one, whole', async function () {
         await open(this, 'Ein ==gelb== und ~~rot~~ hier.\n');
         await caretAfter('gelb');

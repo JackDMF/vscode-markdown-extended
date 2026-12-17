@@ -19,8 +19,8 @@ const key = new PluginKey<Composed | null>('mepAddresses');
 /** How long after `compositionend` the composed text is surely in the document: ProseMirror reads it from the page within 20 ms. */
 const COMPOSED_MS = 50;
 
-/** The addresses the composition in `state` put text into or after, followed; `null` where there is none. */
-function composedFollowed(state: EditorState): Transaction | null {
+/** The addresses the composition in `state` put text into or after, followed, in one step of it; `null` where there is none. Asked at its end, and of the page as it is written meanwhile (`settledPage`). */
+export function composedFollowed(state: EditorState): Transaction | null {
     const composed = key.getState(state) ?? null;
     if (composed === null) {
         return null;
