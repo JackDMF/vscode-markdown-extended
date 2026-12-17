@@ -84,7 +84,11 @@ function elementRect(page: puppeteer.Page, selector: string, needle: string) {
 }
 
 /** The page's way to set a selection the editor reads at once (`selectInEditor`). */
-type Selecting = { mepSelect?: (anchor: globalThis.Node, anchorOffset: number, focus?: globalThis.Node, focusOffset?: number) => void; mepSelected?: boolean };
+type Selecting = {
+    mepSelect?: (anchor: globalThis.Node, anchorOffset: number, focus?: globalThis.Node, focusOffset?: number) => void;
+    /** The selection asked for, kept to check again a frame later. */
+    mepTarget?: { anchor: globalThis.Node; anchorOffset: number; focus: globalThis.Node; focusOffset: number } | null;
+};
 
 /**
  * The editor focused and the selection `place` sets on the page — through
@@ -103,30 +107,44 @@ type Selecting = { mepSelect?: (anchor: globalThis.Node, anchorOffset: number, f
  * which runs after it; then the selection, read at once. Within 200 ms of a
  * focus ProseMirror also takes a caret at the document's start for the
  * browser's reset after a focus and puts its own back, once: the selection
- * is set again.
+ * is set again, a second time at most. A frame later the selection is
+ * checked against the one asked for again: one that went back after all
+ * fails here, not as a bubble that never comes.
  */
 async function selectInEditor<A extends unknown[]>(page: puppeteer.Page, place: (...args: A) => void, ...args: A): Promise<void> {
     await page.focus('.ProseMirror');
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 30)));
     await page.evaluate(() => {
         const w = window as unknown as Selecting;
-        w.mepSelected = false;
+        w.mepTarget = null;
         w.mepSelect ??= (anchor, anchorOffset, focus = anchor, focusOffset = anchorOffset) => {
             const sel = document.getSelection() as Selection;
-            const holds = () => sel.anchorNode === anchor && sel.anchorOffset === anchorOffset && sel.focusNode === focus && sel.focusOffset === focusOffset;
-            for (let tries = 0; tries < 3; tries++) {
+            w.mepTarget = { anchor, anchorOffset, focus, focusOffset };
+            // Twice at most: ProseMirror puts its own selection back once (its reset after a focus).
+            for (let tries = 0; tries < 2; tries++) {
                 sel.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
                 document.dispatchEvent(new Event('selectionchange'));
-                if (holds()) {
+                if (sel.anchorNode === anchor && sel.anchorOffset === anchorOffset && sel.focusNode === focus && sel.focusOffset === focusOffset) {
                     break;
                 }
             }
-            w.mepSelected = holds();
         };
     });
     await page.evaluate(place as (...a: unknown[]) => void, ...args);
-    const held = await page.evaluate(() => new Promise<boolean>(resolve => requestAnimationFrame(() => resolve((window as unknown as Selecting).mepSelected === true))));
-    assert.ok(held, 'the editor holds the selection the test set');
+    const held = await page.evaluate(() => new Promise<string | null>(resolve => requestAnimationFrame(() => {
+        const t = (window as unknown as Selecting).mepTarget;
+        const sel = document.getSelection() as Selection;
+        const where = (node: globalThis.Node | null, offset: number) => `"${(node?.textContent ?? '').slice(0, 24)}"@${offset}`;
+        const now = `${where(sel.anchorNode, sel.anchorOffset)}–${where(sel.focusNode, sel.focusOffset)}`;
+        if (!t) {
+            resolve(`nothing set; the selection is ${now}`);
+        } else if (sel.anchorNode !== t.anchor || sel.anchorOffset !== t.anchorOffset || sel.focusNode !== t.focus || sel.focusOffset !== t.focusOffset) {
+            resolve(`asked ${where(t.anchor, t.anchorOffset)}–${where(t.focus, t.focusOffset)}, holds ${now}`);
+        } else {
+            resolve(null);
+        }
+    })));
+    assert.strictEqual(held, null, 'the editor holds the selection the test set');
 }
 
 /** The bubble while it shows. */
@@ -525,6 +543,12 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
         const line = await elementRect(page, 'p', 'Zweite');
         const said = JSON.stringify({ bubble, line });
         assert.ok(await page.evaluate(() => (document.getSelection() as Selection).toString().length > 0), `the selection reaches into paragraph B: ${said}`);
+        const ends = await page.evaluate(() => {
+            const sel = document.getSelection() as Selection;
+            const para = (node: globalThis.Node | null) => (node instanceof Element ? node : node?.parentElement)?.closest('p')?.textContent ?? null;
+            return { anchor: para(sel.anchorNode), focus: para(sel.focusNode) };
+        });
+        assert.ok(ends.anchor?.startsWith('Erste') && ends.focus?.startsWith('Zweite'), `from paragraph A into paragraph B: ${JSON.stringify(ends)} ${said}`);
         assert.ok(!(bubble.left < line.right && bubble.right > line.left && bubble.top < line.bottom && bubble.bottom > line.top), `the bubble is not over B's line: ${said}`);
         await page.keyboard.press('Escape');
     });
