@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## v4.18.0 — Changes in the Visual Editor, Find, Undo from Outside
 
 - See what changed in your own layout: a text diff of a Markdown file (Source Control, Timeline, Compare with Saved) has a new title bar button, "Show Changes in Visual Editor". The Visual Editor — the one already open on the file, else a new tab beside the diff — underlines added words, shows removed words muted in a bracket and removed paragraphs whole, and gives a dotted underline to words whose formatting changed, `*` to `_` too. A bar at the text's left edge marks every changed block; hovering says what changed. Changes of spaces and line breaks alone are not marked.
 - Step through the changes with Alt+F5 and Shift+Alt+F5 (VS Code's diff keys) or ↑ ↓ in the formatting row. The editor is read-only while they are shown; "Hide changes" puts the caret at the current change so you edit there. Nothing of the marks is copied, exported or saved, and `visualEditor.insertBlock` answers `read-only` meanwhile.
