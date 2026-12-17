@@ -17,10 +17,12 @@ import { editorSchema } from '../schema';
 import { hintPlugin } from './hint';
 import { markSpacePlugin, typedBesideMark } from './markSpace';
 import { noteKeymap, notesPlugin } from './notes';
+import { pastedEmphasis } from './pastedEmphasis';
 import { sourceBlockHintPlugin, sourceBlockKeymap, sourceBlockPlugin } from './sourceBlock';
 import { tableKeymap, tablesPlugins } from './tables';
 import { TOOLBAR_ACTIONS } from './toolbar/actions';
 import { toggleMarkType } from './toolbar/commands';
+import { readUnreadClick } from './unreadClick';
 import { wikiEmbedInputRules, wikiEmbedPastePlugin } from './wikiEmbeds';
 import { admonitionTitlesPlugin, wrapperKeymap } from './wrappers';
 
@@ -164,7 +166,7 @@ export function domSelectionFirst(): Plugin {
             handleDOMEvents: {
                 keydown(view, event) {
                     if (event.target === view.dom && !event.isComposing && event.keyCode !== 229 && view.hasFocus()) {
-                        view.dom.ownerDocument.dispatchEvent(new Event('selectionchange'));
+                        readUnreadClick(view);
                     }
                     return false;
                 },
@@ -182,6 +184,7 @@ export function domSelectionFirst(): Plugin {
  */
 export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds, commands: HistoryCommands = PAGE_HISTORY, locked: () => boolean = () => false): Plugin[] {
     const embedInput = wikiEmbedInputRules(wikiEmbeds);
+    const pasted = pastedEmphasis();
     return [
         // First: every key below reads the selection the DOM shows.
         domSelectionFirst(),
@@ -221,14 +224,16 @@ export function editorPlugins(wikiEmbeds: () => boolean = currentReadsWikiEmbeds
         footnoteIndexPlugin(),
         // After the hint's own update, which clears the previous change's hint.
         sourceBlockHintPlugin(),
-        notesPlugin(embedInput, typedBesideMark),
-        wikiEmbedPastePlugin(wikiEmbeds),
+        notesPlugin(embedInput, { ...typedBesideMark, owes: (tr, state) => typedBesideMark.owes(tr, state) || pasted.mends(tr) }),
+        wikiEmbedPastePlugin(wikiEmbeds, pasted.parses),
         admonitionTitlesPlugin(),
         ...tablesPlugins(),
         // Before the emoji plugin, which reads the document with the addresses followed.
         addressPlugin(),
         // Before the fidelity plugin, which then clears `src` for the whole edit, this plugin's included.
         emojiPlugin(),
+        // HTML pasted from outside: its formatting inside a word, written as the parser reads it there. After the hint's plugin, whose view it shows a hint in.
+        pasted.plugin,
         fidelityPlugin(),
     ];
 }

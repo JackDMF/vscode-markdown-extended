@@ -51,6 +51,7 @@ import { ChangedRange, changedRanges, nearestRange, resyncTransaction } from './
 import { Timeline, startsHistoryStep } from './timeline';
 import { changeIncludeTransaction, insertBlockTransaction, insertLineTransaction } from './toolbar/commands';
 import { refreshToolbar, toolbarPlugin, toolbarStatusSlot } from './toolbar/toolbar';
+import { readUnreadClick } from './unreadClick';
 import { PageLock, ReadOnly, lockKey, lockOf } from '../readOnly';
 import { REVIEW_UNREADABLE, reviewSourceOpen } from '../review';
 import { isMacPlatform } from '../keys';
@@ -356,6 +357,8 @@ const port: EditorPort = {
         if (!view) {
             return;
         }
+        // A field left for the text commits on a timer, after the click that left it.
+        readUnreadClick(view);
         const node = view.state.doc.nodeAt(pos);
         if (!node || node.type !== editorSchema.nodes.front_matter || node.attrs.src === src) {
             return;
@@ -2145,6 +2148,10 @@ function refreshLenses(): void {
 
 window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     const msg = event.data;
+    // It comes whenever the host has it, right after a click too, and most of them draw something: the click first.
+    if (view) {
+        readUnreadClick(view);
+    }
     switch (msg.type) {
         case 'document':
             showDocument(msg.json, msg.version, msg.defaultWrap, msg.includes, msg.inline, msg.readOnly, msg, msg.seq);

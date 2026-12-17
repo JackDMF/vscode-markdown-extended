@@ -20,13 +20,15 @@ export const PRESERVE_SOURCE_META = 'mepPreserveSource';
 /**
  * The meta on a repair the editor's own plugins append to a transaction — this
  * plugin's `src`, `gap` and literal clears, the tables' normalisation,
- * `prosemirror-tables`' fixing of a table — which no content filter refuses
+ * `prosemirror-tables`' fixing of a table, the space two joined lines are given
+ * beside a `_x_` run (`webview/markSpace.ts`), the delimiter of emphasis pasted
+ * into a word (`webview/pastedEmphasis.ts`) — which no content filter refuses
  * (`isRepair`; `refusableRange` in `webview/notes.ts`, read by the notes' and
- * the tables' filters). Such a transaction rewrites no text: the transaction it
- * follows was checked against the document this plugin's repair makes of it
- * (`fidelityPlan`, read by the check through `writtenEdit`), and refusing the
- * repair would leave that edit applied with attributes that no longer describe
- * it — a cleared `src` dropped writes the edited block's old text, beside its
+ * the tables' filters). The transaction such a repair follows was checked
+ * against the document the repair makes of it (`fidelityPlan`, read by the
+ * check through `writtenEdit`; the space and the delimiters by `owes` and
+ * `mends`), and refusing the repair would leave that edit applied with what it
+ * mends: a cleared `src` dropped writes the edited block's old text, beside its
  * new one.
  */
 const REPAIR_META = 'mepRepair';

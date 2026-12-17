@@ -890,9 +890,18 @@ right before one, at the caret or over a selection, therefore gets a space after
 (`n _b_`): type on before that space, and press Space to go past it. Text typed right after
 one joins it, as with every mark; with its formatting turned off first, the text gets a
 space before it (`_b_ n`). At the start of a line, where no text is before it, text typed
-takes the mark. An edit that would glue a letter to one — a paste, a deleted space, the mark
-put on part of a word — is refused, saying so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand
-inside a word.
+takes the mark. Two lines joined at one, by Backspace, Delete or a deleted selection, get the
+space as well (`n _b_`), the caret before it. Any other edit that would glue a letter to one —
+a letter pasted beside it, a deleted space, the mark put on part of a word — is refused, saying
+so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand inside a word. Emphasis pasted or dropped from
+a browser or another app comes in as `_b_` and `__d__`; the part of a word among it, which these
+cannot mark, as `*a*` or `**c**` (`<strong>A</strong>PI` is `**A**PI`). Punctuation at a mark's
+edge, against a letter, moves out of the mark (`<strong>Name:</strong>Text` is `__Name__:Text`).
+Formatting that Markdown cannot save inside a word even so — emphasis around a link or code, a
+highlight or strikethrough with emphasis — is left out, and a hint names the words. A letter
+pasted right beside or inside a `_b_` or `__d__` of the document is still refused, since that
+delimiter is yours; so is what you copy in the editor, which keeps its delimiters, against a
+letter. Into a note's text a paste goes in as plain text.
 
 **A web address is saved as you type it.** Only where what follows would be read as part of
 it — a closing `_`, `~~` or `==`, a sidebar — is it written in angle brackets

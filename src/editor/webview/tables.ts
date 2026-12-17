@@ -49,6 +49,7 @@ import { refusableRange } from './notes';
 import type { Said } from '../tips';
 import { insertionPoint } from './toolbar/commands';
 import type { SourceContext } from './toolbar/commands';
+import { readUnreadClick } from './unreadClick';
 
 const nodes = editorSchema.nodes;
 
@@ -542,6 +543,8 @@ export function tablesPlugins(): Plugin[] {
                             clearTimeout(flashTimer);
                             flashTimer = setTimeout(() => {
                                 if ((flashKey.getState(current.state) ?? []).length > 0) {
+                                    // Not over a click made as the flash ends: drawing its cells anew would put the caret back (#236).
+                                    readUnreadClick(current);
                                     current.dispatch(current.state.tr.setMeta(flashKey, []));
                                 }
                             }, FLASH_MS);

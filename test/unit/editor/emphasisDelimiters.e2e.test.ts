@@ -231,6 +231,49 @@ suite('Editor emphasis delimiters: typing beside a green word (e2e)', () => {
         assert.strictEqual(await save(), `Ein Worte én (_check_ hier.\n\n${SECOND}\n`);
     });
 
+    // [what is typed before the page's timers fire, and after, the paragraph then, and saved].
+    for (const [first, then, shown, saved] of [
+        [['n'], ['Space', '('], 'Ein Worte én (check hier.', 'Ein Worte én (_check_ hier.'],
+        [['n', 'Space', '('], [], 'Ein Worte én (check hier.', 'Ein Worte én (_check_ hier.'],
+        [['n'], ['Backspace', 'Backspace'], 'Ein Worte check hier.', 'Ein Worte _check_ hier.'],
+        [['n', 'Backspace'], ['Space', 'a'], 'Ein Worte é a check hier.', 'Ein Worte é a _check_ hier.'],
+        [['ArrowLeft', 'a'], ['ArrowRight', 'n'], 'Ein Worte aén check hier.', 'Ein Worte aén _check_ hier.'],
+        [['Enter'], ['a'], 'Ein Worte é', 'Ein Worte é'],
+    ] as const) {
+        test(`typed right after a composed letter, before the page puts its space in: ${first.join(' ')}, then ${then.join(' ') || 'nothing'}`, async function () {
+            await open(this, SOURCE);
+            const cdp = await compose(['´']);
+            // That space goes in from a timer. None set without a delay fires until told, so the order is the one of keys that come first.
+            await page.evaluate(() => {
+                const w = window as unknown as { setTimeout: unknown; release: () => number };
+                const real = window.setTimeout.bind(window);
+                const held: (() => void)[] = [];
+                w.setTimeout = (run: () => void, ms?: number) => (ms === undefined ? -held.push(run) : real(run, ms));
+                w.release = () => {
+                    w.setTimeout = real;
+                    held.forEach(run => run());
+                    return held.length;
+                };
+            });
+            await cdp.send('Input.insertText', { text: 'é' });
+            for (const key of first) {
+                await page.keyboard.press(key);
+            }
+            assert.ok(await page.evaluate(() => (window as unknown as { release: () => number }).release()) > 0, 'a timer was held');
+            for (const key of then) {
+                await page.keyboard.press(key);
+            }
+            assert.deepStrictEqual([(await texts('p'))[0], await greens(), await hint()], [shown, [first[0] === 'Enter' ? 'acheck' : 'check'], '']);
+            assert.strictEqual((await save()).split('\n')[0], saved);
+            // All of it undone: no space is left behind.
+            await delay(PAUSE);
+            for (let i = 0; i < 4; i++) {
+                await press('z');
+            }
+            assert.ok(/^Ein Worte? check hier\.$/.test((await texts('p'))[0] ?? ''), `undone: ${(await texts('p'))[0]}`);
+        });
+    }
+
     test('typed over the word before the green one, its space included: every letter is taken, one undo back', async function () {
         await open(this, SOURCE);
         const select = async () => {

@@ -3705,6 +3705,8 @@ interface WrittenUnit {
     literals: { literal: string; token: string; node: Node }[];
     /** Its textblocks whose inline content the parser reads, in order, at their position from the top-level block's (`0` for the block itself). */
     textblocks: { node: Node; pos: number }[];
+    /** How many of them, the first ones, are the cells of the table's header row, which every row is written under; absent for any other part. */
+    headerCells?: number;
     /** Where it stands from the top-level block's position: `[from, to)`. */
     from: number;
     to: number;
@@ -3858,6 +3860,7 @@ function unitsOf(block: Node): WrittenUnit[] {
                 anchor: row,
                 literals: last ? ownLiteral() : [],
                 textblocks: i === 0 ? headCells : [...headCells, ...inlineTextblocks(row, 1 + offset)],
+                headerCells: headCells.length,
                 from: 1 + offset,
                 to: 1 + offset + row.nodeSize,
             });
@@ -4377,7 +4380,7 @@ function readsBackAsShown(unit: WrittenUnit): { cause: ReadCause; at: Node } | n
     // A paragraph the save writes nothing for — emptied, or holding only what is not written — the parser never
     // reads; nor is the empty one the parse gives an empty item a textblock read.
     const shown = unit.textblocks.map(t => t.node).filter(holdsWhatIsRead);
-    const block = blockDiffers(shown, doc, unit.textblocks[0].node);
+    const block = blockDiffers(shown, doc, unit.textblocks[0].node, unit.headerCells);
     if (block === null) {
         return null;
     }
@@ -4535,9 +4538,12 @@ function blockKind(node: Node): string {
  * by what is read there instead and anchored at the shown textblock there,
  * else at `fallback` — but for a table's row, whose cells, one more or less
  * or a header among them, the table writer pads and the tables plugin
- * repairs in the same dispatch: `null`.
+ * repairs in the same dispatch: the cells both hold are compared, in order
+ * (a deletion from one row into the next leaves a row a cell short, #233), the
+ * header's (the first `headerCells` of `shown`) with the header's and the
+ * row's with the row's, as either may be the short one.
  */
-export function blockDiffers(shown: readonly Node[], doc: Node, fallback: Node): { pairings: [Node, Node][][] } | { cause: ReadCause; at: Node } | null {
+export function blockDiffers(shown: readonly Node[], doc: Node, fallback: Node, headerCells = 0): { pairings: [Node, Node][][] } | { cause: ReadCause; at: Node } | null {
     const blocks = readBlocks(doc);
     // A run of source blocks side by side takes what it takes as one: one read, so each way through is one pairing.
     const reads = blocks.filter(b => b.kind !== 'other').filter((b, k, all) => b.kind !== 'source' || all[k - 1]?.kind !== 'source');
@@ -4586,7 +4592,11 @@ export function blockDiffers(shown: readonly Node[], doc: Node, fallback: Node):
     const cell = (node: Node) => node.type.name === 'table_cell' || node.type.name === 'table_header';
     const texts = blocks.filter(b => b.kind === 'text');
     if (shown.length > 0 && texts.length > 0 && shown.every(cell) && texts.every(b => cell(b.node))) {
-        return null;
+        const headerRead = doc.firstChild?.firstChild?.childCount ?? 0;
+        const pairs = (cells: readonly Node[], read: readonly ReadBlock[]) => read.slice(0, cells.length).map((b, i): [Node, Node] => [cells[i], b.node]);
+        return reads.length === texts.length
+            ? { pairings: [[...pairs(shown.slice(0, headerCells), texts.slice(0, headerRead)), ...pairs(shown.slice(headerCells), texts.slice(headerRead))]] }
+            : null;
     }
     // The furthest point a pairing reaches, the most shown textblocks paired first.
     let far = { i: 0, j: 0 };
