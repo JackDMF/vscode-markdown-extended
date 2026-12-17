@@ -83,19 +83,64 @@ function elementRect(page: puppeteer.Page, selector: string, needle: string) {
     }, selector, needle);
 }
 
+/** The page's way to set a selection the editor reads at once (`selectInEditor`). */
+type Selecting = { mepSelect?: (anchor: globalThis.Node, anchorOffset: number, focus?: globalThis.Node, focusOffset?: number) => void; mepSelected?: boolean };
+
+/**
+ * The editor focused and the selection `place` sets on the page — through
+ * `window.mepSelect(anchor, offset, focus?, focusOffset?)` — read by the
+ * editor at once, as the browser's own `selectionchange` would once it gets
+ * to it (`selectionRead`, `objectToolbar.e2e.test.ts`); returned the frame
+ * after, the editor holding it.
+ *
+ * ProseMirror's focus handler, 20 ms after the focus, compares the DOM's
+ * selection with the last one it read and writes its own back where they
+ * differ. On a busy machine its timer came after the test had set the
+ * selection, or pressed Shift+↓ on it, and before the browser's
+ * `selectionchange` had told it of either: the selection went back, and the
+ * bubble or bar the test waited for never came (the full suite under load).
+ * So the focus first, and a page timer of 30 ms set after ProseMirror's,
+ * which runs after it; then the selection, read at once. Within 200 ms of a
+ * focus ProseMirror also takes a caret at the document's start for the
+ * browser's reset after a focus and puts its own back, once: the selection
+ * is set again.
+ */
+async function selectInEditor<A extends unknown[]>(page: puppeteer.Page, place: (...args: A) => void, ...args: A): Promise<void> {
+    await page.focus('.ProseMirror');
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 30)));
+    await page.evaluate(() => {
+        const w = window as unknown as Selecting;
+        w.mepSelected = false;
+        w.mepSelect ??= (anchor, anchorOffset, focus = anchor, focusOffset = anchorOffset) => {
+            const sel = document.getSelection() as Selection;
+            const holds = () => sel.anchorNode === anchor && sel.anchorOffset === anchorOffset && sel.focusNode === focus && sel.focusOffset === focusOffset;
+            for (let tries = 0; tries < 3; tries++) {
+                sel.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
+                document.dispatchEvent(new Event('selectionchange'));
+                if (holds()) {
+                    break;
+                }
+            }
+            w.mepSelected = holds();
+        };
+    });
+    await page.evaluate(place as (...a: unknown[]) => void, ...args);
+    const held = await page.evaluate(() => new Promise<boolean>(resolve => requestAnimationFrame(() => resolve((window as unknown as Selecting).mepSelected === true))));
+    assert.ok(held, 'the editor holds the selection the test set');
+}
+
 /** The bubble while it shows. */
 const BUBBLE = '.mep-bubble:not([hidden])';
 
 /** `length` characters of the first text holding `needle` selected from its character `k` (the caret there for 0) — no click: a body floated into the margin is reached as the test means it. */
 async function selectAt(page: puppeteer.Page, needle: string, k = 0, length = needle.length): Promise<void> {
-    await page.focus('.ProseMirror');
-    await page.evaluate((n, i, len) => {
+    await selectInEditor(page, (n: string, i: number, len: number) => {
         const root = document.querySelector('.ProseMirror') as HTMLElement;
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             const at = (node.textContent ?? '').indexOf(n);
             if (at >= 0) {
-                (document.getSelection() as Selection).setBaseAndExtent(node, at + i, node, at + i + len);
+                (window as unknown as Required<Selecting>).mepSelect(node, at + i, node, at + i + len);
                 return;
             }
         }
@@ -273,6 +318,7 @@ suite('Editor note attributes: the note bar (e2e)', () => {
         this.timeout(20000);
         await b.show(NOTES_DOC);
         await b.restAt('abrupt', 2);
+        await page.waitForSelector(`${BAR} [data-verb="note-attributes"]`, { visible: true, timeout: 2000 });
         await page.click(`${BAR} [data-verb="note-attributes"]`);
         await page.waitForSelector(`${FIELD_BAR} .mep-inline-field`, { visible: true, timeout: 2000 });
         await page.keyboard.press('End');
@@ -292,6 +338,7 @@ suite('Editor note attributes: the note bar (e2e)', () => {
         this.timeout(20000);
         await b.show(NOTES_DOC);
         await b.restAt('abrupt', 2);
+        await page.waitForSelector(`${BAR} [data-verb="remove-attributes"]`, { visible: true, timeout: 2000 });
         await page.click(`${BAR} [data-verb="remove-attributes"]`);
         await settle();
         const text = (await b.lastEdit())?.text ?? '';
@@ -392,37 +439,13 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
     });
 
     const selectText = async (needle: string) => {
-        await page.focus('.ProseMirror');
-        await page.evaluate(n => {
-            const root = document.querySelector('.ProseMirror') as HTMLElement;
-            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                const at = (node.textContent ?? '').indexOf(n);
-                if (at >= 0) {
-                    (document.getSelection() as Selection).setBaseAndExtent(node, at, node, at + n.length);
-                    return;
-                }
-            }
-            throw new Error(`no "${n}" in the document`);
-        }, needle);
+        await selectAt(page, needle);
         await delay(300);
     };
 
     /** The caret at character `k` of `needle` — a sidebar floated into the margin, where a click is a person's aim, not the test's — and the rest that brings its bar. */
     const caretIn = async (needle: string, k: number) => {
-        await page.focus('.ProseMirror');
-        await page.evaluate((n, i) => {
-            const root = document.querySelector('.ProseMirror') as HTMLElement;
-            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                const at = (node.textContent ?? '').indexOf(n);
-                if (at >= 0) {
-                    (document.getSelection() as Selection).collapse(node, at + i);
-                    return;
-                }
-            }
-            throw new Error(`no "${n}" in the document`);
-        }, needle, k);
+        await selectAt(page, needle, k, 0);
         await delay(INLINE_DELAY_MS + 250);
     };
 
@@ -511,8 +534,7 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
         this.timeout(20000);
         await b.show('Alpha [x]{.left-sidebar} and [y]{.sn-ref} beta.\n\nGamma.\n\nThe last paragraph.\n');
         assert.strictEqual(await page.$$eval('.ProseMirror p:first-child span[data-mep-attrs]', els => els.length), 2, 'two attribute spans drawn');
-        await page.focus('.ProseMirror');
-        await page.evaluate(() => {
+        await selectInEditor(page, () => {
             const p = document.querySelector('.ProseMirror p') as HTMLElement;
             const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
             const texts: globalThis.Node[] = [];
@@ -520,7 +542,7 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
                 texts.push(node);
             }
             const last = texts[texts.length - 1];
-            (document.getSelection() as Selection).setBaseAndExtent(texts[0], 0, last, (last.textContent ?? '').length);
+            (window as unknown as Required<Selecting>).mepSelect(texts[0], 0, last, (last.textContent ?? '').length);
         });
         await delay(200);
         const html = await page.evaluate(() => {
@@ -528,9 +550,9 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
             (document.querySelector('.ProseMirror') as HTMLElement).dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
             return data.getData('text/html');
         });
-        await page.evaluate(() => {
+        await selectInEditor(page, () => {
             const gamma = Array.from(document.querySelectorAll('.ProseMirror p')).find(p => p.textContent === 'Gamma.') as HTMLElement;
-            (document.getSelection() as Selection).collapse(gamma.firstChild as globalThis.Node, 'Gamma.'.length);
+            (window as unknown as Required<Selecting>).mepSelect(gamma.firstChild as globalThis.Node, 'Gamma.'.length);
         });
         await delay(200);
         await page.evaluate(h => {
@@ -573,8 +595,7 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
     test('the editor\'s own copy of a note and a sidebar pasted back keeps their literals (data-mep-attrs)', async function () {
         this.timeout(20000);
         await b.show('Alpha !!r|n!!{.tipp} and $s${#i .l} beta.\n\nGamma.\n\nThe last paragraph.\n');
-        await page.focus('.ProseMirror');
-        await page.evaluate(() => {
+        await selectInEditor(page, () => {
             const p = document.querySelector('.ProseMirror p') as HTMLElement;
             const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
             const texts: globalThis.Node[] = [];
@@ -582,7 +603,7 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
                 texts.push(node);
             }
             const last = texts[texts.length - 1];
-            (document.getSelection() as Selection).setBaseAndExtent(texts[0], 0, last, (last.textContent ?? '').length);
+            (window as unknown as Required<Selecting>).mepSelect(texts[0], 0, last, (last.textContent ?? '').length);
         });
         await delay(200);
         const html = await page.evaluate(() => {
@@ -591,9 +612,9 @@ suite('Editor note attributes: menu, bubble and refusals (e2e)', () => {
             return data.getData('text/html');
         });
         assert.ok(html.includes('data-mep-attrs="{.tipp}"') && html.includes('data-mep-attrs="{#i .l}"'), html);
-        await page.evaluate(() => {
+        await selectInEditor(page, () => {
             const gamma = Array.from(document.querySelectorAll('.ProseMirror p')).find(p => p.textContent === 'Gamma.') as HTMLElement;
-            (document.getSelection() as Selection).collapse(gamma.firstChild as globalThis.Node, 'Gamma.'.length);
+            (window as unknown as Required<Selecting>).mepSelect(gamma.firstChild as globalThis.Node, 'Gamma.'.length);
         });
         await delay(200);
         await page.evaluate(h => {
@@ -864,12 +885,11 @@ suite('Editor note attributes: bars reach into the margin (e2e)', () => {
         // Text right above and right below the heading: the bar's two sides both have text, and it keeps below (#15 review 2), under the heading's last line.
         const filler = Array.from({ length: 12 }, (_, k) => `Zeile ${k} mit etwas Text.`).join('\n\n');
         await b.show(`${filler}\n\nDavor ein Absatz mit Text, der bis an die Überschrift reicht.\n\n## ${words} $03:00\${class=living}\nDanach ein Absatz direkt darunter mit vielen Worten, die weitergehen.\n\nThe last paragraph.\n`);
-        await page.focus('.ProseMirror');
-        await page.evaluate(() => {
+        await selectInEditor(page, () => {
             const h = document.querySelector('.ProseMirror h2') as HTMLElement;
             h.scrollIntoView({ block: 'center' });
             const side = h.querySelector('.left-sidebar') as HTMLElement;
-            (document.getSelection() as Selection).collapse(side.firstChild as globalThis.Node, 2);
+            (window as unknown as Required<Selecting>).mepSelect(side.firstChild as globalThis.Node, 2);
         });
         await delay(INLINE_DELAY_MS + 300);
         await page.waitForSelector(BAR, { visible: true, timeout: 3000 });
