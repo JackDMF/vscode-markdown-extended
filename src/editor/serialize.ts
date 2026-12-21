@@ -992,7 +992,7 @@ const LibraryState = MarkdownSerializerState as unknown as new (nodes: unknown, 
  * block: anything after a heading, which ends at its line; a heading, written
  * `#`, or a quote after anything; a list after a paragraph or a quote when it
  * may interrupt a paragraph — bullets, or numbers from 1, with a first item
- * that holds text.
+ * that holds text (not spaces alone, which the save drops: `writesBlankLine`).
  */
 function joinsStraight(prev: Node, next: Node): boolean {
     if (prev.type.name === 'heading' || next.type.name === 'heading' || next.type.name === 'blockquote') {
@@ -1006,7 +1006,49 @@ function joinsStraight(prev: Node, next: Node): boolean {
         return false;
     }
     const first = next.firstChild?.firstChild;
-    return first !== null && first !== undefined && first.type.name === 'paragraph' && first.content.size > 0;
+    return first !== null && first !== undefined && first.type.name === 'paragraph' && !writesBlankLine(first);
+}
+
+/** Whether `node` is a list. */
+function isList(node: Node): boolean {
+    return node.type.name === 'bullet_list' || node.type.name === 'ordered_list';
+}
+
+/**
+ * Whether markdown-it lets `list` interrupt the paragraph it is written
+ * straight under (its `list` rule, the same in CommonMark): any list but one
+ * numbered from other than 1 or whose first marker line is blank. Unlike
+ * `joinsStraight`, an item opening with a quote, an admonition, a list
+ * (`- 1. x`) or a literal alone (`- {.a}`) interrupts it too.
+ */
+function interruptsParagraph(list: Node): boolean {
+    if (list.type.name === 'ordered_list' && list.attrs.order !== 1) {
+        return false;
+    }
+    return list.firstChild === null || !opensWithBlankMarkerLine(list.firstChild);
+}
+
+/**
+ * Whether a list item's marker line is written blank: its first block a
+ * paragraph that writes no text — empty, or spaces and tabs alone, which the
+ * save drops at the line's end (`writesBlankLine`) — with no literal after it
+ * (`- {.a}` is a line with text).
+ */
+function opensWithBlankMarkerLine(item: Node): boolean {
+    const first = item.firstChild;
+    return item.type.name === 'list_item' && first !== null && writesBlankLine(first) && !(item.attrs.literal && itemTakesLiteral(item));
+}
+
+/**
+ * Whether a paragraph is written as no text at all: empty, or holding spaces
+ * and tabs alone that its inline Markdown keeps blank — a mark around them is
+ * dropped, but code keeps its backticks (`` ` ` ``). A no-break space is text.
+ */
+function writesBlankLine(node: Node): boolean {
+    if (isEmptyParagraph(node)) {
+        return true;
+    }
+    return node.type.name === 'paragraph' && /^[ \t]+$/.test(node.textContent) && /^[ \t]*$/.test(paragraphMarkdown(node));
 }
 
 export class OrderedInlineState extends LibraryState {
@@ -1023,13 +1065,32 @@ export class OrderedInlineState extends LibraryState {
     /**
      * A nested block the file wrote straight under the one before it (`joined`)
      * is written so again, where the pair reads back as the same two blocks
-     * (`joinsStraight`); elsewhere the library's blank line stays.
+     * (`joinsStraight`); elsewhere the library's blank line stays. Two places
+     * where the library's separator would not read back (#232):
+     *
+     * - The block after an item's empty first paragraph follows the marker
+     *   line straight: the marker line is blank, and markdown-it ends an item
+     *   that starts with a blank line at the next one (`-\n\n  x` is an empty
+     *   item and a paragraph after the list; `-\n  x` the item holding `x`).
+     *   The empty paragraph itself is no line at all, as everywhere.
+     * - A list the library writes straight under a paragraph or a quote because
+     *   it stands in a tight list (`renderList`) gets a blank line where it
+     *   could not interrupt them (`interruptsParagraph`): an empty first item
+     *   under a paragraph is a setext underline (`a\n-`) or a lazy line. The
+     *   blank line makes the item holding them loose, which the parser then
+     *   reads the outer list as — the one form that keeps the empty item where
+     *   it stands.
      */
     render(node: Node, parent: Node, index: number): void {
-        if (node.attrs.joined === true && index > 0 && joinsStraight(parent.child(index - 1), node)) {
-            const st = internals(this);
-            if (st.closed) {
+        const st = internals(this);
+        if (index > 0 && st.closed) {
+            const prev = parent.child(index - 1);
+            if (index === 1 && opensWithBlankMarkerLine(parent)) {
                 st.flushClose(1);
+            } else if (node.attrs.joined === true && joinsStraight(prev, node)) {
+                st.flushClose(1);
+            } else if (st.inTightList && isList(node) && (prev.type.name === 'paragraph' || prev.type.name === 'blockquote') && !interruptsParagraph(node)) {
+                st.flushClose(2);
             }
         }
         super.render(node, parent, index);

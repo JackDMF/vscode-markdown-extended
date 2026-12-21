@@ -18,7 +18,7 @@ import { noteRef } from '../../../src/editor/schema';
 import { DEFAULT_INLINE_ENGINE, createInlineEngine, readAutoLinks } from '../../../src/editor/inlineEngine';
 import emojiShortcuts from 'markdown-it-emoji/lib/data/shortcuts.mjs';
 import { plugins } from '../../../src/plugin/plugins';
-import { conformanceDocument, constructsFixture, hostEngine, readText, replaceChild, toCrlf, topChildren, touched } from './helpers';
+import { conformanceDocument, constructsFixture, hostEngine, readText, replaceChild, toCrlf, topChildren, touched, typeText } from './helpers';
 
 const schema = editorSchema;
 const text = (s: string, ...marks: Array<ReturnType<typeof schema.mark>>) => schema.text(s, marks);
@@ -741,6 +741,202 @@ suite('Editor serializer for changed blocks', () => {
         assert.strictEqual(out, '# H\nAlpha\n\nbeta\n');
         const reread = topChildren(parseDocument(md, out).doc).map(n => `${n.type.name}:${n.textContent}`);
         assert.deepStrictEqual(reread, ['heading:H', 'paragraph:Alpha', 'paragraph:beta']);
+    });
+});
+
+/**
+ * Enter in a list leaves an empty item (`splitListItem`, the page's Enter); the
+ * save writes it so that the file reads back with the item where it stands
+ * (#232): not as a setext underline under the paragraph above, and not ending
+ * the item before the blocks that follow its empty first line.
+ */
+suite('Editor serializer: an empty list item reads back where Enter left it (#232)', () => {
+    const md = hostEngine();
+    const options = { defaultWrap: 90 };
+
+    /** The page after Enter at `offset` in the first textblock reading `text`, with the fidelity plugin, as the page edits. */
+    function enter(source: string, text: string, offset: number): { parsed: ParsedDocument; state: EditorState } {
+        const parsed = parseDocument(md, source);
+        let state = EditorState.create({ doc: parsed.doc, plugins: [fidelityPlugin()] });
+        let at = -1;
+        state.doc.descendants((n, pos) => {
+            if (at < 0 && n.isTextblock && n.textContent === text) {
+                at = pos + 1 + offset;
+            }
+            return at < 0;
+        });
+        assert.ok(at >= 0, `${JSON.stringify(text)} in ${JSON.stringify(source)}`);
+        state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+        assert.ok(splitListItem(schema.nodes.list_item)(state, tr => { state = state.apply(tr); }), 'Enter splits the item');
+        return { parsed, state };
+    }
+
+    /** `state` after typing `text` in its empty item, where Enter left the caret or above it. */
+    function typed(state: EditorState, text: string): EditorState {
+        let at = -1;
+        state.doc.descendants((n, pos) => {
+            if (at < 0 && n.type.name === 'paragraph' && n.content.size === 0) {
+                at = pos + 1;
+            }
+            return at < 0;
+        });
+        assert.ok(at >= 0, 'an empty item');
+        return state.apply(typeText(state, text, at));
+    }
+
+    const save = (parsed: ParsedDocument, doc: Node) => serializeDocument({ ...parsed, doc }, options);
+
+    /** The block structure, with each list's tightness and each textblock's text: what a reload must give again. */
+    function shape(node: Node): string {
+        if (node.isTextblock) {
+            return `${node.type.name}:${node.textContent}`;
+        }
+        const children: string[] = [];
+        node.forEach(child => {
+            children.push(shape(child));
+        });
+        const tight = node.type.name.endsWith('_list') ? (node.attrs.tight === true ? '(tight)' : '(loose)') : '';
+        return `${node.type.name}${tight}[${children.join(' ')}]`;
+    }
+
+    /**
+     * `out` read back; written again with every block changed, that reads back
+     * the same — where the empty paragraph is gone (`-\n  x` is `- x`), in its
+     * own spelling.
+     */
+    function reread(out: string): Node {
+        const again = parseDocument(md, out);
+        const children = topChildren(again.doc).map(n => (EDITABLE_TOP_NODES.has(n.type.name) ? touched(n) : n));
+        const second = serializeDocument({ ...again, doc: again.doc.type.create(null, children) }, options);
+        assert.strictEqual(shape(parseDocument(md, second).doc), shape(again.doc), `a second save reads back the same: ${JSON.stringify(second)}`);
+        return again.doc;
+    }
+
+    test('an empty first item of a nested list under its parent\'s text gets a blank line: `- a\\n  -` reads `a` as a setext heading', () => {
+        for (const [source, text, expected] of [
+            ['- a\n  - b\n', 'b', '- a\n\n  - \n  - b\n'],
+            ['* a\n  * b\n', 'b', '* a\n\n  * \n  * b\n'],
+            ['1. a\n   1. b\n', 'b', '1. a\n\n   1. \n   2. b\n'],
+            ['- a\n  1. b\n', 'b', '- a\n\n  1. \n  2. b\n'],
+            ['> - a\n>   - b\n', 'b', '> - a\n>\n>   - \n>   - b\n'],
+            ['- a\n  > q\n  - b\n', 'b', '- a\n  > q\n\n  - \n  - b\n'],
+        ] as const) {
+            const { parsed, state } = enter(source, text, 0);
+            const out = save(parsed, state.doc);
+            assert.strictEqual(out, expected, source);
+            // The blank line makes the outer item, and so its list, loose: the one form that keeps the empty item there.
+            const loosened = shape(state.doc).replace('(tight)', '(loose)');
+            assert.strictEqual(shape(reread(out)), loosened, out);
+        }
+    });
+
+    test('the blocks after an empty first line of an item follow it straight: `-\\n\\n  x` ends the item before `x`', () => {
+        const { parsed, state } = enter('- a\n\n  x\n- b\n', 'a', 1);
+        assert.strictEqual(shape(state.doc), 'doc[bullet_list(loose)[list_item[paragraph:a] list_item[paragraph: paragraph:x] list_item[paragraph:b]]]');
+        const out = save(parsed, state.doc);
+        assert.strictEqual(out, '- a\n\n- \n  x\n\n- b\n');
+        // An empty paragraph is no line in Markdown: the item reads back holding `x`, in the list.
+        assert.strictEqual(shape(reread(out)), 'doc[bullet_list(loose)[list_item[paragraph:a] list_item[paragraph:x] list_item[paragraph:b]]]');
+    });
+
+    test('an item whose empty first paragraph writes a literal keeps the blank line after it: `- {.a}` is a line with text', () => {
+        const source = '- {.a}\n\n  x\n';
+        const parsed = parseDocument(md, source);
+        const [list] = topChildren(parsed.doc);
+        assert.strictEqual(list.child(0).attrs.literal, '{.a}');
+        assert.strictEqual(save(parsed, parsed.doc.type.create(null, [touched(list)])), source);
+    });
+
+    test('a tight nested list that may interrupt its parent\'s text stays straight under it, whatever its first item opens with', () => {
+        // markdown-it keeps a list from interrupting a paragraph only for a blank first marker line or a number other than 1.
+        for (const source of [
+            '- a\n  - !!! note\n        x\n  - c\n',
+            '- a\n  - 1. Pet. 3:7: b\n  - c\n',
+            '- a\n  - > q\n  - c\n',
+            '- a\n  - > ## Spr 13:9\n    > Vers\n  - c\n',
+            '- a\n  - {.y}\n  - c\n',
+            '- a\n  - + x\n  - c\n',
+            '- a\n  + x\n',
+            '1. a\n   1. x\n',
+        ]) {
+            const parsed = parseDocument(md, source);
+            const doc = parsed.doc.type.create(null, topChildren(parsed.doc).map(n => touched(n)));
+            const out = save(parsed, doc);
+            assert.strictEqual(out, source);
+            assert.strictEqual(shape(reread(out)), shape(parsed.doc), out);
+            assert.ok(!shape(parsed.doc).includes('(loose)'), source);
+        }
+    });
+
+    test('a nested list numbered from other than 1 under its parent\'s text gets the blank line: it could not interrupt it', () => {
+        const parsed = parseDocument(md, '- a\n  1. x\n');
+        const [outer] = topChildren(parsed.doc);
+        const item = outer.child(0);
+        const nested = item.child(1);
+        const renumbered = schema.nodes.ordered_list.create({ ...nested.attrs, order: 2 }, nested.content);
+        const doc = parsed.doc.type.create(null, [touched(outer, outer.content.replaceChild(0, item.type.create(item.attrs, item.content.replaceChild(1, renumbered))))]);
+        const out = save(parsed, doc);
+        assert.strictEqual(out, '- a\n\n  2. x\n');
+        assert.strictEqual(shape(reread(out)), shape(doc).replace('(tight)', '(loose)'), out);
+        assert.strictEqual(reread(out).firstChild!.firstChild!.child(1).attrs.order, 2, out);
+    });
+
+    test('an empty item elsewhere is written as before and reads back as it stands', () => {
+        for (const [source, text, offset, expected] of [
+            ['- a\n- b\n', 'b', 1, '- a\n- b\n- \n'],
+            ['- a\n  - b\n', 'b', 1, '- a\n  - b\n  - \n'],
+            ['1. a\n2. b\n', 'b', 0, '1. a\n2. \n3. b\n'],
+            ['- a\n\n- b\n', 'a', 1, '- a\n\n- \n\n- b\n'],
+            ['- a\n  - n\n', 'a', 1, '- a\n- \n  - n\n'],
+            ['Text\n\n- a\n- b\n', 'a', 0, 'Text\n\n- \n- a\n- b\n'],
+        ] as const) {
+            const { parsed, state } = enter(source, text, offset);
+            const out = save(parsed, state.doc);
+            assert.strictEqual(out, expected, source);
+            // An item whose only content is the list after its empty first line reads back without the empty paragraph.
+            const shown = shape(state.doc).replace('list_item[paragraph: bullet_list', 'list_item[bullet_list');
+            assert.strictEqual(shape(reread(out)), shown, out);
+        }
+    });
+
+    test('an item holding spaces or a tab alone is written as an empty one: the save drops them at the line\'s end', () => {
+        /** Without what the save drops: a space-only paragraph reads back empty. */
+        const blankless = (doc: Node) => shape(doc).replace(/paragraph:[ \t]+(?=[ \]])/g, 'paragraph:');
+        for (const blank of [' ', '\t', '  \t ']) {
+            for (const [source, text, offset, expected] of [
+                ['- a\n  - b\n', 'b', 0, '- a\n\n  - \n  - b\n'],
+                ['1. a\n   1. b\n', 'b', 0, '1. a\n\n   1. \n   2. b\n'],
+                ['> - a\n>   - b\n', 'b', 0, '> - a\n>\n>   - \n>   - b\n'],
+                ['- a\n\n  x\n- b\n', 'a', 1, '- a\n\n- \n  x\n\n- b\n'],
+            ] as const) {
+                const { parsed, state } = enter(source, text, offset);
+                const after = typed(state, blank);
+                const out = save(parsed, after.doc);
+                assert.strictEqual(out, expected, `${JSON.stringify(blank)} in ${source}`);
+                const shown = text === 'b' ? blankless(after.doc).replace('(tight)', '(loose)') : 'doc[bullet_list(loose)[list_item[paragraph:a] list_item[paragraph:x] list_item[paragraph:b]]]';
+                assert.strictEqual(shape(reread(out)), shown, out);
+            }
+        }
+        // A no-break space is text: the item holds it, straight under `a`, the list tight.
+        const { parsed, state } = enter('- a\n  - b\n', 'b', 0);
+        const after = typed(state, '\u00a0');
+        const out = save(parsed, after.doc);
+        assert.strictEqual(out, '- a\n  - \u00a0\n  - b\n');
+        assert.strictEqual(shape(reread(out)), shape(after.doc), out);
+    });
+
+    test('typing in the empty item gives the list as it was written before', () => {
+        for (const [source, text, offset, expected] of [
+            ['- a\n  - b\n', 'b', 0, '- a\n  - c\n  - b\n'],
+            ['1. a\n   1. b\n', 'b', 0, '1. a\n   1. c\n   2. b\n'],
+            ['- a\n\n  x\n- b\n', 'a', 1, '- a\n\n- c\n\n  x\n\n- b\n'],
+        ] as const) {
+            const { parsed, state } = enter(source, text, offset);
+            const after = typed(state, 'c');
+            const out = save(parsed, after.doc);
+            assert.strictEqual(out, expected, source);
+            assert.strictEqual(shape(reread(out)), shape(after.doc), out);
+        }
     });
 });
 
