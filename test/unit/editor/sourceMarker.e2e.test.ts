@@ -89,6 +89,20 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
 
     const sourceBlocks = () => page.$$eval('.ProseMirror > .mep-raw-block', els => els.length);
 
+    /**
+     * The text focused, and ProseMirror's focus timer run out (a page timer set
+     * after its 20 ms one runs after it): a click then brings no focus of its own.
+     * One that does — `showDocument` blurred the page — sets that timer, which
+     * writes the selection ProseMirror holds back over the DOM's where it has not
+     * read the DOM's yet. On a busy machine the browser's `selectionchange` for
+     * the click came after it: the click was undone, and a Shift+click after it
+     * extended the last test's selection, not one from the click.
+     */
+    const focusText = async () => {
+        await page.focus('.ProseMirror');
+        await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 30)));
+    };
+
     suiteSetup(async function () {
         this.timeout(60000);
         editor = await openEditorPage();
@@ -348,6 +362,7 @@ suite('Editor source block, selected, against typing over it (e2e)', () => {
         const intro = await (await page.$('.ProseMirror > p:nth-of-type(1)'))?.boundingBox();
         const outro = await (await page.$('.ProseMirror > p:nth-of-type(2)'))?.boundingBox();
         assert.ok(intro && outro);
+        await focusText();
         await page.mouse.click(intro.x + 30, intro.y + intro.height / 2);
         await page.keyboard.down('Shift');
         await page.mouse.click(outro.x + 30, outro.y + outro.height / 2);
