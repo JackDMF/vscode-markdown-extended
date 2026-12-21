@@ -946,6 +946,11 @@ export class PropertiesView implements NodeView, SourceEditor {
         if (this.adding !== null && (this.adding.name.trim() !== '' || this.adding.value.trim() !== '')) {
             typed.push(`${this.adding.name.trim()}: ${this.adding.value}`);
         }
+        // The fields' own blur, a tick after the focus left with the panel, commits what is dirty: with the typing
+        // on the clipboard that would put its refusal ("A date is written …") over the hint saying so (1B, R1).
+        for (const slot of [...this.dirty.keys()]) {
+            this.clean(slot);
+        }
         if (typed.length === 0) {
             return;
         }
