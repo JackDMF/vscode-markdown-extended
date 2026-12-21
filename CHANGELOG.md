@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+- A text you were typing in the properties panel (a date half typed, a tag being added) when the file turned read-only is on the clipboard as before, and the hint now says so. The old field's blur used to commit it a moment later and put its own refusal over that hint ("A date is written YYYY-MM-DD …").
+- In "Show Changes in Visual Editor" a line break that was removed on its own shows as `[↵]` instead of an empty bracket; among removed words it is drawn as `↵` too, in the words' muted colour, and the bracket stays on one line.
+
 ## v4.18.1 — Empty List Items Keep Their Place
 
 - An empty list item made with Enter in the Visual Editor and saved empty now reads back as the same list. Right under its parent item's text (`- a` with Enter before a nested `- b`) it used to turn that text into a heading; it is written after a blank line now, which Markdown reads as a loose list — the one way to keep the empty item there. And text that stood under the item's first line (`- a`, a blank line, an indented `x`) no longer falls out of the list when Enter after `a` leaves a new empty item above it. The same holds for an item holding only spaces or a tab, which the save writes as an empty one; a no-break space counts as text.
