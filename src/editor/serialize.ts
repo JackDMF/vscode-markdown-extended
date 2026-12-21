@@ -992,7 +992,7 @@ const LibraryState = MarkdownSerializerState as unknown as new (nodes: unknown, 
  * block: anything after a heading, which ends at its line; a heading, written
  * `#`, or a quote after anything; a list after a paragraph or a quote when it
  * may interrupt a paragraph — bullets, or numbers from 1, with a first item
- * that holds text.
+ * that holds text (not spaces alone, which the save drops: `writesBlankLine`).
  */
 function joinsStraight(prev: Node, next: Node): boolean {
     if (prev.type.name === 'heading' || next.type.name === 'heading' || next.type.name === 'blockquote') {
@@ -1006,7 +1006,7 @@ function joinsStraight(prev: Node, next: Node): boolean {
         return false;
     }
     const first = next.firstChild?.firstChild;
-    return first !== null && first !== undefined && first.type.name === 'paragraph' && first.content.size > 0;
+    return first !== null && first !== undefined && first.type.name === 'paragraph' && !writesBlankLine(first);
 }
 
 /** Whether `node` is a list. */
@@ -1029,12 +1029,26 @@ function interruptsParagraph(list: Node): boolean {
 }
 
 /**
- * Whether a list item's marker line is written blank: its first block an empty
- * paragraph, with no literal after it (`- {.a}` is a line with text).
+ * Whether a list item's marker line is written blank: its first block a
+ * paragraph that writes no text — empty, or spaces and tabs alone, which the
+ * save drops at the line's end (`writesBlankLine`) — with no literal after it
+ * (`- {.a}` is a line with text).
  */
 function opensWithBlankMarkerLine(item: Node): boolean {
     const first = item.firstChild;
-    return item.type.name === 'list_item' && first !== null && isEmptyParagraph(first) && !(item.attrs.literal && itemTakesLiteral(item));
+    return item.type.name === 'list_item' && first !== null && writesBlankLine(first) && !(item.attrs.literal && itemTakesLiteral(item));
+}
+
+/**
+ * Whether a paragraph is written as no text at all: empty, or holding spaces
+ * and tabs alone that its inline Markdown keeps blank — a mark around them is
+ * dropped, but code keeps its backticks (`` ` ` ``). A no-break space is text.
+ */
+function writesBlankLine(node: Node): boolean {
+    if (isEmptyParagraph(node)) {
+        return true;
+    }
+    return node.type.name === 'paragraph' && /^[ \t]+$/.test(node.textContent) && /^[ \t]*$/.test(paragraphMarkdown(node));
 }
 
 export class OrderedInlineState extends LibraryState {

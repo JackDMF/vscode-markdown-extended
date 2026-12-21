@@ -899,6 +899,32 @@ suite('Editor serializer: an empty list item reads back where Enter left it (#23
         }
     });
 
+    test('an item holding spaces or a tab alone is written as an empty one: the save drops them at the line\'s end', () => {
+        /** Without what the save drops: a space-only paragraph reads back empty. */
+        const blankless = (doc: Node) => shape(doc).replace(/paragraph:[ \t]+(?=[ \]])/g, 'paragraph:');
+        for (const blank of [' ', '\t', '  \t ']) {
+            for (const [source, text, offset, expected] of [
+                ['- a\n  - b\n', 'b', 0, '- a\n\n  - \n  - b\n'],
+                ['1. a\n   1. b\n', 'b', 0, '1. a\n\n   1. \n   2. b\n'],
+                ['> - a\n>   - b\n', 'b', 0, '> - a\n>\n>   - \n>   - b\n'],
+                ['- a\n\n  x\n- b\n', 'a', 1, '- a\n\n- \n  x\n\n- b\n'],
+            ] as const) {
+                const { parsed, state } = enter(source, text, offset);
+                const after = typed(state, blank);
+                const out = save(parsed, after.doc);
+                assert.strictEqual(out, expected, `${JSON.stringify(blank)} in ${source}`);
+                const shown = text === 'b' ? blankless(after.doc).replace('(tight)', '(loose)') : 'doc[bullet_list(loose)[list_item[paragraph:a] list_item[paragraph:x] list_item[paragraph:b]]]';
+                assert.strictEqual(shape(reread(out)), shown, out);
+            }
+        }
+        // A no-break space is text: the item holds it, straight under `a`, the list tight.
+        const { parsed, state } = enter('- a\n  - b\n', 'b', 0);
+        const after = typed(state, '\u00a0');
+        const out = save(parsed, after.doc);
+        assert.strictEqual(out, '- a\n  - \u00a0\n  - b\n');
+        assert.strictEqual(shape(reread(out)), shape(after.doc), out);
+    });
+
     test('typing in the empty item gives the list as it was written before', () => {
         for (const [source, text, offset, expected] of [
             ['- a\n  - b\n', 'b', 0, '- a\n  - c\n  - b\n'],
