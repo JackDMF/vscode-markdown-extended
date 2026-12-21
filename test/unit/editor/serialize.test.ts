@@ -847,6 +847,40 @@ suite('Editor serializer: an empty list item reads back where Enter left it (#23
         assert.strictEqual(save(parsed, parsed.doc.type.create(null, [touched(list)])), source);
     });
 
+    test('a tight nested list that may interrupt its parent\'s text stays straight under it, whatever its first item opens with', () => {
+        // markdown-it keeps a list from interrupting a paragraph only for a blank first marker line or a number other than 1.
+        for (const source of [
+            '- a\n  - !!! note\n        x\n  - c\n',
+            '- a\n  - 1. Pet. 3:7: b\n  - c\n',
+            '- a\n  - > q\n  - c\n',
+            '- a\n  - > ## Spr 13:9\n    > Vers\n  - c\n',
+            '- a\n  - {.y}\n  - c\n',
+            '- a\n  - + x\n  - c\n',
+            '- a\n  + x\n',
+            '1. a\n   1. x\n',
+        ]) {
+            const parsed = parseDocument(md, source);
+            const doc = parsed.doc.type.create(null, topChildren(parsed.doc).map(n => touched(n)));
+            const out = save(parsed, doc);
+            assert.strictEqual(out, source);
+            assert.strictEqual(shape(reread(out)), shape(parsed.doc), out);
+            assert.ok(!shape(parsed.doc).includes('(loose)'), source);
+        }
+    });
+
+    test('a nested list numbered from other than 1 under its parent\'s text gets the blank line: it could not interrupt it', () => {
+        const parsed = parseDocument(md, '- a\n  1. x\n');
+        const [outer] = topChildren(parsed.doc);
+        const item = outer.child(0);
+        const nested = item.child(1);
+        const renumbered = schema.nodes.ordered_list.create({ ...nested.attrs, order: 2 }, nested.content);
+        const doc = parsed.doc.type.create(null, [touched(outer, outer.content.replaceChild(0, item.type.create(item.attrs, item.content.replaceChild(1, renumbered))))]);
+        const out = save(parsed, doc);
+        assert.strictEqual(out, '- a\n\n  2. x\n');
+        assert.strictEqual(shape(reread(out)), shape(doc).replace('(tight)', '(loose)'), out);
+        assert.strictEqual(reread(out).firstChild!.firstChild!.child(1).attrs.order, 2, out);
+    });
+
     test('an empty item elsewhere is written as before and reads back as it stands', () => {
         for (const [source, text, offset, expected] of [
             ['- a\n- b\n', 'b', 1, '- a\n- b\n- \n'],

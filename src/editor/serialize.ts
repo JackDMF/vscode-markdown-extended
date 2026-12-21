@@ -1015,6 +1015,20 @@ function isList(node: Node): boolean {
 }
 
 /**
+ * Whether markdown-it lets `list` interrupt the paragraph it is written
+ * straight under (its `list` rule, the same in CommonMark): any list but one
+ * numbered from other than 1 or whose first marker line is blank. Unlike
+ * `joinsStraight`, an item opening with a quote, an admonition, a list
+ * (`- 1. x`) or a literal alone (`- {.a}`) interrupts it too.
+ */
+function interruptsParagraph(list: Node): boolean {
+    if (list.type.name === 'ordered_list' && list.attrs.order !== 1) {
+        return false;
+    }
+    return list.firstChild === null || !opensWithBlankMarkerLine(list.firstChild);
+}
+
+/**
  * Whether a list item's marker line is written blank: its first block an empty
  * paragraph, with no literal after it (`- {.a}` is a line with text).
  */
@@ -1047,10 +1061,11 @@ export class OrderedInlineState extends LibraryState {
      *   The empty paragraph itself is no line at all, as everywhere.
      * - A list the library writes straight under a paragraph or a quote because
      *   it stands in a tight list (`renderList`) gets a blank line where it
-     *   could not interrupt them: an empty first item under a paragraph is a
-     *   setext underline (`a\n-`) or a lazy line. The blank line makes the item
-     *   holding them loose, which the parser then reads the outer list as — the
-     *   one form that keeps the empty item where it stands.
+     *   could not interrupt them (`interruptsParagraph`): an empty first item
+     *   under a paragraph is a setext underline (`a\n-`) or a lazy line. The
+     *   blank line makes the item holding them loose, which the parser then
+     *   reads the outer list as — the one form that keeps the empty item where
+     *   it stands.
      */
     render(node: Node, parent: Node, index: number): void {
         const st = internals(this);
@@ -1060,7 +1075,7 @@ export class OrderedInlineState extends LibraryState {
                 st.flushClose(1);
             } else if (node.attrs.joined === true && joinsStraight(prev, node)) {
                 st.flushClose(1);
-            } else if (st.inTightList && isList(node) && (prev.type.name === 'paragraph' || prev.type.name === 'blockquote') && !joinsStraight(prev, node)) {
+            } else if (st.inTightList && isList(node) && (prev.type.name === 'paragraph' || prev.type.name === 'blockquote') && !interruptsParagraph(node)) {
                 st.flushClose(2);
             }
         }
