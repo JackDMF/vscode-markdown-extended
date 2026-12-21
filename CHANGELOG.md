@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A front matter closed by an indented line (`---` or `...` after up to three spaces, `...` after a tab) is now read the way the preview reads it. The properties panel used to take that line for YAML — showing `Page ---` as a title and the fence in the source box — and could write over it with a change to the line above. A closing line of four spaces or a tab before the dashes, or fewer dashes than the opening line, still does not close it, as in the preview.
+- A front matter closed by an indented line (`---` or `...` after up to three spaces, `...` after a tab) is now read the way the preview reads it. The properties panel used to take that line for YAML — showing `Page ---` as a title and the fence in the source box — and could write over it with a change to the line above. A closing line with four spaces or a tab before the dashes still does not close it, and one with fewer dashes than the opening line no longer does, as in the preview.
 
 ## v4.18.1 — Empty List Items Keep Their Place
 
