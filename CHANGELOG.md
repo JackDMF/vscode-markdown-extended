@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- An empty list item made with Enter in the Visual Editor and saved empty now reads back as the same list. Right under its parent item's text (`- a` with Enter before a nested `- b`) it used to turn that text into a heading; it is written after a blank line now, which Markdown reads as a loose list — the one way to keep the empty item there. And text that stood under the item's first line (`- a`, a blank line, an indented `x`) no longer falls out of the list when Enter after `a` leaves a new empty item above it.
+
 ## v4.18.0 — Changes in the Visual Editor, Find, Undo from Outside
 
 - See what changed in your own layout: a text diff of a Markdown file (Source Control, Timeline, Compare with Saved) has a new title bar button, "Show Changes in Visual Editor". The Visual Editor — the one already open on the file, else a new tab beside the diff — underlines added words, shows removed words muted in a bracket and removed paragraphs whole, and gives a dotted underline to words whose formatting changed, `*` to `_` too. A bar at the text's left edge marks every changed block; hovering says what changed. Changes of spaces and line breaks alone are not marked.
