@@ -4,7 +4,7 @@ import { history, undo } from 'prosemirror-history';
 import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
 import { splitListItem } from 'prosemirror-schema-list';
 import { ParsedDocument, editorSchema, fidelityPlugin, parseDocument, serializeDocument } from '../../../src/editor';
-import { DEFAULT_INLINE_ENGINE, inlineEngineDefinition } from '../../../src/editor/inlineEngine';
+import { DEFAULT_INLINE_ENGINE, attrsEngineFor, currentInlineDefinition, inlineEngineDefinition } from '../../../src/editor/inlineEngine';
 import { createPositionMap } from '../../../src/editor/positions';
 import { OrderedInlineState, causeReason, setInlineEngine } from '../../../src/editor/serialize';
 import { noteRefusal } from '../../../src/editor/webview/notes';
@@ -211,6 +211,38 @@ suite('Editor list seam: an indented block after a list with wide markers stays 
                 assert.ok(count < 20, `${count} texts written`);
             }
         }
+    });
+
+    test('a long list after the one typed in is read at the first key only, and again once the engine changed', () => {
+        const items = Array.from({ length: 300 }, (_, i) => `  - item ${i}\n`).join('');
+        const { state, at } = open(`*   a\n\n${items}`, 'a');
+        const definition = inlineEngineDefinition(md);
+        /** How many characters the engine that reads the seams parses while `z`s are typed. */
+        const parsed = (typed: string): number => {
+            const engine = attrsEngineFor(currentInlineDefinition());
+            const parse = engine.parse;
+            let length = 0;
+            engine.parse = function (this: typeof engine, text: string, env: object) {
+                length += text.length;
+                return parse.call(this, text, env);
+            } as typeof parse;
+            try {
+                assert.strictEqual(refusal(typeText(state, typed, at)), null);
+            } finally {
+                engine.parse = parse;
+            }
+            return length;
+        };
+        // An engine that reads otherwise: without attributes. The one the tests set is the default's equal.
+        const other = { ...definition, attrs: false };
+        setInlineEngine(other);
+        setInlineEngine(definition);
+        assert.ok(parsed('z') > items.length, 'the first key reads it');
+        assert.ok(parsed('zz') < 1000, 'the next one does not');
+        setInlineEngine(other);
+        assert.ok(parsed('zzz') > items.length, 'another engine may read it otherwise');
+        setInlineEngine(definition);
+        assert.ok(parsed('zzzz') > items.length);
     });
 
     test('a list of the same kind left right after it is outdented and given another marker', () => {

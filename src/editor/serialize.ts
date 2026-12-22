@@ -4257,6 +4257,45 @@ export function seamHolds(leader: string, separator: string, follower: string): 
     return holds;
 }
 
+/**
+ * What a seam's repair made of a block's text, by what was asked and a digest of the
+ * text (`textKey`): the block after a list being typed in stays the same at every
+ * key, and it may be hundreds of items long. The oldest is dropped first.
+ */
+const mendCache = new Map<string, unknown>();
+/** How many answers `mendCache` keeps: few, since some are texts as long as the block. */
+const MEND_CACHE_SIZE = 64;
+
+/** `make(text)`, remembered under `asked` with the text and the footnote labels it is read under. */
+function madeOnce<T>(asked: string, text: string, make: (text: string) => T): T {
+    const key = `${asked}|${textKey(text)}|${textKey(footnoteLabelsKey)}`;
+    const known = mendCache.has(key);
+    const made = known ? mendCache.get(key) as T : make(text);
+    mendCache.delete(key);
+    mendCache.set(key, made);
+    if (mendCache.size > MEND_CACHE_SIZE) {
+        mendCache.delete(mendCache.keys().next().value as string);
+    }
+    return made;
+}
+
+/**
+ * `text` up to its second item where it is a list of its own from the first
+ * line on, else all of it: what says whether the list starts there. The filter asks a
+ * seam with it (`unheldSeams`): the block rules decide at the first line.
+ */
+function headOf(text: string): string {
+    return madeOnce('head', text, () => {
+        const tokens = attrsEngineFor(currentInlineDefinition()).parse(text, readBackEnv());
+        if (!/^(?:bullet|ordered)_list_open$/.test(tokens[0]?.type ?? '')) {
+            return text;
+        }
+        const close = tokens.findIndex(token => token.level === 0 && token.nesting === -1);
+        const second = tokens.slice(0, close).filter(token => token.type === 'list_item_open' && token.level === 1)[1];
+        return second === undefined ? text : text.split('\n').slice(0, (second.map as number[])[0]).join('\n') + '\n';
+    });
+}
+
 /** The kind and marker (`-`, `*`, `+`, or the delimiter `.`, `)`) of the top-level list `text` opens with, or with `last` ends with; `null` where it does not. */
 function listMarkerOf(text: string, last: boolean): { kind: string; marker: string } | null {
     const top = attrsEngineFor(currentInlineDefinition()).parse(text, readBackEnv()).filter(token => token.level === 0);
@@ -4277,41 +4316,40 @@ function listMarkerOf(text: string, last: boolean): { kind: string; marker: stri
  */
 function remarkedList(leader: string, follower: string, next: () => string | null): string[] {
     const ends = listMarkerOf(leader, true);
-    const opens = listMarkerOf(follower, false);
+    const opens = madeOnce('opens', follower, text => listMarkerOf(text, false));
     if (ends === null || opens === null || ends.kind !== opens.kind) {
         return [];
     }
-    const after = listMarkerOf(next() ?? '', false);
+    const after = madeOnce('opens', next() ?? '', text => listMarkerOf(text, false));
     const markers = (opens.kind === 'bullet' ? ['-', '*', '+'] : ['.', ')']).filter(m => m !== ends.marker);
     markers.sort((a, b) => Number(a === after?.marker) - Number(b === after?.marker));
+    return markers.map(marker => madeOnce(`marker ${marker}`, follower, text => remarkedWith(text, opens.kind, marker))).filter(text => text !== null);
+}
+
+/** `follower`, a list of `kind`, with its own items' marker written as `marker`, or `null` (`remarkedList`). */
+function remarkedWith(follower: string, kind: string, marker: string): string | null {
     const tokens = attrsEngineFor(currentInlineDefinition()).parse(follower, readBackEnv());
     const close = tokens.findIndex(token => token.level === 0 && token.nesting === -1);
     const items = tokens.slice(0, close).filter(token => token.type === 'list_item_open' && token.level === 1);
-    const out: string[] = [];
-    for (const marker of markers) {
-        const lines = follower.split('\n');
-        for (const item of items) {
-            const line = (item.map as number[])[0];
-            if (lines[line] === undefined) {
-                return [];
-            }
-            // The marker after the item's indent and, for an ordered item, its number.
-            const at = (/^[ \t]*\d*/.exec(lines[line]) as RegExpExecArray)[0].length;
-            if (lines[line][at] !== item.markup) {
-                return [];
-            }
-            lines[line] = lines[line].slice(0, at) + marker + lines[line].slice(at + 1);
+    const lines = follower.split('\n');
+    for (const item of items) {
+        const line = (item.map as number[])[0];
+        if (lines[line] === undefined) {
+            return null;
         }
-        // Still the same list, read by the parser: `- ***` re-marked is `* ***`, a thematic break.
-        const text = lines.join('\n');
-        const again = attrsEngineFor(currentInlineDefinition()).parse(text, readBackEnv());
-        const end = again.findIndex(token => token.level === 0 && token.nesting === -1);
-        const count = again.slice(0, end).filter(token => token.type === 'list_item_open' && token.level === 1).length;
-        if (again[0]?.type === `${opens.kind}_list_open` && again[0].markup === marker && count === items.length) {
-            out.push(text);
+        // The marker after the item's indent and, for an ordered item, its number.
+        const at = (/^[ \t]*\d*/.exec(lines[line]) as RegExpExecArray)[0].length;
+        if (lines[line][at] !== item.markup) {
+            return null;
         }
+        lines[line] = lines[line].slice(0, at) + marker + lines[line].slice(at + 1);
     }
-    return out;
+    // Still the same list, read by the parser: `- ***` re-marked is `* ***`, a thematic break.
+    const text = lines.join('\n');
+    const again = attrsEngineFor(currentInlineDefinition()).parse(text, readBackEnv());
+    const end = again.findIndex(token => token.level === 0 && token.nesting === -1);
+    const count = again.slice(0, end).filter(token => token.type === 'list_item_open' && token.level === 1).length;
+    return again[0]?.type === `${kind}_list_open` && again[0].markup === marker && count === items.length ? text : null;
 }
 
 /** What `text` reads as, with a paragraph's raw content (its lines' indentation, which the inline rules drop) and an HTML block's first indentation left out. */
@@ -5178,6 +5216,7 @@ function forgetReadBack(reads = true): void {
     lastTokens = null;
     frontMatterCache.clear();
     seamCache.clear();
+    mendCache.clear();
     comparisonCache.clear();
     orderVerdictCache.clear();
 }
@@ -5560,8 +5599,8 @@ export function serializeLayout(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: s
     return withFootnoteLabels(parsed.doc, () => layoutOf(parsed, options, save));
 }
 
-/** `serializeLayout`, with the document's footnote labels set (`withFootnoteLabels`). */
-function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, options: SerializeOptions, save: boolean): SerializedLayout {
+/** `serializeLayout`, with the document's footnote labels set (`withFootnoteLabels`); `holds` says whether a seam holds. */
+function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, options: SerializeOptions, save: boolean, holds = seamHolds): SerializedLayout {
     const { doc, eol, tail } = parsed;
     const serializer = blockSerializer(options);
     const blocks: BlockSpan[] = [];
@@ -5608,13 +5647,13 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
     const rung = (leader: string, lead: string, sep: string, body: string, next: () => string | null): { sep: string; body: string } | null => {
         const blank = lead + eol;
         for (const wider of [blank, blank + eol]) {
-            if (lines(wider) > lines(sep) && seamHolds(leader, wider, body)) {
+            if (lines(wider) > lines(sep) && holds(leader, wider, body)) {
                 return { sep: wider, body };
             }
         }
         const otherSep = lines(sep) >= lines(blank) ? sep : blank;
         for (const remarked of remarkedList(leader, body, next)) {
-            if (seamHolds(leader, otherSep, remarked)) {
+            if (holds(leader, otherSep, remarked)) {
                 return { sep: otherSep, body: remarked };
             }
         }
@@ -5633,8 +5672,8 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
             return asIs;
         }
         let first: { sep: string; body: string } | null = null;
-        for (const text of outdented(body)) {
-            const held = seamHolds(leader, sep, text) ? { sep, body: text } : rung(leader, lead, sep, text, next);
+        for (const text of madeOnce('outdented', body, outdented)) {
+            const held = holds(leader, sep, text) ? { sep, body: text } : rung(leader, lead, sep, text, next);
             if (held !== null && keepsNext(held.body)) {
                 return held;
             }
@@ -5661,7 +5700,7 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
         const node = nodeAfter(index);
         const text = node === null ? '' : bodyOf(node);
         return node === null || !/^(?: {4}| {0,3}\t)/.test(text)
-            || seamHolds(body, (endsLine(body) ? '' : eol) + ((node.attrs.gap as string | null | undefined) ?? eol), text);
+            || holds(body, (endsLine(body) ? '' : eol) + ((node.attrs.gap as string | null | undefined) ?? eol), text);
     };
     // Whether a node between `prev` and the next body wrote nothing: the two meet where the file never had them meet.
     let skipped = false;
@@ -5681,7 +5720,7 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
             sep = lead + (gap === null || gap === undefined ? eol : gap);
             // A seam this write makes new is read back; one the file holds (both from their slices, the gap kept, nothing between) is not.
             const isNew = gap === null || gap === undefined || skipped || prev.remarked || byRule(prev.node) || byRule(node);
-            if (isNew && !seamHolds(prev.body, sep, body)) {
+            if (isNew && !holds(prev.body, sep, body)) {
                 const held = mended(prev.body, lead, sep, body, () => bodyAfter(index), written => keepsCodeAfter(index, written));
                 if (held !== null) {
                     remarked = body !== held.body;
@@ -6012,7 +6051,7 @@ function unheldSeams(doc: Node, concerns: (leader: Node, follower: Node) => bool
         }
         const leader = lastItemAlone(run[0]);
         const part = doc.type.create(null, [leader, ...run.slice(1)]);
-        const found = withFootnoteLabels(doc, () => layoutOf({ doc: part, eol: '\n', tail: '' }, writeOptions, false)).unheld;
+        const found = withFootnoteLabels(doc, () => layoutOf({ doc: part, eol: '\n', tail: '' }, writeOptions, false, (before, separator, text) => seamHolds(before, separator, headOf(text)))).unheld;
         unheld.push(...found.filter(seam => TAKES_INDENTED.has(seam.leader.type.name)).map(seam => (seam.leader === leader ? { ...seam, leader: run[0] } : seam)));
     }
     return unheld;
