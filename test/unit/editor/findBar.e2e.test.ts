@@ -322,6 +322,121 @@ suite('Editor find bar (e2e)', () => {
         assert.ok(at.frame && at.holder && at.whole === 0 && at.frame.top >= at.holder.top - 4 && at.frame.bottom <= at.holder.bottom + 4, `the current one is the block's word: ${JSON.stringify(at)}`);
     });
 
+    /** The current atom frame: which source block it is in (0 for the first), and which of that block's framed words, from the left. */
+    const currentInBlock = () => page.evaluate(() => {
+        const current = document.querySelector('.mep-find-layer > .mep-find-box-current');
+        if (current === null) {
+            return null;
+        }
+        const r = current.getBoundingClientRect();
+        const blocks = Array.from(document.querySelectorAll('.ProseMirror > .mep-raw-block')).map(b => b.getBoundingClientRect());
+        const block = blocks.findIndex(b => r.top >= b.top - 4 && r.bottom <= b.bottom + 4);
+        if (block < 0) {
+            return { block, word: -1 };
+        }
+        const b = blocks[block];
+        const lefts = Array.from(document.querySelectorAll('.mep-find-layer > .mep-find-box')).map(el => el.getBoundingClientRect())
+            .filter(x => x.top >= b.top - 4 && x.bottom <= b.bottom + 4).map(x => x.left).sort((x, y) => x - y);
+        return { block, word: lefts.indexOf(r.left) };
+    });
+
+    test('a re-sync that writes a source block anew and adds a paragraph before it: the current word in the block stays current', async function () {
+        this.timeout(30000);
+        await open(this);
+        await clickText(page, 'Lektion');
+        await findKeys();
+        await replaceQuery('gott');
+        await press('Enter');
+        await press('Enter');
+        await press('Enter');
+        await press('Enter');
+        await press('Enter');
+        assert.strictEqual((await bar()).count, `6 of ${HITS}`, 'the block\'s second word');
+        assert.deepStrictEqual(await currentInBlock(), { block: 0, word: 1 });
+        // A paragraph before the block and a change after it: the re-sync replaces the run from the new paragraph to the last one, the block in it.
+        await show(FIND_DOC.replace('<div>', 'Ein eingefügter Absatz.\n\n<div>').replace('Letzter Absatz.', 'Letzter Absatz, geändert.'));
+        await delay(300);
+        assert.strictEqual((await bar()).count, `6 of ${HITS}`, 'found again: still the block\'s second word');
+        assert.deepStrictEqual(await currentInBlock(), { block: 0, word: 1 });
+    });
+
+    test('the same with two identical source blocks: the current word in the second stays current, not one in the first', async function () {
+        this.timeout(30000);
+        const twins = ['# Zwei', '', 'Davor.', '', '<div>Gott und Gott</div>', '', 'Dazwischen.', '', '<div>Gott und Gott</div>', '', 'Danach.', ''].join('\n');
+        await open(this, twins);
+        await clickText(page, 'Zwei');
+        await findKeys();
+        await replaceQuery('gott');
+        await press('Enter', true);
+        assert.strictEqual((await bar()).count, '4 of 4', 'the second block\'s second word');
+        assert.deepStrictEqual(await currentInBlock(), { block: 1, word: 1 });
+        await show(twins.replace('Davor.\n', 'Davor.\n\nNeu davor.\n').replace('Danach.', 'Danach, geändert.'));
+        await delay(300);
+        assert.strictEqual((await bar()).count, '4 of 4', 'found again: still the second block\'s second word');
+        assert.deepStrictEqual(await currentInBlock(), { block: 1, word: 1 });
+        await press('Enter', true);
+        assert.strictEqual((await bar()).count, '3 of 4', 'a step back from there: the second block\'s first word');
+        assert.deepStrictEqual(await currentInBlock(), { block: 1, word: 0 });
+    });
+
+    test('a word inside a closed <details> of a source block: counted, framed nowhere, and stepping goes past it on both sides', async function () {
+        this.timeout(30000);
+        await open(this, ['# Mehr', '', 'Gott im Text.', '', '<details><summary>Mehr dazu</summary><p>Gott im Verborgenen.</p></details>', '', 'Gott danach.', ''].join('\n'));
+        assert.strictEqual(await page.$eval('.mep-raw-block details', el => (el as HTMLDetailsElement).open), false, 'the <details> is closed');
+        await clickText(page, 'Mehr');
+        await findKeys();
+        await replaceQuery('gott');
+        assert.strictEqual((await bar()).count, '1 of 3', 'the word inside counts');
+        assert.deepStrictEqual((await boxes()).filter(b => b.startsWith('*')), ['*Gott']);
+        await press('Enter');
+        assert.strictEqual((await bar()).count, '2 of 3', 'the word inside is reached');
+        assert.deepStrictEqual((await boxes()).filter(b => b.startsWith('*')), [], 'no current box in the text');
+        assert.strictEqual(await page.$$eval('.mep-find-layer > .mep-find-box', els => els.length), 0, `no frame — neither the word nor its block: ${await page.$eval('.mep-find-layer', el => el.innerHTML)}`);
+        assert.strictEqual(await page.$eval('.mep-raw-block details', el => (el as HTMLDetailsElement).open), false, 'the <details> stays closed');
+        await press('Enter');
+        assert.strictEqual((await bar()).count, '3 of 3', 'on past it');
+        assert.deepStrictEqual((await boxes()).filter(b => b.startsWith('*')), ['*Gott']);
+        await press('Enter', true);
+        assert.strictEqual((await bar()).count, '2 of 3', 'back to it');
+        await press('Enter', true);
+        assert.strictEqual((await bar()).count, '1 of 3', 'back past it');
+        assert.deepStrictEqual((await boxes()).filter(b => b.startsWith('*')), ['*Gott']);
+    });
+
+    test('a short document: a <details> opened and closed by hand with the bar open — the frames follow at once, none left where a word was', async function () {
+        this.timeout(30000);
+        await open(this, ['# Kurz', '', '<details><summary>Mehr dazu</summary><p>Gott im Verborgenen.</p></details>', '', '<div>Gott unten</div>', ''].join('\n'));
+        await clickText(page, 'Kurz');
+        await findKeys();
+        await replaceQuery('gott');
+        assert.strictEqual((await bar()).count, '1 of 2', 'the word in the closed <details> current');
+        /** The frames drawn: the current one's place against the <details>' text and the lower block. */
+        const frames = () => page.evaluate(() => {
+            const inside = (r: DOMRect, b: DOMRect) => r.top >= b.top - 4 && r.bottom <= b.bottom + 4 && r.left >= b.left - 4 && r.right <= b.right + 4;
+            const p = document.querySelector('.mep-raw-block details p')?.getBoundingClientRect();
+            const blocks = Array.from(document.querySelectorAll('.ProseMirror > .mep-raw-block'));
+            const lower = blocks[blocks.length - 1].getBoundingClientRect();
+            const all = Array.from(document.querySelectorAll('.mep-find-layer > .mep-find-box')).map(el => ({ current: el.classList.contains('mep-find-box-current'), r: el.getBoundingClientRect() }));
+            return {
+                total: all.length,
+                currentInDetails: all.filter(f => f.current && p !== undefined && p.height > 0 && inside(f.r, p)).length,
+                otherInLower: all.filter(f => !f.current && inside(f.r, lower)).length,
+            };
+        });
+        assert.deepStrictEqual(await frames(), { total: 1, currentInDetails: 0, otherInLower: 1 }, 'closed: only the lower block\'s word');
+        await page.$eval('.mep-raw-block details', el => {
+            (el as HTMLDetailsElement).open = true;
+        });
+        await delay(150);
+        assert.deepStrictEqual(await frames(), { total: 2, currentInDetails: 1, otherInLower: 1 }, 'opened: the word inside framed, the lower one moved down with its block');
+        await page.$eval('.mep-raw-block details', el => {
+            (el as HTMLDetailsElement).open = false;
+        });
+        await delay(150);
+        assert.deepStrictEqual(await frames(), { total: 1, currentInDetails: 0, otherInLower: 1 }, 'closed again: no frame left where the word was');
+        assert.strictEqual((await bar()).count, '1 of 2');
+    });
+
     test('a tall source block: each step frames the next word in it and brings that word into view, never the block\'s top; Esc puts the caret right after the block', async function () {
         this.timeout(40000);
         const lines = Array.from({ length: 90 }, (_, i) => `<p>Zeile ${i + 1}${i % 30 === 10 ? ' mit Jehova' : ''}</p>`);

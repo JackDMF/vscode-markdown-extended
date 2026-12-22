@@ -271,7 +271,8 @@ export function stepFromHit(count: number, current: number, direction: 1 | -1): 
 /**
  * After a change, the hit that is still `was` — the same occurrence, its
  * place mapped (`mapped`) — else the next one after where it stood, wrapping;
- * `-1` for none.
+ * `-1` for none. A word in an atom is told by its atom's place and its
+ * ordinal in it.
  */
 export function sameOrNext(hits: readonly FindHit[], was: FindHit, mapped: { from: number; to: number; deleted: boolean }): number {
     if (!mapped.deleted) {
