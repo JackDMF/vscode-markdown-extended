@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## v4.18.2 — Clicks, Nested Lists and Linked Words
 
 - A front matter closed by an indented line (`---` or `...` after up to three spaces, `...` after a tab) is now read the way the preview reads it. The properties panel used to take that line for YAML — showing `Page ---` as a title and the fence in the source box — and could write over it with a change to the line above. A closing line with four spaces or a tab before the dashes still does not close it, and one with fewer dashes than the opening line no longer does, as in the preview.
 - A text you were typing in the properties panel (a date half typed, a tag being added) when the file turned read-only is on the clipboard as before, and the hint now says so. The old field's blur used to commit it a moment later and put its own refusal over that hint ("A date is written YYYY-MM-DD …").
