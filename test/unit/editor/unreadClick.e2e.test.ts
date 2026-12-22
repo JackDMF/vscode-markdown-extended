@@ -341,4 +341,81 @@ suite('Editor click not read yet (e2e)', () => {
             assert.strictEqual(await caretIn(), 'AftXer the table.', 'typing goes on there');
         });
     });
+
+    /** What reads an unread click besides, and what a host's message leaves alone (#238). */
+    suite('#238 besides', () => {
+        test('a field dropped as its bar goes clears its range after the click', async function () {
+            this.timeout(60000);
+            await open(this, '# Top\n\nSee [the spec](spec.md) here.\n\nAfter the table.\n');
+            await clickText(page, 'spec', 1);
+            await page.waitForSelector(`${BAR} [data-verb="edit-link"]`, { visible: true, timeout: 3000 });
+            await page.waitForFunction(() => document.querySelector('.mep-layer[data-inert]') === null, { timeout: 2000 });
+            await page.click(`${BAR} [data-verb="edit-link"]`);
+            await page.waitForSelector(`${BAR} .mep-inline-field`, { timeout: 2000 });
+            await page.waitForSelector('.ProseMirror .mep-pending-range', { timeout: 2000 });
+            // The window away (another application): the field is blurred and stays.
+            await page.evaluate(() => {
+                Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+                (document.activeElement as HTMLElement).blur();
+                window.dispatchEvent(new Event('blur'));
+            });
+            await delay(100);
+            // The host moves the caret to a heading (the outline): the link's bar goes, its field
+            // with it — dropped in the view's update, its range cleared on a timer.
+            await holdTimers(0);
+            await (editor as EditorPage).send({ type: 'revealAnchor', anchor: 'top', line: 0 });
+            await page.waitForFunction(() => document.querySelector('.mep-inline-field') === null, { timeout: 2000 });
+            assert.ok(await page.$('.ProseMirror .mep-pending-range'), 'the range is still drawn: its timer has not run');
+            await page.evaluate(() => {
+                delete (document as unknown as { hasFocus?: unknown }).hasFocus;
+            });
+            await delay(60);
+            await clickUnread('After the table.');
+            await runTimers();
+            assert.strictEqual(await page.$('.ProseMirror .mep-pending-range'), null, 'the range is cleared');
+            await assertClickHeld('After the table.');
+        });
+
+        test('a message of the host leaves a composition alone', async function () {
+            this.timeout(60000);
+            await open(this);
+            await clickText(page, 'Intro', 1);
+            // The first edit of a paragraph draws it anew, which would end a composition in it.
+            await page.keyboard.type('Z');
+            await delay(300);
+            const cdp = await page.createCDPSession();
+            await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 });
+            await delay(60);
+            // What they draw may wait for the composition's end; each of them reads an unread click first.
+            await (editor as EditorPage).send({ type: 'diagnostics', version, items: [item] });
+            await (editor as EditorPage).send({ type: 'lenses', version, blocks: 3, rows: [{ blockIndex: 0, items: [{ id: 'a', title: '2 references' }] }] });
+            await delay(200);
+            const first = () => page.$eval('.ProseMirror > p', el => el.textContent);
+            assert.strictEqual(await first(), 'IZかntro paragraph.', 'the composed text stands, once');
+            await cdp.send('Input.insertText', { text: 'か' });
+            await delay(100);
+            assert.strictEqual(await first(), 'IZかntro paragraph.', 'the composition ended where it began, its text once');
+            await page.keyboard.type('X');
+            assert.strictEqual(await first(), 'IZかXntro paragraph.', 'and the caret after it');
+            await page.waitForSelector('.ProseMirror .mep-lens-row', { timeout: 2000 });
+        });
+
+        test('a message of the host leaves a selection of cells alone', async function () {
+            this.timeout(60000);
+            await open(this);
+            await clickText(page, 'Alpha', 1);
+            const to = await pointAt(page, 'second', 2);
+            await page.keyboard.down('Shift');
+            await page.mouse.click(to.x, to.y);
+            await page.keyboard.up('Shift');
+            const cells = () => page.$$eval('.ProseMirror .selectedCell', els => els.map(el => el.textContent));
+            await page.waitForFunction(() => document.querySelectorAll('.ProseMirror .selectedCell').length === 4, { timeout: 2000 });
+            await delay(100);
+            await showDiagnostics(editor as EditorPage, version, [item]);
+            await (editor as EditorPage).send({ type: 'lenses', version, blocks: 3, rows: [{ blockIndex: 0, items: [{ id: 'a', title: '2 references' }] }] });
+            await page.waitForSelector('.ProseMirror .mep-lens-row', { timeout: 2000 });
+            await delay(100);
+            assert.deepStrictEqual(await cells(), ['Alpha', 'first', 'Beta', 'second'], 'the cells are still selected');
+        });
+    });
 });
