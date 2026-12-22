@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A part of a word that is both a link and emphasised — pasted from a browser or another app, or formatted in the Visual Editor — is now saved with both: the mark goes inside the link (`un[*glaub*](u)lich`, `[==Link==](u)s`), which Markdown reads; the save used to refuse it, and a paste left the emphasis out. A link at the start or end of a word works the same way; a mark around a whole linked word is written as before (`*[Wort](u)*`), in the same paragraph too. Emphasis that runs across a link's edge inside a word is still left out, with the hint.
+- A part of a word that is both a link and emphasised — pasted from a browser or another app, or formatted in the Visual Editor — is now saved with both: the mark goes inside the link (`un[*glaub*](u)lich`, `[==Link==](u)s`), which Markdown reads; the save used to refuse it, and a paste left the emphasis out. A link at the start or end of a word works the same way; a mark around a whole linked word is written as before (`*[Wort](u)*`), in the same paragraph too. Emphasis that runs across a link's edge inside a word is still left out, with the hint. A letter typed right before a linked `_word_`, or a line joined onto one, now goes against it without the space (`n[_word_](u)`), since Markdown reads that.
 
 ## v4.18.1 — Empty List Items Keep Their Place
 

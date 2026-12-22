@@ -115,8 +115,9 @@ suite('Editor mark space: text typed right beside _x_ and __x__ (#226)', () => {
         ['green in violet over the same word (written green outside, as after any edit)', 'Ein **_check_** hier.\n', 'check', 'Ein n _**check**_ hier.\n'],
         ['green inside a longer violet run: the space is violet as the letter', '**Ein _check_ hier**\n', 'check', '**Ein n _check_ hier**\n'],
         ['after a link, which typing does not extend', '[da](u)_check_ hier.\n', 'check', '[da](u)n _check_ hier.\n'],
-        ['green around a link', 'Ein _[check](u)_ hier.\n', 'check', 'Ein n _[check](u)_ hier.\n'],
-        ['a link whose whole text is green (written green outside, as after any edit)', 'Ein [_check_](u) hier.\n', 'check', 'Ein n _[check](u)_ hier.\n'],
+        // The green goes inside the link, where the parser reads it against a letter (#237): no space needed.
+        ['green around a link', 'Ein _[check](u)_ hier.\n', 'check', 'Ein n[_check_](u) hier.\n'],
+        ['a link whose whole text is green', 'Ein [_check_](u) hier.\n', 'check', 'Ein n[_check_](u) hier.\n'],
         ['a link that starts green: the bracket stands between, no space', 'Ein [_check_ da](u) hier.\n', 'check', 'Ein n[_check_ da](u) hier.\n'],
         ['right after yellow, which the letter joins: no space', 'Ein *da*_check_ hier.\n', 'check', 'Ein *dan*_check_ hier.\n'],
         ['a run with attributes', 'Ein _check_{.x} hier.\n', 'check', 'Ein n _check_{.x} hier.\n'],
@@ -408,8 +409,8 @@ suite('Editor mark space: two lines joined at _x_ and __x__ (#234)', () => {
         ['a digit', 'Vers 7\n\n_check_ hier\n', 'check', 'Vers 7 _check_ hier\n'],
         ['green against blue', 'Ein _Wort_\n\n__check__ hier\n', 'check', 'Ein _Wort_ __check__ hier\n'],
         ['violet around both: the space is violet', '**Wort**\n\n**_check_ hier**\n', 'check', '**Wort _check_ hier**\n'],
-        ['a green link', 'Wort\n\n_[check](u)_ hier\n', 'check', 'Wort _[check](u)_ hier\n'],
         // Where the parser needs none, none.
+        ['a green link: the green inside it (#237)', 'Wort\n\n_[check](u)_ hier\n', 'check', 'Wort[_check_](u) hier\n'],
         ['after a full stop', 'Wort.\n\n_check_ hier\n', 'check', 'Wort._check_ hier\n'],
         ['after a bracket', 'Wort (\n\n_check_ hier\n', 'check', 'Wort (_check_ hier\n'],
         ['after violet', '**Wort**\n\n_check_ hier\n', 'check', '**Wort**_check_ hier\n'],
