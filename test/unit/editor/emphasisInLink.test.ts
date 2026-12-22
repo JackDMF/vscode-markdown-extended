@@ -124,6 +124,11 @@ suite('Editor emphasis in a link inside a word (#237)', () => {
         assert.strictEqual(roundTrip(p), 'Siehe *http://x.com* und un[*glaub*](u)lich.\n');
     });
 
+    test('a letter outside the BMP before the link counts as a letter', () => {
+        const p = paragraph(t('Ein x\u{1D400}'), t('glaub', S.marks.em.create({ markup: '*' }), link()), t(' hier.'));
+        assert.strictEqual(roundTrip(p), 'Ein x\u{1D400}[*glaub*](u) hier.\n');
+    });
+
     test('a key in an emphasised link inside a word', () => {
         const p = paragraph(t('Ein un'), t('glaub', S.marks.em.create({ markup: '*' }), link(), S.marks.kbd.create()), t('lich.'));
         roundTrip(p);

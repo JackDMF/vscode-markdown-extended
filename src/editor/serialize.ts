@@ -407,7 +407,7 @@ function markSpan(mark: Mark, parent: Node, index: number): [number, number] {
 /** Whether the run of `mark` around `index` stands against a letter or digit, before it or after it: a link inside a word (#237). */
 function runInWord(mark: Mark, parent: Node, index: number): boolean {
     const [from, to] = markSpan(mark, parent, index);
-    const before = from > 0 && parent.child(from - 1).isText ? (parent.child(from - 1).text ?? '').slice(-1) : '';
+    const before = from > 0 && parent.child(from - 1).isText ? [...(parent.child(from - 1).text ?? '')].pop() ?? '' : '';
     const after = to < parent.childCount && parent.child(to).isText ? [...(parent.child(to).text ?? '')][0] ?? '' : '';
     return ALPHANUMERIC.test(before) || ALPHANUMERIC.test(after);
 }
