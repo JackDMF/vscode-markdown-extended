@@ -3,7 +3,7 @@ import { MarkdownSerializer, MarkdownSerializerState } from 'prosemirror-markdow
 import { Fragment, Mark, Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import type { Mapping } from 'prosemirror-transform';
-import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
+import { ALPHANUMERIC, INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
 import { ADDRESS_PRETEST, TypedAddress, addressMarkOf, addressesIn, textAsWritten, wwwIn } from './addresses';
 import { AttrPair, NOTE_SYNTAX_CHARS, fenceHolder, joinAttrs, parseAttrsLiteral, sameAttrs } from './attrs';
 import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
@@ -402,6 +402,14 @@ function markSpan(mark: Mark, parent: Node, index: number): [number, number] {
         to++;
     }
     return [from, to];
+}
+
+/** Whether the run of `mark` around `index` stands against a letter or digit, before it or after it: a link inside a word (#237). */
+function runInWord(mark: Mark, parent: Node, index: number): boolean {
+    const [from, to] = markSpan(mark, parent, index);
+    const before = from > 0 && parent.child(from - 1).isText ? [...(parent.child(from - 1).text ?? '')].pop() ?? '' : '';
+    const after = to < parent.childCount && parent.child(to).isText ? [...(parent.child(to).text ?? '')][0] ?? '' : '';
+    return ALPHANUMERIC.test(before) || ALPHANUMERIC.test(after);
 }
 
 /**
@@ -936,9 +944,16 @@ const CANNOT_LEAD: Readonly<Record<string, readonly string[]>> = { kbd: ['attr_s
  * one; then a mark `CANNOT_LEAD` names moves inside the mark it may not
  * stand first in, when that one would open right inside it. Marks that are
  * not mixable keep their places after them.
+ *
+ * With `linkOutside`, a link inside a word — its run against a letter or
+ * digit (`runInWord`) — opens outside every mark whose run ends with its own
+ * (`un[*glaub*](u)lich`, #237): a delimiter between a letter and the link's
+ * bracket or parenthesis can neither open nor close, one inside the brackets
+ * can. Every other link keeps its place (`*[Wort](u)*`). Only where neither
+ * other order reads back (`orderFor`).
  */
 function openingOrder(parent: Node, index: number, marks: readonly Mark[], keep: number, len: number,
-    getMark: (name: string) => MarkSpec): readonly Mark[] {
+    getMark: (name: string) => MarkSpec, linkOutside = false): readonly Mark[] {
     if (len - keep < 2) {
         return marks;
     }
@@ -948,7 +963,8 @@ function openingOrder(parent: Node, index: number, marks: readonly Mark[], keep:
         mixable++;
     }
     const ordered = opening.slice(0, mixable).map((mark, rank) => ({ mark, rank, end: markSpan(mark, parent, index)[1] }));
-    ordered.sort((a, b) => b.end - a.end || a.rank - b.rank);
+    const tie = (o: { mark: Mark; rank: number }) => (linkOutside && o.mark.type.name === 'link' && runInWord(o.mark, parent, index) ? -1 : o.rank);
+    ordered.sort((a, b) => b.end - a.end || tie(a) - tie(b));
     // Only the mark opened right inside stands first in a mark's text.
     for (let moved = true; moved;) {
         moved = false;
@@ -1135,10 +1151,11 @@ export class OrderedInlineState extends LibraryState {
             st.shortcutPlan = { next: 0, entries: judged.escapes };
         }
         try {
-            if (this.libraryOrderFor(parent, fromBlockStart)) {
+            const order = this.orderFor(parent, fromBlockStart);
+            if (order === 'library') {
                 super.renderInline(parent, fromBlockStart);
             } else {
-                this.renderOrdered(parent, fromBlockStart);
+                this.renderOrdered(parent, fromBlockStart, order === 'linkOutside');
             }
         } finally {
             st.addressForms = outerForms;
@@ -1177,7 +1194,7 @@ export class OrderedInlineState extends LibraryState {
             const texts: EscapedText[] = [];
             const hollow: HollowAddress[] = [];
             // The order depends on the links' forms, which change the text the orders write.
-            const text = this.trial(parent, fromBlockStart, !this.libraryOrderFor(parent, fromBlockStart), bare, texts, hollow);
+            const text = this.trial(parent, fromBlockStart, this.orderFor(parent, fromBlockStart), bare, texts, hollow);
             const read = autoLinksRead(text);
             const made = madeAddresses(read, bare, hollow);
             made.forEach(h => write(h.parent, h.place, 'split'));
@@ -1199,16 +1216,21 @@ export class OrderedInlineState extends LibraryState {
     }
 
     /**
-     * Whether `parent` is written in the library's order: where `openingOrder`
-     * keeps the schema order at every node that holds two marks or more,
-     * there is no order to choose and it is written once; only where the two
-     * orders then write different text is the parser asked.
+     * The order `parent` is written in. Where `openingOrder` keeps the schema
+     * order at every node that holds two marks or more, there is no order to
+     * choose: the library's, written once. Else the order of the runs where
+     * its text reads back or is the library's, else the library's, whether or
+     * not that reads back — and only where that does not read back either,
+     * the links outside the marks their runs end with (`linkOutside`, #237),
+     * if that does. The parser is asked only where two orders write
+     * different text.
      */
-    private libraryOrderFor(parent: Node, fromBlockStart: boolean): boolean {
+    private orderFor(parent: Node, fromBlockStart: boolean): InlineOrder {
         const st = internals(this);
-        let choice = false;
+        let runs = false;
+        let linkOutside = false;
         parent.forEach((child, _offset, index) => {
-            if (choice || child.marks.length < 2) {
+            if ((runs && linkOutside) || child.marks.length < 2) {
                 return;
             }
             // The marks the library keeps open from the node before, as it holds them: in schema order.
@@ -1220,20 +1242,25 @@ export class OrderedInlineState extends LibraryState {
             const last = child.marks[child.marks.length - 1];
             const len = child.marks.length - (st.getMark(last.type.name).escape === false ? 1 : 0);
             const order = openingOrder(parent, index, child.marks, keep, len, name => st.getMark(name));
-            choice = order.some((mark, k) => mark !== child.marks[k]);
+            runs ||= order.some((mark, k) => mark !== child.marks[k]);
+            const outside = openingOrder(parent, index, child.marks, keep, len, name => st.getMark(name), true);
+            linkOutside ||= outside.some((mark, k) => mark !== order[k]);
         });
-        if (!choice) {
-            return true;
+        if (!runs && !linkOutside) {
+            return 'library';
         }
-        const ordered = this.trial(parent, fromBlockStart, true);
-        const library = this.trial(parent, fromBlockStart, false);
-        if (ordered === library) {
-            return false;
-        }
-        const key = `${inlineModel(parent)}\u0000${ordered}\u0000${library}`;
+        const library = this.trial(parent, fromBlockStart, 'library');
+        const ordered = runs ? this.trial(parent, fromBlockStart, 'runs') : library;
+        const outside = linkOutside ? this.trial(parent, fromBlockStart, 'linkOutside') : ordered;
+        const key = `${inlineModel(parent)}\u0000${ordered}\u0000${library}\u0000${outside}`;
         let verdict = orderVerdictCache.get(key);
         if (verdict === undefined) {
-            verdict = !readsBack(ordered, parent);
+            // Where only a link's place is in question, the order of the runs is the library's.
+            const runsRead = runs && ordered !== library && readsBack(ordered, parent);
+            verdict = runs && (ordered === library || runsRead) ? 'runs' : 'library';
+            if (outside !== ordered && outside !== library && !(runsRead || readsBack(verdict === 'runs' ? ordered : library, parent)) && readsBack(outside, parent)) {
+                verdict = 'linkOutside';
+            }
             if (orderVerdictCache.size >= UNIT_READ_CACHE_SIZE) {
                 orderVerdictCache.delete(orderVerdictCache.keys().next().value as string);
             }
@@ -1249,7 +1276,7 @@ export class OrderedInlineState extends LibraryState {
      * bare address and each text holding a shortcut, and in `hollow` what is
      * no address yet.
      */
-    private trial(parent: Node, fromBlockStart: boolean, ordered: boolean, bare?: BareLink[], texts?: EscapedText[], hollow?: HollowAddress[]): string {
+    private trial(parent: Node, fromBlockStart: boolean, order: InlineOrder, bare?: BareLink[], texts?: EscapedText[], hollow?: HollowAddress[]): string {
         const st = internals(this);
         const state = new OrderedInlineState(st.nodes, st.marks, this.options);
         const into = internals(state);
@@ -1269,8 +1296,8 @@ export class OrderedInlineState extends LibraryState {
         seamCollector = null;
         atomCollector = null;
         try {
-            if (ordered) {
-                state.renderOrdered(parent, fromBlockStart);
+            if (order !== 'library') {
+                state.renderOrdered(parent, fromBlockStart, order === 'linkOutside');
             } else {
                 LibraryState.prototype.renderInline.call(state, parent, fromBlockStart);
             }
@@ -1287,7 +1314,7 @@ export class OrderedInlineState extends LibraryState {
         return into.out.replace(HOLD_RE, '');
     }
 
-    private renderOrdered(parent: Node, fromBlockStart: boolean): void {
+    private renderOrdered(parent: Node, fromBlockStart: boolean, linkOutside = false): void {
         const st = internals(this);
         st.atBlockStart = fromBlockStart;
         const active: Mark[] = [];
@@ -1335,7 +1362,7 @@ export class OrderedInlineState extends LibraryState {
                 ++keep;
             }
             // Changed from the library (2 of 2): the marks about to open, in the order their runs need.
-            marks = openingOrder(parent, index, marks, keep, len, name => st.getMark(name));
+            marks = openingOrder(parent, index, marks, keep, len, name => st.getMark(name), linkOutside);
             let leading = trailing;
             trailing = '';
             // If whitespace has to be expelled from the node, adjust
@@ -1426,8 +1453,15 @@ function markKind(mark: Mark): string {
     return name === 'em' || name === 'strong' ? `${name}${String(mark.attrs.markup ?? '')}` : name;
 }
 
-/** Whether to write a textblock in the library's order, by the model and its two texts (`libraryOrderFor`); the oldest is dropped first. */
-const orderVerdictCache = new Map<string, boolean>();
+/**
+ * How a textblock's marks open (`orderFor`): `library`, in schema order;
+ * `runs`, the one whose run ends last outermost (`openingOrder`);
+ * `linkOutside`, that with a link outside the marks it ends with.
+ */
+type InlineOrder = 'library' | 'runs' | 'linkOutside';
+
+/** The order to write a textblock in, by the model and its texts in each order (`orderFor`); the oldest is dropped first. */
+const orderVerdictCache = new Map<string, InlineOrder>();
 
 /**
  * The inline content of `parent` as the parser can give it back: each run of

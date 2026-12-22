@@ -264,14 +264,42 @@ suite('Editor emphasis: joined lines and text from outside (e2e)', () => {
         await open(this, SOURCE);
         await clickEnd('hier.');
         await page.keyboard.type(' ');
-        await paste('un<mark><em>glaub</em></mark>lich, <a href="https://example.com"><em>Link</em></a>s');
-        assert.strictEqual(await hint(), strippedNotice(['glaub', 'Link']));
-        assert.deepStrictEqual([await texts('i'), await texts('mark'), await texts('a')], [['glaub'], [], ['Link']]);
+        await paste('un<mark><em>glaub</em></mark>lich, <code><em>Code</em></code>s');
+        assert.strictEqual(await hint(), strippedNotice(['glaub', 'Code']));
+        assert.deepStrictEqual([await texts('i'), await texts('mark'), await texts('code')], [['glaub'], [], ['Code']]);
         await page.keyboard.type('X');
         await delay(50);
         assert.strictEqual(await hint(), '', 'gone at the next change');
-        assert.strictEqual(await save(), 'Ein Wort _check_ hier. un*glaub*lich, [Link](https://example.com)sX\n');
+        assert.strictEqual(await save(), 'Ein Wort _check_ hier. un*glaub*lich, `Code`sX\n');
     });
+
+    for (const [html, saved, inLinks] of [
+        ['un<a href="https://example.com"><em>glaub</em></a>lich', 'un[_glaub_](https://example.com)lich', { em: ['glaub'] }],
+        ['un<a href="https://example.com"><b>glaub</b></a>lich', 'un[**glaub**](https://example.com)lich', { b: ['glaub'] }],
+        // Short enough that the line is not wrapped at 90 when typed in again.
+        ['<a href="https://e.org"><i>Link</i></a>s und <a href="https://e.org"><s>Link</s></a>s', '[*Link*](https://e.org)s und [~~Link~~](https://e.org)s', { i: ['Link'], s: ['Link'] }],
+    ] as const) {
+        test(`a linked, emphasised part of a word pasted from outside keeps both, the emphasis inside the link (#237): ${html}`, async function () {
+            await open(this, SOURCE);
+            await clickEnd('hier.');
+            await page.keyboard.type(' ');
+            await paste(html);
+            assert.strictEqual(await hint(), '');
+            const text = await save();
+            assert.strictEqual(text, `Ein Wort _check_ hier. ${saved}\n`);
+            // Opened again from what was saved: the emphasis inside the link; changed, the paragraph is written the same.
+            await (editor as EditorPage).close();
+            await open(this, text);
+            for (const [tag, want] of Object.entries(inLinks)) {
+                // The page nests the marks in schema order: the emphasis' element holds the link's.
+                assert.deepStrictEqual(await texts(`${tag} a`), want, `${tag} on the link's text`);
+            }
+            await clickText(page, 'Ein', 0);
+            await page.keyboard.type('X');
+            assert.strictEqual(await hint(), '');
+            assert.strictEqual(await save(), `X${text}`);
+        });
+    }
 
     test('typed on after a paste from outside, and a paste right after a letter', async function () {
         await open(this, SOURCE);

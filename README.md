@@ -897,8 +897,9 @@ so. `*a*`, `**c**`, `~~e~~` and `==f==` may stand inside a word. Emphasis pasted
 a browser or another app comes in as `_b_` and `__d__`; the part of a word among it, which these
 cannot mark, as `*a*` or `**c**` (`<strong>A</strong>PI` is `**A**PI`). Punctuation at a mark's
 edge, against a letter, moves out of the mark (`<strong>Name:</strong>Text` is `__Name__:Text`).
-Formatting that Markdown cannot save inside a word even so — emphasis around a link or code, a
-highlight or strikethrough with emphasis — is left out, and a hint names the words. A letter
+A mark on a linked part of a word is written inside the link (`un[_glaub_](u)lich`).
+Formatting that Markdown cannot save inside a word even so — emphasis around code or across a
+link's edge, a highlight or strikethrough with emphasis — is left out, and a hint names the words. A letter
 pasted right beside or inside a `_b_` or `__d__` of the document is still refused, since that
 delimiter is yours; so is what you copy in the editor, which keeps its delimiters, against a
 letter. Into a note's text a paste goes in as plain text.

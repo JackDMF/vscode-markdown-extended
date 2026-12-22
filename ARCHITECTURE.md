@@ -599,7 +599,12 @@ on `OrderedInlineState`; `serialize.test.ts` guards the copy against the library
 parser judges each textblock where the two orders write different text: the order of the
 runs only where its text reads back as the textblock, else the library's — in
 `~~*==a==*b~~` the `*` between `=` and `b` cannot close, while `*~~==a==~~*~~b~~` reads
-as written — so a textblock is never written worse than the library writes it. A
+as written — so a textblock is never written worse than the library writes it. Where
+neither reads back, a third order is tried: a link inside a word (its run against a letter
+or digit) outside every mark whose run ends with its own (#237); other links keep their place. A part of a word under a link and a mark is written `un[*glaub*](u)lich`,
+which the parser reads, where both others put a delimiter between a letter and the link's
+bracket (`un*[glaub](u)*lich`), which can neither open nor close there. It is taken only
+where its text reads back (`orderFor`), so nothing written before changes. A
 delimiter's flanking is asked of the parser, never modelled. One
 nesting the parser cannot read stays split: a key beginning with a span or a link, since
 markdown-it-kbd reads the `[[` of `[[[` as a nested key; it is written as two keys
@@ -1848,7 +1853,8 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   `<strong>` are read as `_` and `__`. A run of a paste or a drop the parser does not read where
   it stands is changed, the least change first (#234, Daniel's E4, E6 and E7 of 2026-12-16):
   `_`/`__` given `*`/`**`; punctuation at its edge, against a letter outside it, taken out of
-  it (`__Name__:Text`); else the run left without its formatting, links and code kept before
+  it (`__Name__:Text`); emphasis on a linked part of a word needs none, the writer puts it
+  inside the link (`un[_glaub_](u)lich`, #237); else the run left without its formatting, links and code kept before
   emphasis, a highlight and a strikethrough, with a hint naming the words (`strippedNotice`).
   Each is asked of the parser (`fixesIn`: each group of touching runs as a paragraph of its own
   with the text beside it, then the fewest changes), and the filter's check must then pass for

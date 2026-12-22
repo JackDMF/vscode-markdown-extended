@@ -75,7 +75,9 @@ suite('Editor pasted emphasis: from outside, inside a word (#234)', () => {
         ['brackets around a part of a word', line(t('a'), t('(b)', em), t('c ')), 'Ein Wort _check_ a(_b_)c hier.\n'],
         ['a quote mark only where a letter is against it', line(t('„Wort“', strong), t('s ')), 'Ein Wort _check_ __„Wort__“s hier.\n'],
         // Where nothing else reads, the formatting is left out; a link and code are kept before a colour.
-        ['a linked part of a word, emphasised', line(t('glaub', em, link), t('lich ')), 'Ein Wort _check_ [glaub](u)lich hier.\n'],
+        ['a linked part of a word, emphasised: the emphasis inside the link (#237)', line(t('glaub', em, link), t('lich ')), 'Ein Wort _check_ [_glaub_](u)lich hier.\n'],
+        ['the same in the middle of a word, bold', line(t('un'), t('glaub', strong, link), t('lich ')), 'Ein Wort _check_ un[__glaub__](u)lich hier.\n'],
+        ['emphasis across the link\'s edge: the link kept, the emphasis left out', line(t('un'), t('gl', em), t('aub', em, link), t('lich ')), 'Ein Wort _check_ ungl[aub](u)lich hier.\n'],
         ['code, emphasised', line(t('un'), t('glaub', em, S.marks.code.create()), t('lich ')), 'Ein Wort _check_ un`glaub`lich hier.\n'],
         ['emphasised and highlighted', line(t('un'), t('glaub', em, S.marks.mark.create()), t('lich ')), 'Ein Wort _check_ un*glaub*lich hier.\n'],
         ['punctuation alone', line(t('a'), t(':', strong), t('c ')), 'Ein Wort _check_ a:c hier.\n'],
@@ -151,6 +153,6 @@ suite('Editor pasted emphasis: from outside, inside a word (#234)', () => {
                 }
             }
         }
-        assert.deepStrictEqual(tally, { asToday: 525, starred: 715, stripped: 808, refused: 0 });
+        assert.deepStrictEqual(tally, { asToday: 710, starred: 808, stripped: 530, refused: 0 });
     });
 });
