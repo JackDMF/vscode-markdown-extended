@@ -1880,14 +1880,19 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   the same rungs are tried with the follower outdented (`outdented`, #244): a list is written
   with narrow markers (`*   a` as `* a`), so one to three spaces before the block after it,
   which said nothing in the file, would reach the item's text. Every line loses them, else
-  the first line alone, each only where the parser reads the same block from it. Keeping the
+  a list's markers alone (`  -  b` as `-    b`, its text staying in its column), else the
+  first line alone, each only where the parser reads the same block from it — and of these
+  the first after which indented code that follows still stands apart. Keeping the
   list's wide markers instead would change what every edited list is written as. A seam the file
   holds is never read, no attribute changes by the answer, and `positions.ts` and
   `lineAt` read the same layout. Where nothing holds — indented code, whose indentation says
-  what it is, under a list — the layout says so (`unheld`) and the edit filter refuses the
-  edit that makes the seam (`swallowedBlock`, which also reads a list and the code after it
-  in a quote, an admonition or a container). Known limit: a seam left by a block emptied, not
-  deleted, is let through, since the next letter typed there parts the two again.
+  what it is, under a list, or a block that reads otherwise without its indentation — the layout
+  says so (`unheld`) and the edit filter refuses the edit that makes the seam
+  (`swallowedBlock`, which also reads a list and the code after it in a quote, an admonition
+  or a container). The filter asks at every key, so it lays out only the run of indented blocks
+  the edit touches, a list before them by its last item (`unheldSeams`). Known limit: an empty
+  paragraph between the two — one emptied, or newly put there — is written as nothing, yet the
+  edit is let through, since the next letter typed there parts them.
 - **`host/session.ts`** — writes only the differing span, and never against a
   document the page did not see.
 

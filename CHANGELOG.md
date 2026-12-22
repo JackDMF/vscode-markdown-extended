@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Editing a list written with wide markers (`*   Text`) in the Visual Editor no longer pulls the block after it into the last list item. The list is saved as `* Text`, and a quote, paragraph, heading, code fence, list or other block after it that the file indents by two or three spaces (`  > …`) used to reach the item's text that way. It is now saved without that indentation, which means nothing there, and only where it would end up in the item; every other block stays as written.
-- Where that indentation does mean something — a code block indented by four spaces after such a list — the edit is refused with the hint that the text would move to another place, instead of being saved as part of the list item. The same goes for deleting the only block between a list and indented code.
+- Editing a list written with wide markers (`*   Text`) in the Visual Editor no longer pulls the block after it into the last list item. The list is saved as `* Text`, and a quote, paragraph, heading, code fence, list or other block after it that the file indents by two or three spaces (`  > …`) used to reach the item's text that way. It is now saved without that indentation, which means nothing there, and only where it would end up in the item; every other block stays as written. A list moved that way keeps its text's column where a code block follows it (`  -  b` becomes `-    b`), so that one stays apart too.
+- Where the block can't be saved without its indentation — a code block indented by four spaces or a tab, or, rarely, a block that would read differently without its two or three spaces — the edit is refused with the hint that the text would move to another place, instead of being saved as part of the list item. The same goes for deleting the only block between a list and indented code.
 
 ## v4.18.2 — Clicks, Nested Lists and Linked Words
 

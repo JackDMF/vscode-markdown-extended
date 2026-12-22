@@ -6,7 +6,7 @@ import { splitListItem } from 'prosemirror-schema-list';
 import { ParsedDocument, editorSchema, fidelityPlugin, parseDocument, serializeDocument } from '../../../src/editor';
 import { DEFAULT_INLINE_ENGINE, inlineEngineDefinition } from '../../../src/editor/inlineEngine';
 import { createPositionMap } from '../../../src/editor/positions';
-import { causeReason, setInlineEngine } from '../../../src/editor/serialize';
+import { OrderedInlineState, causeReason, setInlineEngine } from '../../../src/editor/serialize';
 import { noteRefusal } from '../../../src/editor/webview/notes';
 import { saidText } from '../../../src/editor/tips';
 import { constructsFixture, hostEngine, readText, toCrlf, typeText } from './helpers';
@@ -27,13 +27,13 @@ suite('Editor list seam: an indented block after a list with wide markers stays 
     suiteSetup(() => setInlineEngine(inlineEngineDefinition(md)));
     suiteTeardown(() => setInlineEngine(DEFAULT_INLINE_ENGINE));
 
-    /** The blocks as nested, with their text; a source block by its text without its lines' indentation. */
+    /** The blocks as nested, with their text; a source block by its text without its lines' indentation and a marker's further spaces. */
     function nesting(node: Node): string {
         if (node.isTextblock) {
             return `${node.type.name}(${JSON.stringify(node.textContent)})`;
         }
         if (node.isLeaf) {
-            return `${node.type.name}(${JSON.stringify(((node.attrs.src as string | null) ?? '').replace(/^[ \t]+/gm, ''))})`;
+            return `${node.type.name}(${JSON.stringify(((node.attrs.src as string | null) ?? '').replace(/^[ \t]+/gm, '').replace(/^([-*+]) +/gm, '$1 '))})`;
         }
         const children: string[] = [];
         node.forEach(child => {
@@ -158,6 +158,59 @@ suite('Editor list seam: an indented block after a list with wide markers stays 
 
     test('an outdented list does not take the block after it in turn', () => {
         assert.strictEqual(saved(type('*   a\n\n  - b\n\n  text\n\n  > q\n', 'a')), '* az\n\n- b\n\ntext\n\n  > q\n');
+    });
+
+    test('an outdented list with indented code after it keeps its text\'s column, so the code stays after it: only the marker moves', () => {
+        for (const [source, expected] of [
+            ['*   Punkt\n\n  -  Unterpunkt\n\n    code\n\nEnde.\n', '* Punktz\n\n-    Unterpunkt\n\n    code\n\nEnde.\n'],
+            ['*   Punkt\n\n   - b\n\n    code\n', '* Punktz\n\n-    b\n\n    code\n'],
+            // Four spaces after the marker at most: one stays before it, which `* `'s text does not reach.
+            ['*   Punkt\n\n   -  b\n\n    code\n', '* Punktz\n\n -    b\n\n    code\n'],
+            ['1.  Punkt\n\n   - b\n\n    code\n', '1. Punktz\n\n-    b\n\n    code\n'],
+            ['*   Punkt\n\n  -  b\n\n\tcode\n', '* Punktz\n\n-    b\n\n\tcode\n'],
+            ['*   Punkt\n\n  -  [ ] t\n\n    code\n', '* Punktz\n\n-    [ ] t\n\n    code\n'],
+            ['*   Punkt\n\n  -  b\n     more\n  -  c\n\n    code\n', '* Punktz\n\n-    b\n     more\n-    c\n\n    code\n'],
+            ['*   Punkt\n\n  2. b\n\n    code\n', '* Punktz\n\n2.   b\n\n    code\n'],
+        ] as const) {
+            assert.strictEqual(saved(type(source, 'Punkt')), expected);
+            assert.strictEqual(saved(type(toCrlf(source), 'Punkt')), toCrlf(expected));
+        }
+    });
+
+    test('where the outdented block cannot keep the code after it apart, the edit is refused; the next edit elsewhere is not', () => {
+        // A tab after the marker, which stops elsewhere once the marker moves.
+        for (const source of ['*   Punkt\n\n  1.\tb\n\n    code\n\nEnde.\n', '*   Punkt\n\n  - o\n  1.\tb\n\n    code\n\nEnde.\n']) {
+            const { parsed, state, tr } = type(source, 'Punkt');
+            const doc = state.apply(tr).doc;
+            assert.notStrictEqual(nesting(parseDocument(md, serializeDocument({ ...parsed, doc }, options)).doc), nesting(doc), `would move: ${source}`);
+            assert.strictEqual(refusal(tr), MOVED, source);
+            assert.strictEqual(refusal(type(source, 'Ende.').tr), null);
+        }
+    });
+
+    test('a long list is asked by its last item alone: typing in it before an indented block writes and reads no other', () => {
+        for (const block of ['  > q\n', ' > q\n', '    code\n']) {
+            for (const [marker, wide] of [['*', '*    '], ['1.', '1.   ']] as const) {
+                const items = Array.from({ length: 600 }, (_, i) => `${marker === '*' ? wide : `${i + 1}.   `}item ${i}\n`).join('');
+                const { state, at } = open(`${items}\n${block}`, 'item 0');
+                const written = OrderedInlineState.prototype.renderInline;
+                let count = 0;
+                let said: string | null = null;
+                // The edit's own item is written by the other checks once they know the rest.
+                noteRefusal(typeText(state, 'y', at));
+                OrderedInlineState.prototype.renderInline = function (this: OrderedInlineState, ...args) {
+                    count++;
+                    return written.apply(this, args);
+                };
+                try {
+                    said = refusal(typeText(state, 'z', at));
+                } finally {
+                    OrderedInlineState.prototype.renderInline = written;
+                }
+                assert.strictEqual(said, block === '    code\n' && marker === '*' ? MOVED : null, `${marker} ${block}`);
+                assert.ok(count < 20, `${count} texts written`);
+            }
+        }
     });
 
     test('a list of the same kind left right after it is outdented and given another marker', () => {
