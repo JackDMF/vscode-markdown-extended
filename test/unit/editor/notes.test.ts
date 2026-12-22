@@ -1520,3 +1520,39 @@ suite('Editor notes: a note action removes its note again, keeping the text', ()
         assert.strictEqual(inNoteOf(made, 'marginal_note'), false);
     });
 });
+
+suite('Editor notes: a long note (#246)', () => {
+    const LONG = 'Ein Satz mit **fett**, `code` und [Link](https://example.com/). '.repeat(80).trim();
+
+    for (const [marker, name] of [['++', 'sidenote'], ['!!', 'marginal_note']] as const) {
+        const source = `Alpha ${marker}beta|${LONG} Schluss.${marker} gamma ${marker}zwei|${LONG}${marker} delta.\n`;
+
+        test(`${marker}: is a note in the editor, written back as it was`, () => {
+            const state = stateOf(source);
+            let count = 0;
+            state.doc.descendants(node => {
+                count += node.type.name === name ? 1 : 0;
+            });
+            assert.strictEqual(count, 2);
+            assert.strictEqual(text(state), source);
+        });
+
+        test(`${marker}: an edit in its text changes that text alone`, () => {
+            const state = type(select(stateOf(source), 'Schluss'), 'Ende');
+            assert.strictEqual(text(state), source.replace('Schluss', 'Ende'));
+        });
+
+        test(`${marker}: a note grown past 1000 characters stays one after saving`, () => {
+            const words = 'noch ein Wort '.repeat(200).trim();
+            const written = text(type(select(stateOf(`Alpha ${marker}beta|kurz${marker} gamma.\n`), 'kurz'), words));
+            // The save wraps the paragraph; the note goes on over the line breaks.
+            assert.strictEqual(written.replace(/\n(?!$)/g, ' '), `Alpha ${marker}beta|${words}${marker} gamma.\n`);
+            assert.strictEqual(noteContextAt(caretAt(stateOf(written), posOf(stateOf(written).doc, 'noch', 150)).selection.$from)?.role, 'body');
+        });
+
+        test(`${marker}: the marker typed into a long note is written so that it ends nothing`, () => {
+            const written = text(type(select(stateOf(source), 'Schluss'), `C${marker} x|y`));
+            assert.strictEqual(topChildren(stateOf(written).doc)[0].textContent, topChildren(stateOf(source).doc)[0].textContent.replace('Schluss', `C${marker} x|y`));
+        });
+    }
+});

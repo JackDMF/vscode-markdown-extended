@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- A sidenote or marginal note (`++word|note++`, `!!word|note!!`) may now be as long as its paragraph. One of about 1000 characters or more used to stay raw text, markers and all, in the preview, the Visual Editor and every export, and the Visual Editor refused an edit that made a note that long. A long note left unclosed does not swallow the note after it, and two distant markers with no `|` near the first ("C++ … C++") stay text. (#246)
+
 ## v4.18.2 — Clicks, Nested Lists and Linked Words
 
 - A front matter closed by an indented line (`---` or `...` after up to three spaces, `...` after a tab) is now read the way the preview reads it. The properties panel used to take that line for YAML — showing `Page ---` as a title and the fence in the source box — and could write over it with a change to the line above. A closing line with four spaces or a tab before the dashes still does not close it, and one with fewer dashes than the opening line no longer does, as in the preview.

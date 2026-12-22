@@ -250,6 +250,12 @@ suite('Markdown Grammar: multiline emphasis', () => {
         });
     });
 
+    test('a long note is scoped to its end (#246)', () => {
+        const long = 'Wort und Satz, '.repeat(350);
+        assertScoped(`Davor ++Vers|${long}Schluss++ danach`, 0, 'Schluss', 'markup.sidenote.markdown');
+        assertScoped(`Davor !!Vers|${long}Schluss!! danach`, 0, 'Schluss', 'markup.marginalnote.markdown');
+    });
+
     suite('sidebars, as the notes plugin reads their markers', () => {
         const LEFT = 'markup.leftsidebar.markdown';
         const RIGHT = 'markup.rightsidebar.markdown';
