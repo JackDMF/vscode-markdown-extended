@@ -167,9 +167,13 @@ function searched(s: FindState, state: EditorState, host: FindHost, pick: (resul
  * Where an atom of the old document stands in `tr`'s: its mapped place, or —
  * where the change replaced it (a block written anew around an Enter before
  * it, a re-sync's run) — the node of the same kind with the same source and
- * rendering inside the stretch it was mapped to; `null` where it is gone. Of
- * twins in that stretch (two identical source blocks), the one with as many
- * twins before it as it had: not the first of them.
+ * rendering inside the stretch it was mapped to; `null` where it is gone.
+ *
+ * Twins (identical source blocks) in that stretch: where the old stretch held
+ * as many as the new one, the one with as many twins before it as it had —
+ * not the first of them. Where their number changed (a twin taken out or
+ * added in the same step), which of them is this one cannot be told: then the
+ * first of them, as before.
  */
 function atomAfter(tr: Transaction, pos: number): { from: number; to: number } | null {
     const was = tr.before.nodeAt(pos);
@@ -181,27 +185,32 @@ function atomAfter(tr: Transaction, pos: number): { from: number; to: number } |
         return null;
     }
     const twin = (node: Node) => node.type === was.type && node.attrs.src === was.attrs.src && node.attrs.html === was.attrs.html && node.attrs.title === was.attrs.title;
+    /** The twins starting in `from`–`to` of `doc`, in order. */
+    const twinsIn = (doc: Node, from: number, to: number) => {
+        const out: number[] = [];
+        doc.nodesBetween(from, to, (node, at) => {
+            if (at >= from && twin(node)) {
+                out.push(at);
+                return false;
+            }
+            return true;
+        });
+        return out;
+    };
     const lo = tr.mapping.map(pos, -1);
     const hi = Math.min(tr.doc.content.size, tr.mapping.map(pos + was.nodeSize, 1));
-    // The stretch's start in the old document, and the twins that stood in it before this one.
-    const oldLo = Math.min(pos, tr.mapping.invert().map(lo, -1));
-    let before = 0;
-    tr.before.nodesBetween(oldLo, pos, (node, at) => {
-        if (at >= oldLo && at < pos && twin(node)) {
-            before++;
-            return false;
-        }
-        return true;
-    });
-    const found: { from: number; to: number }[] = [];
-    tr.doc.nodesBetween(lo, hi, (node, at) => {
-        if (at >= lo && twin(node)) {
-            found.push({ from: at, to: at + node.nodeSize });
-            return false;
-        }
-        return true;
-    });
-    return found.length === 0 ? null : found[Math.min(before, found.length - 1)];
+    const found = twinsIn(tr.doc, lo, hi);
+    if (found.length === 0) {
+        return null;
+    }
+    // The same stretch in the old document, and the twins in it.
+    const back = tr.mapping.invert();
+    const oldLo = Math.min(pos, back.map(lo, -1));
+    const oldHi = Math.min(tr.before.content.size, Math.max(pos + was.nodeSize, back.map(hi, 1)));
+    const old = twinsIn(tr.before, oldLo, oldHi);
+    const index = old.length === found.length ? old.indexOf(pos) : 0;
+    const at = found[Math.max(0, index)];
+    return { from: at, to: at + (tr.doc.nodeAt(at)?.nodeSize ?? was.nodeSize) };
 }
 
 /**
@@ -519,6 +528,9 @@ class FindBarView implements PluginView {
         this.sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.relayout());
         this.sizes?.observe(view.dom);
         this.changes = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => this.relayout());
+        // A <details> in a rendering opened or closed: its words come and go, and what stands under it moves —
+        // in a short document without the page changing its size. `toggle` does not bubble: caught on the way down.
+        this.listen(view.dom, 'toggle', () => this.relayout(), true);
 
         // The keyboard stays where it is when a control is pressed: in the field, or in the text.
         this.listen(this.bar, 'mousedown', e => {

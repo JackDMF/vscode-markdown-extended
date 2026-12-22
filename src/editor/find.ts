@@ -272,9 +272,7 @@ export function stepFromHit(count: number, current: number, direction: 1 | -1): 
  * After a change, the hit that is still `was` — the same occurrence, its
  * place mapped (`mapped`) — else the next one after where it stood, wrapping;
  * `-1` for none. A word in an atom is told by its atom's place and its
- * ordinal in it; where its atom is not at that place (the atom changed), and
- * the next hit is a word in an atom of the same kind, the word with its
- * ordinal in that atom, if it has one.
+ * ordinal in it.
  */
 export function sameOrNext(hits: readonly FindHit[], was: FindHit, mapped: { from: number; to: number; deleted: boolean }): number {
     if (!mapped.deleted) {
@@ -283,16 +281,7 @@ export function sameOrNext(hits: readonly FindHit[], was: FindHit, mapped: { fro
             return same;
         }
     }
-    const next = firstAtOrAfter(hits, mapped.from);
-    if (next >= 0 && was.kind !== 'text' && hits[next].kind === was.kind) {
-        const atom = hits[next].from;
-        for (let i = next; i < hits.length && hits[i].kind === was.kind && hits[i].from === atom; i++) {
-            if (hits[i].ordinal === was.ordinal) {
-                return i;
-            }
-        }
-    }
-    return next;
+    return firstAtOrAfter(hits, mapped.from);
 }
 
 /** What the count says: nothing for an empty query, `No results`, else `3 of 12` (narrow `3/12`) — every hit counted, `1200 of 1855` too. */

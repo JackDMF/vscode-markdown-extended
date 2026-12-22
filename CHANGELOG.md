@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Find in the Visual Editor keeps the current hit on a word in a source block's rendering when the file changes elsewhere and the block is written anew together with a paragraph added before it — a re-sync or a paste across the range. It used to jump to the block's first word, and with two identical blocks into the first of them.
-- A hit inside a closed `<details>` of a source block is still counted and reached by stepping, but no longer gets a stray frame at the page's left edge: it is framed nowhere while the `<details>` is closed.
+- A hit inside a closed `<details>` of a source block is still counted and reached by stepping, but no longer gets a stray frame at the page's left edge: it is framed nowhere while the `<details>` is closed. Opening or closing a `<details>` by hand with find open now moves the frames at once, also in a short document, where an old frame used to stay behind.
 
 ## v4.18.1 — Empty List Items Keep Their Place
 

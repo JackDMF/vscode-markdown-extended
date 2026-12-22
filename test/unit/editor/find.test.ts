@@ -339,14 +339,42 @@ suite('Editor find: the bar\'s state (2B)', () => {
         assert.deepStrictEqual(currentAtom(state), ['block', 1, 1], 'after the search: not in the first block');
     });
 
-    test('after a change, a word in an atom that is no longer where it stood: the next atom\'s word with its ordinal, else the next hit', () => {
+    test('after a change, a word in an atom that is no longer where it stood: the next hit — a next atom\'s first word, not its word with the same ordinal', () => {
         const hit = (kind: FindHit['kind'], from: number, ordinal: number, run = 0): FindHit => ({ kind, from, to: from + 10, run, offset: 0, length: 4, ordinal });
         const hits = [hit('text', 1, 0), hit('block', 20, 0, 1), hit('block', 20, 1, 1), hit('block', 20, 2, 1), hit('text', 40, 0, 2)];
         assert.strictEqual(sameOrNext(hits, hit('block', 20, 1), { from: 20, to: 30, deleted: false }), 2, 'the same');
-        assert.strictEqual(sameOrNext(hits, hit('block', 12, 2), { from: 12, to: 22, deleted: false }), 3, 'its ordinal in the next atom');
-        assert.strictEqual(sameOrNext(hits, hit('block', 12, 5), { from: 12, to: 22, deleted: false }), 1, 'no such ordinal there: the next hit');
+        assert.strictEqual(sameOrNext(hits, hit('block', 12, 2), { from: 12, to: 22, deleted: false }), 1, 'its atom gone: the next atom\'s first word');
         assert.strictEqual(sameOrNext(hits, hit('title', 12, 1), { from: 12, to: 13, deleted: false }), 1, 'another kind: the next hit');
         assert.strictEqual(sameOrNext(hits, hit('text', 12, 0), { from: 12, to: 16, deleted: false }), 1, 'a word in the text: the next hit');
+    });
+
+    test('the source block holding the current word deleted: after the search, the next block\'s first word is current', () => {
+        const text = 'Davor.\n\n<div>eins</div>\n\nMitte.\n\n<div>zwei</div>\n\nDanach.\n';
+        let state = blocksOpen(text, 1);
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 1], 'the first block\'s second word');
+        state = state.apply(resyncTransaction(state, docOf(text.replace('<div>eins</div>\n\n', ''))));
+        state = refresh(state);
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 0], 'the next block: its first word, not its second');
+    });
+
+    test('three identical source blocks, the first taken out and a paragraph added before them in one re-sync: the current word stays in its block', () => {
+        const b = '<div>raw</div>\n\n';
+        const text = `Davor.\n\n${b}${b}${b}Danach.\n`;
+        let state = blocksOpen(text, 3);
+        assert.deepStrictEqual(currentAtom(state), ['block', 1, 1], 'the second block\'s second word');
+        state = state.apply(resyncTransaction(state, docOf(`Davor.\n\nNeu.\n\n${b}${b}Danach, neu.\n`)));
+        state = refresh(state);
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 1], 'the block once second, first now: not the third');
+    });
+
+    test('a twin added between two identical source blocks in one re-sync: which is which cannot be told — the first twin of the run, as before, never the one added', () => {
+        const b = '<div>raw</div>\n\n';
+        const text = `Davor.\n\n${b}Dazwischen.\n\n${b}Danach.\n`;
+        let state = blocksOpen(text, 3);
+        assert.deepStrictEqual(currentAtom(state), ['block', 1, 1], 'the second block\'s second word');
+        state = state.apply(resyncTransaction(state, docOf(`Davor.\n\nNeu.\n\n${b}${b}Dazwischen.\n\n${b}Danach, neu.\n`)));
+        state = refresh(state);
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 1], 'the limit: the first of the twins, not the one added after it');
     });
 
     test('the search after a pause finds the hit that was current before the change, not the one standing in for it', () => {
