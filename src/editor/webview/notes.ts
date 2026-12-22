@@ -38,7 +38,7 @@ import { textblockSource } from '../positions';
 import { NOTE_LABELS as NOTE_NAMES } from '../refusal';
 import type { Said } from '../tips';
 import { NOTE_NODES, NOTE_PART_NODES, editorSchema, noteRef } from '../schema';
-import { RAW_TEXT_MARKS, causeReason, frontMatterTakeover, unplacedEmoji, unwritableEmbed, unwritableEmoji, unwritableInNote } from '../serialize';
+import { RAW_TEXT_MARKS, causeReason, frontMatterTakeover, swallowedBlock, unplacedEmoji, unwritableEmbed, unwritableEmoji, unwritableInNote } from '../serialize';
 import { emojiAsTextTransaction, emojiTextStillRead } from './emoji';
 import { showHint } from './hint';
 import { VERB } from '../verbs';
@@ -380,7 +380,9 @@ function filterRefusal(tr: Transaction, range: { from: number; to: number }): Sa
         ?? unwritableEmbed(tr.doc, range.from, range.to) ?? unwritableEmoji(tr.doc, range.from, range.to) ?? unplacedRefusal(tr, written.rewritten, mapping)
         ?? unwritableInNote(written.doc, from, to, origin, true)
         // And the file's start as written, read with the host's front-matter rule, which no part's read runs.
-        ?? frontMatterTakeover(written.doc, before);
+        ?? frontMatterTakeover(written.doc, before)
+        // And the seams between the blocks, which no part's read sees either.
+        ?? swallowedBlock(written.doc, before);
 }
 
 /** Whether the ways out of an unplaced atom are being tried (`unplacedRefusal`): a way out is no edit to try them for again. */
