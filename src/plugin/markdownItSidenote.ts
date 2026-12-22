@@ -100,11 +100,13 @@ const RIGHT_SIDEBAR_TOKEN = NOTE_SYNTAX.rightSidebar.marker;
 const RIGHT_SIDEBAR_TOKEN_CODE = RIGHT_SIDEBAR_TOKEN.charCodeAt(0);
 
 /**
- * Maximum character distance to search for closing markers.
- * Limits search scope to prevent performance issues with large documents.
+ * How far after a note's opening marker its separator (`|`) may stand. The
+ * note itself may be as long as its paragraph (`findNoteClose`); a reference
+ * is a word or a phrase, so two markers further apart than this with no
+ * separator near the first are unrelated text ("C++ … C++").
  * @constant {number}
  */
-const SEARCH_LIMIT = 1000;
+const REFERENCE_REACH = 1000;
 
 // ============================================================================
 // Type Definitions
@@ -911,26 +913,66 @@ function validateNoteContent(content: string): ValidatedNote | null {
     return { text, note };
 }
 
+/** A character a note's opening marker may stand right after: white space, an opening bracket or a quotation mark. */
+const BEFORE_NOTE = /[\s\p{Ps}\p{Pi}\p{Pf}"']/u;
+
 /**
- * Finds closing marker within reasonable search bounds.
- * 
- * @param src - Source text to search
- * @param startPos - Position to start searching from
- * @param marker - Marker string to find
- * @param maxSearch - Maximum characters to search (default: SEARCH_LIMIT)
- * @returns Position of closing marker, or null if not found
+ * What cannot start a reference right after a marker that `BEFORE_NOTE` lets
+ * open: white space, closing punctuation, a dash, or the `{` of the note's own
+ * attributes. A quotation mark before a marker says nothing by itself: `“`
+ * opens in English and closes in German (`„Zitat“++, dann`). One on each side
+ * (`‚Zitat‘++“`) is the end of two quotations (`QUOTATION_MARK`).
  */
-function findClosingMarker(
-    src: string, 
-    startPos: number, 
-    marker: string, 
-    maxSearch: number = SEARCH_LIMIT
-): number | null {
-    const searchEndBound = Math.min(src.length, startPos + maxSearch);
-    const searchRegion = src.slice(startPos, searchEndBound);
-    const relativePos = searchRegion.indexOf(marker);
-    
-    return relativePos === -1 ? null : startPos + relativePos;
+const AFTER_NOTE = /[\s.,;:!?)\]}…–—{]/u;
+/** A note's marker, of either kind. */
+const NOTE_MARKER = /\+\+|!!/;
+const QUOTATION_MARK = /[\p{Pi}\p{Pf}"']/u;
+
+/**
+ * Whether the marker at `pos` reads as the start of a note rather than as the
+ * end of one: white space, a bracket or a quotation mark before it, nothing
+ * that follows an end after it (`AFTER_NOTE`), and a reference with its
+ * separator before the next marker of either kind (`„Zitat“!!* So ++w|n++` is
+ * an end). A next note glued to a word (`Wort++b|n++`) reads as an end:
+ * nothing tells the two apart.
+ */
+function opensNote(src: string, pos: number, max: number, marker: string): boolean {
+    const from = pos + marker.length;
+    const before = src.charAt(pos - 1);
+    const after = src.charAt(from);
+    if (from >= max || !BEFORE_NOTE.test(before) || AFTER_NOTE.test(after) || (QUOTATION_MARK.test(before) && QUOTATION_MARK.test(after))) {
+        return false;
+    }
+    const ahead = src.slice(from, Math.min(max, from + REFERENCE_REACH));
+    const next = ahead.search(NOTE_MARKER);
+    return validateNoteContent(next === -1 ? ahead : ahead.slice(0, next)) !== null;
+}
+
+/**
+ * The position of the marker that closes the note whose text starts at
+ * `from`, or -1: the next one in the raw source, however far — the inline
+ * parser sees one paragraph (or cell, or heading), which bounds the search.
+ *
+ * A marker further than `REFERENCE_REACH` away closes only a note that is
+ * one: its reference starts right after the opening marker, not after a space
+ * ("C++ (a | b) … C++"), its separator stands within that reach, and the
+ * marker is not itself the start of the next note, which an unclosed one must
+ * not swallow. Within
+ * the reach the next marker is the end, whatever it looks like.
+ *
+ * The cost over a paragraph is linear without remembering anything: each
+ * search ends at the next marker, where the next search can start at the
+ * earliest, so only the last marker is searched for to the end.
+ */
+function findNoteClose(src: string, from: number, max: number, marker: string): number {
+    const close = src.indexOf(marker, from);
+    if (close === -1 || close + marker.length <= from + REFERENCE_REACH) {
+        return close;
+    }
+    if (close + marker.length > max || /\s/.test(src.charAt(from)) || !src.slice(from, from + REFERENCE_REACH).includes(TOKEN_PIPE)) {
+        return -1;
+    }
+    return opensNote(src, close, max, marker) ? -1 : close;
 }
 
 /**
@@ -969,9 +1011,8 @@ function processNote(state: MarkdownItState, silent: boolean, start: number, con
         return false;
     }
 
-    // Find closing marker within reasonable search bounds
-    const endPos = findClosingMarker(state.src, start + 2, config.closeMarker);
-    if (endPos === null) {return false;}
+    const endPos = findNoteClose(state.src, start + 2, max, config.closeMarker);
+    if (endPos === -1) {return false;}
 
     // Extract and validate content structure (text|note)
     const content = state.src.slice(start + 2, endPos);

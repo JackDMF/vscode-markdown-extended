@@ -528,3 +528,136 @@ suite('Footnotes in a note: its parts are read with the document\'s footnotes', 
             '<span class="sn-ref" data-sn="1"><span class="sn-anchor">a</span><span class="sidenote">b[^none]</span></span>');
     });
 });
+
+suite('Long notes (#246): a note is as long as its paragraph allows', () => {
+    const md = preview();
+    const notes = (source: string) => {
+        const found: { kind: string; ref: string; note: string }[] = [];
+        for (const block of md.parse(source, {})) {
+            let part: 'ref' | 'note' | null = null;
+            for (const token of block.children ?? []) {
+                const [, kind, step] = /^(sidenote|marginal_note)_(open|ref_open|content_open|close)$/.exec(token.type) ?? [];
+                if (step === 'open') {found.push({ kind, ref: '', note: '' });}
+                else if (step === 'ref_open') {part = 'ref';}
+                else if (step === 'content_open') {part = 'note';}
+                else if (step === 'close') {part = null;}
+                else if (part !== null) {found[found.length - 1][part] += token.type === 'softbreak' ? '\n' : token.content;}
+            }
+        }
+        return found;
+    };
+    /** Prose of exactly `length` characters, ending in a full stop. */
+    const prose = (length: number) => 'Wort und Satz, '.repeat(Math.ceil(length / 15)).slice(0, length - 1) + '.';
+    const KINDS = [['++', 'sidenote'], ['!!', 'marginal_note']] as const;
+
+    for (const [marker, kind] of KINDS) {
+        for (const length of [999, 1000, 1001, 5000, 20000]) {
+            test(`${marker}: a note of ${length} characters is a note`, () => {
+                const note = prose(length);
+                assert.deepStrictEqual(notes(`Davor ${marker}Vers|${note}${marker} danach.`), [{ kind, ref: 'Vers', note }]);
+            });
+        }
+
+        test(`${marker}: markup in a long note is read, up to its end`, () => {
+            const html = md.renderInline(`a ${marker}Mat. 5:3|${prose(1500)} **fett** [Link](https://example.com/x) \`code\` 1.Petrus 2:9 ${prose(1500)} *Ende*${marker}{.x} b`);
+            assert.ok(html.includes('<b>fett</b> <a href="https://example.com/x">Link</a> <code>code</code> 1.Petrus 2:9 '), html);
+            assert.ok(html.endsWith('<i>Ende</i></span></span> b'), html.slice(-80));
+            assert.ok(!html.includes(marker), 'no marker is left');
+        });
+
+        test(`${marker}: two long notes in one paragraph are two notes, also over soft breaks`, () => {
+            const [a, b] = [prose(3000), prose(4600)];
+            assert.deepStrictEqual(notes(`x ${marker}A|${a}${marker} mitte\n(${marker}B|${b}\n${b}${marker}) y`),
+                [{ kind, ref: 'A', note: a }, { kind, ref: 'B', note: `${b}\n${b}` }]);
+        });
+
+        test(`${marker}: an unclosed long note does not swallow the next one`, () => {
+            for (const before of [' ', '\n', ' (', ' „']) {
+                assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)}${before}${marker}B|kurz${marker} y`), [{ kind, ref: 'B', note: 'kurz' }], JSON.stringify(before));
+            }
+            for (const ref of ['„B“', '“B”', '"B"', '»B«', '*']) {
+                assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)} ${marker}${ref}|kurz${marker} y`), [{ kind, ref, note: 'kurz' }], ref);
+            }
+            assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)} ${marker}B|${prose(2000)}`), [], 'two unclosed ones');
+        });
+
+        test(`${marker}: a long note ending in a quotation mark ends there, whatever follows its marker`, () => {
+            for (const quote of ['„Zitat“', '“quote”', '»Zitat«', '«citation»', '"quote"', '‚Zitat‘', '(Zitat)']) {
+                for (const after of [', dann', '. ^18^ So', '.', ' dann', ')', '; dann', ': dann', '! Dann', '? Dann', ']', '…', '–', '—', '“ dann']) {
+                    const note = `${prose(1200)} ${quote}`;
+                    assert.deepStrictEqual(notes(`x ${marker}A|${note}${marker}${after} ${marker}w|n${marker} ende`),
+                        [{ kind, ref: 'A', note }, { kind, ref: 'w', note: 'n' }], `${quote}${marker}${after}`);
+                    assert.deepStrictEqual(notes(`x ${marker}A|${note}${marker}${after} a|b ende`), [{ kind, ref: 'A', note }], `${quote}${marker}${after} a|b`);
+                }
+            }
+        });
+
+        test(`${marker}: attributes glued to a long note ending in a quotation mark are the note's`, () => {
+            const html = md.renderInline(`x ${marker}A|${prose(1200)} „Zitat“${marker}{.x} und a|b, ${marker}w|n${marker}`);
+            assert.ok(/<span class="(sn|mn)-ref x"/.test(html), html.slice(0, 80));
+            assert.ok(!html.includes('{.x}') && html.includes(' und a|b, <span'), html.slice(-160));
+        });
+
+        test(`${marker}: a long note ending in a quotation mark ends there before formatting or a note of the other kind`, () => {
+            const [other, otherKind] = marker === '++' ? KINDS[1] : KINDS[0];
+            const note = `${prose(1200)} „Zitat“`;
+            const long = `${marker}A|${note}${marker}`;
+            for (const text of [`*${long}* So`, `**${long}** So`, `==${long}== So`, long, `${long}^19^ So `]) {
+                assert.deepStrictEqual(notes(`x ${text}${text === long ? '' : ' '}${other}w|n${other} ende`),
+                    [{ kind, ref: 'A', note }, { kind: otherKind, ref: 'w', note: 'n' }], text.replace(note, '…'));
+            }
+        });
+
+        test(`${marker}: a marker before a space opens no long note, though a | follows`, () => {
+            const far = prose(1500);
+            for (const text of [`In C${marker} (siehe a | b) ${far} Auch C${marker} hier`, `C${marker} kennt \`a|b\`. ${far} Und C${marker}`,
+                `g${marker} main.cpp | tee log. ${far} g${marker} weiter`, `Achtung${marker} Ja|Nein ${far} Wirklich${marker}`, `C${marker}\na|b ${far} C${marker}`]) {
+                assert.deepStrictEqual(notes(text), [], text.slice(0, 40));
+            }
+            assert.deepStrictEqual(notes(`x ${marker} A|kurz${marker} y`), [{ kind, ref: ' A', note: 'kurz' }], 'a short one is a note, as it always was');
+        });
+
+        test(`${marker}: the next note glued to a word ends an unclosed long one (accepted: nothing tells it from an end)`, () => {
+            const note = `${prose(1200)} Wort`;
+            assert.deepStrictEqual(notes(`x ${marker}A|${note}${marker}b|n${marker} y`), [{ kind, ref: 'A', note }]);
+        });
+
+        test(`${marker}: a note does not reach into the next paragraph`, () => {
+            assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)}\n\n${prose(2000)}${marker} y`), []);
+        });
+
+        test(`${marker}: distant markers without a separator near the first are text`, () => {
+            const far = prose(1500);
+            assert.deepStrictEqual(notes(`C${marker} ${far} C${marker} ende`), []);
+            assert.deepStrictEqual(notes(`C${marker} ${far} a|b C${marker} ende`), [], 'a separator too far for a reference');
+            assert.deepStrictEqual(notes(`C${marker} ${far} ${marker}B|n${marker} ende`), [{ kind, ref: 'B', note: 'n' }]);
+        });
+
+        test(`${marker}: a long note in a link's label ends in the label`, () => {
+            const html = md.renderInline(`[a ${marker}b|c](https://example.com) ${prose(1500)}`);
+            assert.ok(html.startsWith(`<a href="https://example.com">a ${marker}b|c</a>`), html.slice(0, 80));
+        });
+    }
+
+    test('distant prices and addresses make no sidebar', () => {
+        const far = prose(1500);
+        const html = md.renderInline(`kostet $5 | ${far} oder $10, a@example.com | ${far} b@example.com`);
+        assert.ok(!html.includes('sidebar'), html);
+    });
+
+    test('unmatched markers: four times the text costs about four times the time', () => {
+        const alone = new MarkdownIt();
+        alone.use(sidenotePlugin);
+        const far = prose(1100);
+        const texts: [string, (n: number) => string][] = [
+            ['markers alone', n => 'a ++ b '.repeat(n * 40)],
+            ['a marker with a separator', n => 'a ++b|c '.repeat(n * 40)],
+            ['unclosed long notes', n => `++a|${far} `.repeat(n)],
+            ['one of each, brackets after', n => '++a|b !!c|d ' + '[x '.repeat(n * 40)],
+        ];
+        for (const [name, text] of texts) {
+            const growth = fastest(() => alone.render(text(400))) / fastest(() => alone.render(text(100)));
+            assert.ok(growth < 10, `${name}: grew ${growth.toFixed(1)}×`);
+        }
+    });
+});
