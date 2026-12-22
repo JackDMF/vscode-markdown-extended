@@ -166,8 +166,10 @@ function searched(s: FindState, state: EditorState, host: FindHost, pick: (resul
 /**
  * Where an atom of the old document stands in `tr`'s: its mapped place, or —
  * where the change replaced it (a block written anew around an Enter before
- * it) — the node of the same kind with the same source and rendering inside
- * the stretch it was mapped to; `null` where it is gone.
+ * it, a re-sync's run) — the node of the same kind with the same source and
+ * rendering inside the stretch it was mapped to; `null` where it is gone. Of
+ * twins in that stretch (two identical source blocks), the one with as many
+ * twins before it as it had: not the first of them.
  */
 function atomAfter(tr: Transaction, pos: number): { from: number; to: number } | null {
     const was = tr.before.nodeAt(pos);
@@ -178,16 +180,45 @@ function atomAfter(tr: Transaction, pos: number): { from: number; to: number } |
     if (was === null) {
         return null;
     }
+    const twin = (node: Node) => node.type === was.type && node.attrs.src === was.attrs.src && node.attrs.html === was.attrs.html && node.attrs.title === was.attrs.title;
     const lo = tr.mapping.map(pos, -1);
     const hi = Math.min(tr.doc.content.size, tr.mapping.map(pos + was.nodeSize, 1));
-    let found: { from: number; to: number } | null = null;
-    tr.doc.nodesBetween(lo, hi, (node, at) => {
-        if (found === null && node.type === was.type && node.attrs.src === was.attrs.src && node.attrs.html === was.attrs.html && node.attrs.title === was.attrs.title) {
-            found = { from: at, to: at + node.nodeSize };
+    // The stretch's start in the old document, and the twins that stood in it before this one.
+    const oldLo = Math.min(pos, tr.mapping.invert().map(lo, -1));
+    let before = 0;
+    tr.before.nodesBetween(oldLo, pos, (node, at) => {
+        if (at >= oldLo && at < pos && twin(node)) {
+            before++;
+            return false;
         }
-        return found === null;
+        return true;
     });
-    return found;
+    const found: { from: number; to: number }[] = [];
+    tr.doc.nodesBetween(lo, hi, (node, at) => {
+        if (at >= lo && twin(node)) {
+            found.push({ from: at, to: at + node.nodeSize });
+            return false;
+        }
+        return true;
+    });
+    return found.length === 0 ? null : found[Math.min(before, found.length - 1)];
+}
+
+/**
+ * `hit` of the old document in `tr`'s, for the search after the pause to find
+ * again: a word in the text with its edges kept outward (a word deleted and
+ * typed again where it stood is that word again); a word in an atom on that
+ * atom's place (`atomAfter`), where a change wrote the atom anew together with
+ * what stands before it — mapped outward, it would stand at that run's start,
+ * and the search would take the first hit there for it.
+ */
+function anchorAfter(tr: Transaction, hit: FindHit): FindHit {
+    const node = hit.kind === 'text' ? null : tr.before.nodeAt(hit.from);
+    const atom = node !== null && (hit.kind === 'title' ? node.type.name === 'admonition' : node.isAtom) ? atomAfter(tr, hit.from) : null;
+    if (atom !== null) {
+        return { ...hit, from: atom.from, to: hit.kind === 'title' ? atom.from + 1 : atom.to };
+    }
+    return { ...hit, from: tr.mapping.map(hit.from, -1), to: tr.mapping.map(hit.to, 1) };
 }
 
 /**
@@ -230,8 +261,7 @@ function mappedThrough(s: FindState, tr: Transaction): FindState {
         current = firstAtOrAfter(hits, tr.mapping.map(was.from));
     }
     const before = s.anchor ?? was ?? null;
-    // Its edges kept outward: a word deleted and typed again where it stood is that word again.
-    const anchor = before === null ? null : { ...before, from: tr.mapping.map(before.from, -1), to: tr.mapping.map(before.to, 1) };
+    const anchor = before === null ? null : anchorAfter(tr, before);
     const result = { ...s.result, hits };
     const same = current >= 0 && was !== undefined && hits[current].ordinal === was.ordinal && hits[current].run === was.run;
     return { ...s, result, current, anchor, stale: true, decorations: same ? s.decorations.map(tr.mapping, tr.doc) : decorationsFor(tr.doc, result, current, s.window) };

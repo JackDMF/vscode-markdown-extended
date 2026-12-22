@@ -83,6 +83,21 @@ function current(entry: { container: HTMLElement; first: ChildNode | null; index
         && (nodes.length === 0 || (nodes[0].isConnected && nodes[nodes.length - 1].isConnected));
 }
 
+/**
+ * Whether `node` stands in the folded part of a closed `<details>` (not its
+ * `<summary>`): the browser lays it out nowhere, yet a range in it reports a
+ * box at the page's left edge — a frame there would point at nothing.
+ */
+function folded(node: Text): boolean {
+    let child: ChildNode = node;
+    for (let parent = node.parentElement; parent !== null; child = parent, parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement && !parent.open && child !== parent.querySelector(':scope > summary')) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export interface FrameQuery {
     query: string;
     matchCase: boolean;
@@ -152,6 +167,9 @@ export class AtomFrames {
         const end = pointAt(entry.index, at + hit.length, true);
         if (start === null || end === null) {
             return null;
+        }
+        if (folded(start[0])) {
+            return [];
         }
         const range = document.createRange();
         range.setStart(start[0], start[1]);

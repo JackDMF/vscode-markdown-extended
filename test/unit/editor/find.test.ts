@@ -2,9 +2,10 @@ import * as assert from 'assert';
 import { Node } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { DecorationSet } from 'prosemirror-view';
-import { countLabel, findHits, foldText, hitContext, occurrences, seedModeOf, stepFromCaret, stepFromHit, wordAround } from '../../../src/editor/find';
+import { FindHit, countLabel, findHits, foldText, hitContext, occurrences, sameOrNext, seedModeOf, stepFromCaret, stepFromHit, wordAround } from '../../../src/editor/find';
 import { parseDocument } from '../../../src/editor/parse';
 import { DRAW_ALL, FindHost, drawnRange, findKey, findPlugin, seedOf } from '../../../src/editor/webview/find';
+import { resyncTransaction } from '../../../src/editor/webview/resync';
 import { hostEngine } from './helpers';
 
 const md = hostEngine();
@@ -291,6 +292,61 @@ suite('Editor find: the bar\'s state (2B)', () => {
         assert.deepStrictEqual([find(state).current, find(state).result.hits[1].ordinal], [1, 1], 'the current one the same word');
         state = refresh(state);
         assert.deepStrictEqual([find(state).current, find(state).result.hits.length], [1, 3], 'and after the search');
+    });
+
+    /** `text` with the find bar open on "gott" (a source block shows "Gott Gott"), stepped `steps` times from the start. */
+    function blocksOpen(text: string, steps: number): EditorState {
+        const doc = docOf(text);
+        let state = EditorState.create({ doc, plugins: [findPlugin(host(n => (n.type.name === 'raw_block' ? 'Gott Gott' : '')))] });
+        state = open(state, 'gott', 0);
+        for (let i = 0; i < steps; i++) {
+            state = step(state, 1);
+        }
+        return state;
+    }
+    /** The current hit as `[kind, which source block (0 for the first), ordinal]`. */
+    const currentAtom = (state: EditorState) => {
+        const s = find(state);
+        const hit = s.result.hits[s.current];
+        const blocks: number[] = [];
+        state.doc.forEach((node, offset) => {
+            if (node.type.name === 'raw_block') {
+                blocks.push(offset);
+            }
+        });
+        return [hit.kind, blocks.indexOf(hit.from), hit.ordinal];
+    };
+
+    test('a re-sync that writes a source block anew with a paragraph added before it: the current word in it stays current after the search', () => {
+        const text = 'Davor.\n\n<div>raw</div>\n\nDanach.\n';
+        let state = blocksOpen(text, 1);
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 1], 'the block\'s second word');
+        // One replace from the new paragraph to the changed last one, the block in it.
+        state = state.apply(resyncTransaction(state, docOf(text.replace('Davor.\n', 'Davor.\n\nNeu.\n').replace('Danach.', 'Danach, neu.'))));
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 1], 'meanwhile');
+        state = refresh(state);
+        assert.deepStrictEqual(currentAtom(state), ['block', 0, 1], 'after the search: not the block\'s first word');
+    });
+
+    test('the same with two identical source blocks: the current word in the second stays there, meanwhile and after the search', () => {
+        const text = 'Davor.\n\n<div>raw</div>\n\nDazwischen.\n\n<div>raw</div>\n\nDanach.\n';
+        let state = blocksOpen(text, 3);
+        assert.deepStrictEqual(currentAtom(state), ['block', 1, 1]);
+        state = state.apply(resyncTransaction(state, docOf(text.replace('Davor.\n', 'Davor.\n\nNeu.\n').replace('Danach.', 'Danach, neu.'))));
+        assert.strictEqual(find(state).result.hits.length, 4, 'each block keeps its own two hits');
+        assert.deepStrictEqual(currentAtom(state), ['block', 1, 1], 'meanwhile');
+        state = refresh(state);
+        assert.deepStrictEqual(currentAtom(state), ['block', 1, 1], 'after the search: not in the first block');
+    });
+
+    test('after a change, a word in an atom that is no longer where it stood: the next atom\'s word with its ordinal, else the next hit', () => {
+        const hit = (kind: FindHit['kind'], from: number, ordinal: number, run = 0): FindHit => ({ kind, from, to: from + 10, run, offset: 0, length: 4, ordinal });
+        const hits = [hit('text', 1, 0), hit('block', 20, 0, 1), hit('block', 20, 1, 1), hit('block', 20, 2, 1), hit('text', 40, 0, 2)];
+        assert.strictEqual(sameOrNext(hits, hit('block', 20, 1), { from: 20, to: 30, deleted: false }), 2, 'the same');
+        assert.strictEqual(sameOrNext(hits, hit('block', 12, 2), { from: 12, to: 22, deleted: false }), 3, 'its ordinal in the next atom');
+        assert.strictEqual(sameOrNext(hits, hit('block', 12, 5), { from: 12, to: 22, deleted: false }), 1, 'no such ordinal there: the next hit');
+        assert.strictEqual(sameOrNext(hits, hit('title', 12, 1), { from: 12, to: 13, deleted: false }), 1, 'another kind: the next hit');
+        assert.strictEqual(sameOrNext(hits, hit('text', 12, 0), { from: 12, to: 16, deleted: false }), 1, 'a word in the text: the next hit');
     });
 
     test('the search after a pause finds the hit that was current before the change, not the one standing in for it', () => {
