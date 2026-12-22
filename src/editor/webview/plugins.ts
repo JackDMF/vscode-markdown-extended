@@ -165,7 +165,7 @@ function historyInput(commands: HistoryCommands): Plugin {
  * How long ProseMirror waits after a `focus` before it writes the selection of
  * its state into the DOM (`prosemirror-view`'s focus handler).
  */
-const PM_FOCUS_MS = 20;
+export const PM_FOCUS_MS = 20;
 
 /** The click ProseMirror has not read yet, read once the press's default action has put the caret. */
 function readAfterPress(view: EditorView): void {
@@ -187,17 +187,26 @@ function readAfterPress(view: EditorView): void {
  * gone: from find's line, a menu of a bar, a page without the focus. So the
  * click is read on a timer that runs before it and after the press's default
  * action — whether the focus came in the press's own `mousedown` task, or just
- * before it, the window coming back.
+ * before it, the window coming back. A press that came after the focus is
+ * read once more on the focus's own timer, which runs right before
+ * ProseMirror's: on a busy main thread the press's 0 ms timer may not have
+ * come yet when ProseMirror's is due.
  *
  * Only with a press. The focus Tab or the page itself brings finds a DOM
  * selection the browser made up — the text's start — which ProseMirror's timer
  * rightly writes over.
  */
+/** Counts the focuses into any view: each one's token (`domSelectionFirst`). */
+let focusCount = 0;
+
 export function domSelectionFirst(): Plugin {
     // The views a press is on its way into: from its `mousedown` to the end of that task.
     const pressed = new WeakSet<EditorView>();
-    // The views whose focus ProseMirror's timer has not followed yet.
-    const focusing = new WeakSet<EditorView>();
+    // Per view, the focus whose ProseMirror timer has not run yet — a token, so that a focus,
+    // blur and focus again inside the timer are not ended by the first focus's timer.
+    const focusing = new WeakMap<EditorView, number>();
+    // Per view, the focus a press came after, while that focus's timer was pending.
+    const pressedAfter = new WeakMap<EditorView, number>();
     return new Plugin({
         props: {
             handleDOMEvents: {
@@ -210,15 +219,28 @@ export function domSelectionFirst(): Plugin {
                 mousedown(view) {
                     pressed.add(view);
                     setTimeout(() => pressed.delete(view), 0);
-                    if (focusing.has(view)) {
+                    const focus = focusing.get(view);
+                    if (focus !== undefined) {
+                        pressedAfter.set(view, focus);
                         readAfterPress(view);
                     }
                     return false;
                 },
                 focus(view) {
-                    // Set before ProseMirror's own timer, of the same length: it ends first.
-                    focusing.add(view);
-                    setTimeout(() => focusing.delete(view), PM_FOCUS_MS);
+                    const focus = ++focusCount;
+                    focusing.set(view, focus);
+                    // Set before ProseMirror's own timer, of the same length: it runs first.
+                    setTimeout(() => {
+                        if (focusing.get(view) === focus) {
+                            focusing.delete(view);
+                        }
+                        if (pressedAfter.get(view) === focus) {
+                            pressedAfter.delete(view);
+                            if (!view.isDestroyed) {
+                                readUnreadClick(view);
+                            }
+                        }
+                    }, PM_FOCUS_MS);
                     if (pressed.has(view)) {
                         readAfterPress(view);
                     }
