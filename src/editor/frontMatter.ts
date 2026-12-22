@@ -73,7 +73,6 @@ export const ENUMERATED_KEYS: ReadonlySet<string> = new Set(['lang']);
 
 export const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FENCE = /^(?:-{3,}|\.{3})[ \t]*$/;
 
 /** The line ending the front matter is written with. */
 export function eolOf(src: string): '\n' | '\r\n' {
@@ -82,12 +81,13 @@ export function eolOf(src: string): '\n' | '\r\n' {
 
 /** Split a front matter's `src` into its fences and the YAML between. */
 export function splitFrontMatter(src: string): FrontMatterParts {
+    const closing = closingLine(src);
     const firstEnd = lineEnd(src, 0);
     const open = src.slice(0, firstEnd);
     const rest = src.slice(firstEnd);
     const stripped = rest.replace(/(?:\r\n|\r|\n)$/, '');
     const lastStart = Math.max(stripped.lastIndexOf('\n'), stripped.lastIndexOf('\r')) + 1;
-    if (rest !== '' && FENCE.test(stripped.slice(lastStart))) {
+    if (rest !== '' && closing.test(stripped.slice(lastStart))) {
         return { open, body: rest.slice(0, lastStart), close: rest.slice(lastStart) };
     }
     return { open, body: rest, close: '' };
@@ -107,9 +107,21 @@ export function joinFrontMatter(parts: FrontMatterParts): string {
  * own: only the host's parse can show them (#54).
  */
 export function holdsFenceLine(body: string, open: string): boolean {
-    const dashes = Math.max(3, /^-*/.exec(open)?.[0].length ?? 0);
-    const closing = new RegExp(`^ {0,3}-{${dashes},}[ \\t]*$|^[ \\t]*\\.\\.\\.$`);
+    const closing = closingLine(open);
     return body.split(/\r\n|\r|\n/).some(line => closing.test(line));
+}
+
+/**
+ * The line the parser takes for the front matter's end, as `markdown-it-front-matter`
+ * reads it: up to three spaces (a tab is four columns, so it is none), at least
+ * as many dashes as the opening line has, then spaces or tabs only — or `...`,
+ * however indented, with nothing after it. `opening` is the text from the
+ * opening line on; only its dashes count. Both the split of a front matter and
+ * `holdsFenceLine` use it, so the page and the preview see the same end.
+ */
+function closingLine(opening: string): RegExp {
+    const dashes = Math.max(3, /^-*/.exec(opening)?.[0].length ?? 0);
+    return new RegExp(`^ {0,3}-{${dashes},}[ \\t]*$|^[ \\t]*\\.\\.\\.$`);
 }
 
 /** The properties the YAML holds, one per top-level key, in the file's order. */

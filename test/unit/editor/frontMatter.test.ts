@@ -315,6 +315,51 @@ suite('Front matter as properties: a line typed in the source box that ends it (
     });
 });
 
+suite('Front matter as properties: the closing line is the parser\'s', () => {
+    const md = hostEngine();
+    const closings = [
+        '---', ' ---', '  ---', '   ---', '   ---  ', '  ---\t', '    ---', '\t---', '  ----', '--', '---x',
+        '...', '  ...', '   ...', '\t...', '    ...', '... ', '....',
+    ];
+    for (const open of ['---', '----']) {
+        for (const eol of ['\n', '\r\n']) {
+            test(`with \`${open}\` opening, ${eol === '\n' ? 'LF' : 'CRLF'}: splitFrontMatter ends where the parse does, and the text round-trips`, () => {
+                for (const closing of closings) {
+                    const src = `${open}${eol}title: Page${eol}${closing}${eol}`;
+                    const parsed = parseDocument(md, `${src}${eol}Text.${eol}`).doc.child(0);
+                    assert.strictEqual(parsed.type.name, 'front_matter');
+                    const closed = parsed.attrs.src === src;
+                    const parts = splitFrontMatter(src);
+                    const why = JSON.stringify(closing);
+                    assert.strictEqual(parts.close !== '', closed, `${why}: the parse ${closed ? 'closes' : 'does not close'} here`);
+                    assert.strictEqual(joinFrontMatter(parts), src, why);
+                    if (closed) {
+                        assert.deepStrictEqual(parts, { open: `${open}${eol}`, body: `title: Page${eol}`, close: `${closing}${eol}` }, why);
+                        assert.deepStrictEqual(readProperties(parts.body).properties.map(p => p.text), ['Page'], why);
+                    }
+                }
+            });
+        }
+    }
+
+    test('a title changed in the panel leaves an indented closing line as it was', () => {
+        const options = { defaultWrap: 90 };
+        for (const closing of ['  ---', '   ---  ', '  ...', '\t...']) {
+            const text = `---\ntitle: Page\n${closing}\n\nText.\n`;
+            const parsed = parseDocument(md, text);
+            const fm = parsed.doc.child(0);
+            const parts = splitFrontMatter(fm.attrs.src as string);
+            assert.strictEqual(readProperties(parts.body).properties[0].text, 'Page');
+            const body = setText(parts.body, 'title', 'Other') as string;
+            const state = EditorState.create({ doc: parsed.doc });
+            const doc = state.apply(state.tr.setNodeMarkup(0, undefined, { ...fm.attrs, src: joinFrontMatter({ ...parts, body }) })).doc;
+            const written = serializeDocument({ doc, eol: parsed.eol, tail: parsed.tail }, options);
+            assert.strictEqual(written, text.replace('Page', 'Other'), JSON.stringify(closing));
+            assert.strictEqual(serializeDocument(parseDocument(md, text), options), text, 'untouched, byte for byte');
+        }
+    });
+});
+
 suite('Front matter as properties: the document around it', () => {
     const md = hostEngine();
     const options = { defaultWrap: 90 };
