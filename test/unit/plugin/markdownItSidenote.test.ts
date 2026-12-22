@@ -575,7 +575,41 @@ suite('Long notes (#246): a note is as long as its paragraph allows', () => {
             for (const before of [' ', '\n', ' (', ' „']) {
                 assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)}${before}${marker}B|kurz${marker} y`), [{ kind, ref: 'B', note: 'kurz' }], JSON.stringify(before));
             }
+            for (const ref of ['„B“', '“B”', '"B"', '»B«', '*']) {
+                assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)} ${marker}${ref}|kurz${marker} y`), [{ kind, ref, note: 'kurz' }], ref);
+            }
             assert.deepStrictEqual(notes(`x ${marker}A|${prose(2000)} ${marker}B|${prose(2000)}`), [], 'two unclosed ones');
+        });
+
+        test(`${marker}: a long note ending in a quotation mark ends there, whatever follows its marker`, () => {
+            for (const quote of ['„Zitat“', '“quote”', '»Zitat«', '«citation»', '"quote"', '‚Zitat‘', '(Zitat)']) {
+                for (const after of [', dann', '. ^18^ So', '.', ' dann', ')', '; dann', ': dann', '! Dann', '? Dann', ']', '…', '–', '—', '“ dann']) {
+                    const note = `${prose(1200)} ${quote}`;
+                    assert.deepStrictEqual(notes(`x ${marker}A|${note}${marker}${after} ${marker}w|n${marker} ende`),
+                        [{ kind, ref: 'A', note }, { kind, ref: 'w', note: 'n' }], `${quote}${marker}${after}`);
+                    assert.deepStrictEqual(notes(`x ${marker}A|${note}${marker}${after} a|b ende`), [{ kind, ref: 'A', note }], `${quote}${marker}${after} a|b`);
+                }
+            }
+        });
+
+        test(`${marker}: attributes glued to a long note ending in a quotation mark are the note's`, () => {
+            const html = md.renderInline(`x ${marker}A|${prose(1200)} „Zitat“${marker}{.x} und a|b, ${marker}w|n${marker}`);
+            assert.ok(/<span class="(sn|mn)-ref x"/.test(html), html.slice(0, 80));
+            assert.ok(!html.includes('{.x}') && html.includes(' und a|b, <span'), html.slice(-160));
+        });
+
+        test(`${marker}: a marker before a space opens no long note, though a | follows`, () => {
+            const far = prose(1500);
+            for (const text of [`In C${marker} (siehe a | b) ${far} Auch C${marker} hier`, `C${marker} kennt \`a|b\`. ${far} Und C${marker}`,
+                `g${marker} main.cpp | tee log. ${far} g${marker} weiter`, `Achtung${marker} Ja|Nein ${far} Wirklich${marker}`, `C${marker}\na|b ${far} C${marker}`]) {
+                assert.deepStrictEqual(notes(text), [], text.slice(0, 40));
+            }
+            assert.deepStrictEqual(notes(`x ${marker} A|kurz${marker} y`), [{ kind, ref: ' A', note: 'kurz' }], 'a short one is a note, as it always was');
+        });
+
+        test(`${marker}: the next note glued to a word ends an unclosed long one (accepted: nothing tells it from an end)`, () => {
+            const note = `${prose(1200)} Wort`;
+            assert.deepStrictEqual(notes(`x ${marker}A|${note}${marker}b|n${marker} y`), [{ kind, ref: 'A', note }]);
         });
 
         test(`${marker}: a note does not reach into the next paragraph`, () => {

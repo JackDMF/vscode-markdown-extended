@@ -1550,6 +1550,19 @@ suite('Editor notes: a long note (#246)', () => {
             assert.strictEqual(noteContextAt(caretAt(stateOf(written), posOf(stateOf(written).doc, 'noch', 150)).selection.$from)?.role, 'body');
         });
 
+        test(`${marker}: a quotation typed at the end of a long note keeps the note and the one after it`, () => {
+            const before = `Alpha ${marker}beta|${LONG} Schluss${marker}, dann ${marker}zwei|kurz${marker} delta.\n`;
+            const state = type(select(stateOf(before), 'Schluss'), '„Zitat“');
+            const written = text(state);
+            assert.strictEqual(written, before.replace('Schluss', '„Zitat“'));
+            assert.ok(stateOf(written).doc.eq(stateOf(before.replace('Schluss', '„Zitat“')).doc));
+            let count = 0;
+            stateOf(written).doc.descendants(node => {
+                count += node.type.name === name ? 1 : 0;
+            });
+            assert.strictEqual(count, 2);
+        });
+
         test(`${marker}: the marker typed into a long note is written so that it ends nothing`, () => {
             const written = text(type(select(stateOf(source), 'Schluss'), `C${marker} x|y`));
             assert.strictEqual(topChildren(stateOf(written).doc)[0].textContent, topChildren(stateOf(source).doc)[0].textContent.replace('Schluss', `C${marker} x|y`));

@@ -917,13 +917,27 @@ function validateNoteContent(content: string): ValidatedNote | null {
 const BEFORE_NOTE = /[\s\p{Ps}\p{Pi}\p{Pf}"']/u;
 
 /**
+ * What cannot start a reference right after a marker that `BEFORE_NOTE` lets
+ * open: white space, closing punctuation, a dash, or the `{` of the note's own
+ * attributes. A quotation mark before a marker says nothing by itself: `“`
+ * opens in English and closes in German (`„Zitat“++, dann`). One on each side
+ * (`‚Zitat‘++“`) is the end of two quotations (`QUOTATION_MARK`).
+ */
+const AFTER_NOTE = /[\s.,;:!?)\]}…–—{]/u;
+const QUOTATION_MARK = /[\p{Pi}\p{Pf}"']/u;
+
+/**
  * Whether the marker at `pos` reads as the start of a note rather than as the
- * end of one: white space, a bracket or a quotation mark before it, none
- * after it, and a reference with its separator before the next marker.
+ * end of one: white space, a bracket or a quotation mark before it, nothing
+ * that follows an end after it (`AFTER_NOTE`), and a reference with its
+ * separator before the next marker. A next note glued to a word (`Wort++b|n++`)
+ * reads as an end: nothing tells the two apart.
  */
 function opensNote(src: string, pos: number, max: number, marker: string): boolean {
     const from = pos + marker.length;
-    if (!BEFORE_NOTE.test(src.charAt(pos - 1)) || from >= max || /\s/.test(src.charAt(from))) {
+    const before = src.charAt(pos - 1);
+    const after = src.charAt(from);
+    if (from >= max || !BEFORE_NOTE.test(before) || AFTER_NOTE.test(after) || (QUOTATION_MARK.test(before) && QUOTATION_MARK.test(after))) {
         return false;
     }
     const ahead = src.slice(from, Math.min(max, from + REFERENCE_REACH));
@@ -937,8 +951,10 @@ function opensNote(src: string, pos: number, max: number, marker: string): boole
  * parser sees one paragraph (or cell, or heading), which bounds the search.
  *
  * A marker further than `REFERENCE_REACH` away closes only a note that is
- * one: its separator stands within that reach, and the marker is not itself
- * the start of the next note, which an unclosed one must not swallow. Within
+ * one: its reference starts right after the opening marker, not after a space
+ * ("C++ (a | b) … C++"), its separator stands within that reach, and the
+ * marker is not itself the start of the next note, which an unclosed one must
+ * not swallow. Within
  * the reach the next marker is the end, whatever it looks like.
  *
  * The cost over a paragraph is linear without remembering anything: each
@@ -950,7 +966,7 @@ function findNoteClose(src: string, from: number, max: number, marker: string): 
     if (close === -1 || close + marker.length <= from + REFERENCE_REACH) {
         return close;
     }
-    if (close + marker.length > max || !src.slice(from, from + REFERENCE_REACH).includes(TOKEN_PIPE)) {
+    if (close + marker.length > max || /\s/.test(src.charAt(from)) || !src.slice(from, from + REFERENCE_REACH).includes(TOKEN_PIPE)) {
         return -1;
     }
     return opensNote(src, close, max, marker) ? -1 : close;
