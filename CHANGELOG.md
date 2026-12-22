@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+- Enter in a nested list in the Visual Editor (`* a` over a nested `* b`, or a numbered one) is no longer refused with "would be saved as formatting" or "would become another kind of block": the check every edit goes through now writes the list exactly as the save does.
+- That check now also compares how the saved blocks are nested, not only their text: an edit after which the file would read back with the same text in another place — a paragraph after its list instead of in its item, a list read as a heading — is refused with a hint ("this text would move to another place in the document") instead of being saved that way.
+
 ## v4.18.1 — Empty List Items Keep Their Place
 
 - An empty list item made with Enter in the Visual Editor and saved empty now reads back as the same list. Right under its parent item's text (`- a` with Enter before a nested `- b`) it used to turn that text into a heading; it is written after a blank line now, which Markdown reads as a loose list — the one way to keep the empty item there. And text that stood under the item's first line (`- a`, a blank line, an indented `x`) no longer falls out of the list when Enter after `a` leaves a new empty item above it. The same holds for an item holding only spaces or a tab, which the save writes as an empty one; a no-break space counts as text.

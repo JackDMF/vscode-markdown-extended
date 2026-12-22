@@ -11,6 +11,7 @@ import { Environment, Token } from '../@types/markdown-it';
 import { AttrsCut, attrsCutsIn, attrsGivenTo } from '../plugin/markdownItAttrs';
 import { MDTable, TableAlign as MDTableAlign } from '../services/table/mdTable';
 import { NOTE_NODES, SOURCE_NODES, TableAlign, editorSchema, footnoteSpelling } from './schema';
+import { HAS_AN_EMOJI } from './sourceReason';
 import { parseDocument } from './parse';
 import { inPlaceEnv } from './footnoteEngine';
 import { NOTE_CLOSE_TOKENS, NOTE_OPEN_TOKENS } from './blocks';
@@ -2657,6 +2658,8 @@ export function causeReason(cause: ReadCause): string {
             return `Not applied: the ${cause.noun}'s title can't be saved as shown here. Change it, or use ${editor}.`;
         case 'block':
             return `Not applied: this would become ${cause.noun}, which this editor can't show. Write it via ${editor}.`;
+        case 'moved':
+            return `Not applied: when saved, this text would move to another place in the document — into or out of a list item, a quote or a box. Change it with ${editor}.`;
         case 'unread':
             return `Not applied: the editor couldn't check how this would be saved. Use ${editor}.`;
     }
@@ -3747,6 +3750,20 @@ function currentWriter(): MarkdownSerializer {
 }
 
 /**
+ * A state of the save's own writer (`EditorMarkdownSerializer.serialize`):
+ * `OrderedInlineState`, whose separators — a `joined` block written straight
+ * under the one before it, the marker line of an empty item, the blank line
+ * before a list that could not interrupt a paragraph (#232) — and escapes the
+ * library's state does not write. A part written on it (`itemMarkdown`,
+ * `wrappedMarkdown`) is the very text the save writes for it, so the check
+ * reads what is saved (#242).
+ */
+function writerState(): MarkdownSerializerState {
+    const serializer = currentWriter();
+    return new OrderedInlineState(serializer.nodes, serializer.marks, serializer.options);
+}
+
+/**
  * A part of a top-level block's save that the parser reads on its own as it
  * reads it in the whole (`unitsOf`): its text as the save writes it, the
  * literals the save writes in it, its textblocks, and where it stands.
@@ -3768,6 +3785,13 @@ interface WrittenUnit {
     textblocks: { node: Node; pos: number }[];
     /** How many of them, the first ones, are the cells of the table's header row, which every row is written under; absent for any other part. */
     headerCells?: number;
+    /**
+     * The blocks its text stands for, nested as the parser must read them
+     * back (`shapeDiffers`): a list holding the item alone, a wrapper holding
+     * the block alone, the block itself; absent for a table's row, which is
+     * read by its cells.
+     */
+    model?: Node;
     /** Where it stands from the top-level block's position: `[from, to)`. */
     from: number;
     to: number;
@@ -3845,9 +3869,7 @@ function itemMarkdown(list: Node, item: Node, index: number, indent: string, mar
     if (known !== undefined && known.key === key) {
         return known.text;
     }
-    const serializer = currentWriter();
-    const State = MarkdownSerializerState as unknown as new (nodes: unknown, marks: unknown, options: unknown) => MarkdownSerializerState;
-    const state = new State(serializer.nodes, serializer.marks, serializer.options);
+    const state = writerState();
     const st = internals(state);
     st.inTightList = tight;
     state.wrapBlock(indent, marker, list, () => state.render(item, list, index));
@@ -3895,6 +3917,7 @@ function unitsOf(block: Node): WrittenUnit[] {
                 anchor: item,
                 literals: [...(last ? listLiteral : []), ...writtenLiterals(item, false)],
                 textblocks: inlineTextblocks(item, 1 + offset),
+                model: block.copy(Fragment.from(item)),
                 from: 1 + offset,
                 to: 1 + offset + item.nodeSize,
             });
@@ -3934,6 +3957,7 @@ function unitsOf(block: Node): WrittenUnit[] {
             anchor: block,
             literals: writtenLiterals(block, true),
             textblocks: inlineTextblocks(block, 0),
+            model: block,
             from: 0,
             to: block.nodeSize,
         });
@@ -3961,9 +3985,7 @@ function wrappedMarkdown(wrapper: Node, child: Node, index: number, prefix: stri
     if (known !== undefined && known.key === key) {
         return known.text;
     }
-    const serializer = currentWriter();
-    const State = MarkdownSerializerState as unknown as new (nodes: unknown, marks: unknown, options: unknown) => MarkdownSerializerState;
-    const state = new State(serializer.nodes, serializer.marks, serializer.options);
+    const state = writerState();
     if (prefix === null) {
         state.render(child, wrapper, index);
     } else {
@@ -4014,6 +4036,7 @@ function wrapperUnits(block: Node): WrittenUnit[] | null {
             anchor: child,
             literals: [...(child === host ? [{ literal: suffix as string, token: 'blockquote_open', node: block }] : []), ...writtenLiterals(child, false)],
             textblocks: inlineTextblocks(child, 1 + offset),
+            model: block.copy(Fragment.from(child)),
             from: 1 + offset,
             to: 1 + offset + child.nodeSize,
         });
@@ -4272,7 +4295,8 @@ export interface LiteralLoss {
      * element read as one (`merged`), an element not read back (`lost`), text read as one
      * the page does not show (`made`), other characters (`text`), a link's address or
      * an image's path (`address`) or their title (`title`) read otherwise, or the
-     * textblocks themselves (`block`) — and what that element is called (`inline code`,
+     * textblocks themselves (`block`), or the same textblocks nested otherwise (`moved`,
+     * `shapeDiffers`) — and what that element is called (`inline code`,
      * `bold text`; `link` or `image`; for a block, what is read instead: `a code block`).
      */
     cause?: ReadCause;
@@ -4280,7 +4304,7 @@ export interface LiteralLoss {
 
 /** What differs between the model and the parse of the written text (`LiteralLoss.cause`). */
 export interface ReadCause {
-    kind: 'merged' | 'lost' | 'made' | 'text' | 'address' | 'title' | 'block' | 'unread';
+    kind: 'merged' | 'lost' | 'made' | 'text' | 'address' | 'title' | 'block' | 'moved' | 'unread';
     noun: string;
 }
 
@@ -4448,7 +4472,72 @@ function readsBackAsShown(unit: WrittenUnit): { cause: ReadCause; at: Node } | n
     if ('cause' in block) {
         return block;
     }
-    return pairingsDiffer(block.pairings);
+    return pairingsDiffer(block.pairings) ?? shapeDiffers(unit, doc);
+}
+
+/** A source block's shape the parse reads where the page shows an editable one (`blockShape`). */
+const RAW_SHAPE = 'raw_block';
+
+/**
+ * Where the parse of `unit` (`doc`) holds its textblocks as the page does but
+ * nests its blocks otherwise (`blockShape`), that it does (#242): the block
+ * after an item's blank marker line read after the list (`-\n\n  x`), an
+ * item read as text under the one before (`a\n-`) — the same text, another
+ * place — or reads a source block where the page shows editable ones, a
+ * setext heading (`a\n-`): the part is never one (`unitsOf`). `null` where
+ * the shapes agree, or the parse holds a block the emoji judge made source or
+ * another source block (front matter, an include), which their own checks
+ * name (`noteRefusal`).
+ */
+function shapeDiffers(unit: WrittenUnit, doc: Node): { cause: ReadCause; at: Node } | null {
+    if (unit.model === undefined) {
+        return null;
+    }
+    const shown = blockShape(unit.model);
+    const read: (string | null)[] = [];
+    doc.forEach(child => {
+        read.push(blockShape(child));
+    });
+    if (shown === null || read.includes(null) || shown === read.filter(r => r !== '').join(' ')) {
+        return null;
+    }
+    const cause: ReadCause = read.includes(RAW_SHAPE) ? { kind: 'block', noun: 'another kind of block' } : { kind: 'moved', noun: '' };
+    return { cause, at: unit.textblocks[0]?.node ?? unit.anchor };
+}
+
+/**
+ * The blocks `node` holds, nested as it holds them: a container by its type
+ * and what it holds, a textblock by its kind (`blockKind`), any other block by
+ * its type — not a list's tightness, a marker or an attribute, and no
+ * paragraph the comparison reads nothing in (`holdsWhatIsRead`): an empty one
+ * is no line in Markdown (`''`). A source block the parse makes of a
+ * construct the editor does not edit is `RAW_SHAPE`; `null` for one it makes
+ * of an emoji it cannot place (`HAS_AN_EMOJI`) and any other source block, or
+ * one holding either.
+ */
+function blockShape(node: Node): string | null {
+    if (node.type.name === 'raw_block' && node.attrs.construct !== HAS_AN_EMOJI) {
+        return RAW_SHAPE;
+    }
+    if (SOURCE_NODES.has(node.type.name)) {
+        return null;
+    }
+    if (node.isTextblock) {
+        return holdsWhatIsRead(node) ? blockKind(node) : '';
+    }
+    if (node.isLeaf) {
+        return node.type.name;
+    }
+    const inner: string[] = [];
+    let source = false;
+    node.forEach(child => {
+        const shape = blockShape(child);
+        source ||= shape === null;
+        if (shape !== null && shape !== '') {
+            inner.push(shape);
+        }
+    });
+    return source ? null : `${node.type.name}[${inner.join(' ')}]`;
 }
 
 /**
