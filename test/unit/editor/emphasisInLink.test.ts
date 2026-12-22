@@ -111,6 +111,24 @@ suite('Editor emphasis in a link inside a word (#237)', () => {
         assert.ok(/^Ein un\[.*glaub.*\]\(u\)lich hier\.\n$/.test(written), written);
     });
 
+    test('in a paragraph with a part of a word in a link and a whole linked word, only the part moves inside', () => {
+        const yellow = () => S.marks.em.create({ markup: '*' });
+        const violet = () => S.marks.strong.create({ markup: '**' });
+        const p = paragraph(t('Ein '), t('Wort', yellow(), link()), t(', '), t('Satz', violet(), S.marks.link.create({ href: 'v' })), t(' und un'), t('glaub', yellow(), link()), t('lich.'));
+        assert.strictEqual(roundTrip(p), 'Ein *[Wort](u)*, **[Satz](v)** und un[*glaub*](u)lich.\n');
+    });
+
+    test('an emphasised bare address in the same paragraph stays bare and emphasised', () => {
+        const address = S.marks.link.create({ href: 'http://x.com', markup: 'linkify' });
+        const p = paragraph(t('Siehe '), t('http://x.com', S.marks.em.create({ markup: '*' }), address), t(' und un'), t('glaub', S.marks.em.create({ markup: '*' }), link()), t('lich.'));
+        assert.strictEqual(roundTrip(p), 'Siehe *http://x.com* und un[*glaub*](u)lich.\n');
+    });
+
+    test('a key in an emphasised link inside a word', () => {
+        const p = paragraph(t('Ein un'), t('glaub', S.marks.em.create({ markup: '*' }), link(), S.marks.kbd.create()), t('lich.'));
+        roundTrip(p);
+    });
+
     test('a link that ends after the mark keeps the order of the runs', () => {
         const p = paragraph(t('Ein un'), t('glaub', S.marks.em.create({ markup: '*' }), link()), t('li', link()), t('ch hier.'));
         assert.strictEqual(roundTrip(p), 'Ein un[*glaub*li](u)ch hier.\n');

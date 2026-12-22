@@ -3,7 +3,7 @@ import { MarkdownSerializer, MarkdownSerializerState } from 'prosemirror-markdow
 import { Fragment, Mark, Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import type { Mapping } from 'prosemirror-transform';
-import { INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
+import { ALPHANUMERIC, INLINE_MARKERS, KBD_MARKERS, NOTE_SEPARATOR, NOTE_SYNTAX, plainWikiEmbed, sidebarCanClose, sidebarCanOpen } from '../syntax/markers';
 import { ADDRESS_PRETEST, TypedAddress, addressMarkOf, addressesIn, textAsWritten, wwwIn } from './addresses';
 import { AttrPair, NOTE_SYNTAX_CHARS, fenceHolder, joinAttrs, parseAttrsLiteral, sameAttrs } from './attrs';
 import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
@@ -402,6 +402,14 @@ function markSpan(mark: Mark, parent: Node, index: number): [number, number] {
         to++;
     }
     return [from, to];
+}
+
+/** Whether the run of `mark` around `index` stands against a letter or digit, before it or after it: a link inside a word (#237). */
+function runInWord(mark: Mark, parent: Node, index: number): boolean {
+    const [from, to] = markSpan(mark, parent, index);
+    const before = from > 0 && parent.child(from - 1).isText ? (parent.child(from - 1).text ?? '').slice(-1) : '';
+    const after = to < parent.childCount && parent.child(to).isText ? [...(parent.child(to).text ?? '')][0] ?? '' : '';
+    return ALPHANUMERIC.test(before) || ALPHANUMERIC.test(after);
 }
 
 /**
@@ -937,10 +945,12 @@ const CANNOT_LEAD: Readonly<Record<string, readonly string[]>> = { kbd: ['attr_s
  * stand first in, when that one would open right inside it. Marks that are
  * not mixable keep their places after them.
  *
- * With `linkOutside`, a link opens outside every mark whose run ends with its
- * own (`un[*glaub*](u)lich`, #237): a delimiter between a letter and the
- * link's bracket or parenthesis can neither open nor close, one inside the
- * brackets can. Only where neither other order reads back (`orderFor`).
+ * With `linkOutside`, a link inside a word — its run against a letter or
+ * digit (`runInWord`) — opens outside every mark whose run ends with its own
+ * (`un[*glaub*](u)lich`, #237): a delimiter between a letter and the link's
+ * bracket or parenthesis can neither open nor close, one inside the brackets
+ * can. Every other link keeps its place (`*[Wort](u)*`). Only where neither
+ * other order reads back (`orderFor`).
  */
 function openingOrder(parent: Node, index: number, marks: readonly Mark[], keep: number, len: number,
     getMark: (name: string) => MarkSpec, linkOutside = false): readonly Mark[] {
@@ -953,7 +963,7 @@ function openingOrder(parent: Node, index: number, marks: readonly Mark[], keep:
         mixable++;
     }
     const ordered = opening.slice(0, mixable).map((mark, rank) => ({ mark, rank, end: markSpan(mark, parent, index)[1] }));
-    const tie = (o: { mark: Mark; rank: number }) => (linkOutside && o.mark.type.name === 'link' ? -1 : o.rank);
+    const tie = (o: { mark: Mark; rank: number }) => (linkOutside && o.mark.type.name === 'link' && runInWord(o.mark, parent, index) ? -1 : o.rank);
     ordered.sort((a, b) => b.end - a.end || tie(a) - tie(b));
     // Only the mark opened right inside stands first in a mark's text.
     for (let moved = true; moved;) {
@@ -1246,8 +1256,9 @@ export class OrderedInlineState extends LibraryState {
         let verdict = orderVerdictCache.get(key);
         if (verdict === undefined) {
             // Where only a link's place is in question, the order of the runs is the library's.
-            verdict = !runs ? 'library' : ordered === library || readsBack(ordered, parent) ? 'runs' : 'library';
-            if (outside !== ordered && outside !== library && !readsBack(verdict === 'runs' ? ordered : library, parent) && readsBack(outside, parent)) {
+            const runsRead = runs && ordered !== library && readsBack(ordered, parent);
+            verdict = runs && (ordered === library || runsRead) ? 'runs' : 'library';
+            if (outside !== ordered && outside !== library && !(runsRead || readsBack(verdict === 'runs' ? ordered : library, parent)) && readsBack(outside, parent)) {
                 verdict = 'linkOutside';
             }
             if (orderVerdictCache.size >= UNIT_READ_CACHE_SIZE) {

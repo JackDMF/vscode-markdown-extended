@@ -600,8 +600,8 @@ parser judges each textblock where the two orders write different text: the orde
 runs only where its text reads back as the textblock, else the library's — in
 `~~*==a==*b~~` the `*` between `=` and `b` cannot close, while `*~~==a==~~*~~b~~` reads
 as written — so a textblock is never written worse than the library writes it. Where
-neither reads back, a third order is tried: a link outside every mark whose run ends with
-its own (#237). A part of a word under a link and a mark is written `un[*glaub*](u)lich`,
+neither reads back, a third order is tried: a link inside a word (its run against a letter
+or digit) outside every mark whose run ends with its own (#237); other links keep their place. A part of a word under a link and a mark is written `un[*glaub*](u)lich`,
 which the parser reads, where both others put a delimiter between a letter and the link's
 bracket (`un*[glaub](u)*lich`), which can neither open nor close there. It is taken only
 where its text reads back (`orderFor`), so nothing written before changes. A
