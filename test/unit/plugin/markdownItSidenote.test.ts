@@ -598,6 +598,16 @@ suite('Long notes (#246): a note is as long as its paragraph allows', () => {
             assert.ok(!html.includes('{.x}') && html.includes(' und a|b, <span'), html.slice(-160));
         });
 
+        test(`${marker}: a long note ending in a quotation mark ends there before formatting or a note of the other kind`, () => {
+            const [other, otherKind] = marker === '++' ? KINDS[1] : KINDS[0];
+            const note = `${prose(1200)} „Zitat“`;
+            const long = `${marker}A|${note}${marker}`;
+            for (const text of [`*${long}* So`, `**${long}** So`, `==${long}== So`, long, `${long}^19^ So `]) {
+                assert.deepStrictEqual(notes(`x ${text}${text === long ? '' : ' '}${other}w|n${other} ende`),
+                    [{ kind, ref: 'A', note }, { kind: otherKind, ref: 'w', note: 'n' }], text.replace(note, '…'));
+            }
+        });
+
         test(`${marker}: a marker before a space opens no long note, though a | follows`, () => {
             const far = prose(1500);
             for (const text of [`In C${marker} (siehe a | b) ${far} Auch C${marker} hier`, `C${marker} kennt \`a|b\`. ${far} Und C${marker}`,

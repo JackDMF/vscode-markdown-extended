@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A long sidenote or marginal note (`++word|note++`, `!!word|note!!`) is a note in the preview, the Visual Editor and every export; one of about 1000 characters or more used to stay raw text, markers and all. It may go on to the end of its paragraph, as long as the word starts right after the opening marker and its `|` comes within the first 1000 characters, so "C++ (a | b) … C++" across a long paragraph stays text. A long note left unclosed leaves the note after it alone, unless that one is glued to a word (`word++next|note++`). The Visual Editor no longer refuses typing that takes such a note past 1000 characters. (#246)
+- A long sidenote or marginal note (`++word|note++`, `!!word|note!!`) is a note in the preview, the Visual Editor and every export; one of about 1000 characters or more used to stay raw text, markers and all. It may go on to the end of its paragraph, as long as the word starts right after the opening marker and its `|` comes within the first 1000 characters, so "C++ (a | b) … C++" across a long paragraph stays text. A long note left unclosed leaves the note after it alone, unless that one is glued to the text before it (`word++next|note++`). The Visual Editor no longer refuses typing that takes such a note past 1000 characters. (#246)
 
 ## v4.18.2 — Clicks, Nested Lists and Linked Words
 

@@ -924,14 +924,17 @@ const BEFORE_NOTE = /[\s\p{Ps}\p{Pi}\p{Pf}"']/u;
  * (`‚Zitat‘++“`) is the end of two quotations (`QUOTATION_MARK`).
  */
 const AFTER_NOTE = /[\s.,;:!?)\]}…–—{]/u;
+/** A note's marker, of either kind. */
+const NOTE_MARKER = /\+\+|!!/;
 const QUOTATION_MARK = /[\p{Pi}\p{Pf}"']/u;
 
 /**
  * Whether the marker at `pos` reads as the start of a note rather than as the
  * end of one: white space, a bracket or a quotation mark before it, nothing
  * that follows an end after it (`AFTER_NOTE`), and a reference with its
- * separator before the next marker. A next note glued to a word (`Wort++b|n++`)
- * reads as an end: nothing tells the two apart.
+ * separator before the next marker of either kind (`„Zitat“!!* So ++w|n++` is
+ * an end). A next note glued to a word (`Wort++b|n++`) reads as an end:
+ * nothing tells the two apart.
  */
 function opensNote(src: string, pos: number, max: number, marker: string): boolean {
     const from = pos + marker.length;
@@ -941,7 +944,7 @@ function opensNote(src: string, pos: number, max: number, marker: string): boole
         return false;
     }
     const ahead = src.slice(from, Math.min(max, from + REFERENCE_REACH));
-    const next = ahead.indexOf(marker);
+    const next = ahead.search(NOTE_MARKER);
     return validateNoteContent(next === -1 ? ahead : ahead.slice(0, next)) !== null;
 }
 

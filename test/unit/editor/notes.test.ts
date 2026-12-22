@@ -1551,14 +1551,16 @@ suite('Editor notes: a long note (#246)', () => {
         });
 
         test(`${marker}: a quotation typed at the end of a long note keeps the note and the one after it`, () => {
-            const before = `Alpha ${marker}beta|${LONG} Schluss${marker}, dann ${marker}zwei|kurz${marker} delta.\n`;
+            // The next note is of the other kind: with one of this kind the marker before its `|` tells the end by itself.
+            const other = marker === '++' ? '!!' : '++';
+            const before = `Alpha ${marker}beta|${LONG} Schluss${marker}, dann ${other}zwei|kurz${other} delta.\n`;
             const state = type(select(stateOf(before), 'Schluss'), '„Zitat“');
             const written = text(state);
             assert.strictEqual(written, before.replace('Schluss', '„Zitat“'));
             assert.ok(stateOf(written).doc.eq(stateOf(before.replace('Schluss', '„Zitat“')).doc));
             let count = 0;
             stateOf(written).doc.descendants(node => {
-                count += node.type.name === name ? 1 : 0;
+                count += node.type.name === 'sidenote' || node.type.name === 'marginal_note' ? 1 : 0;
             });
             assert.strictEqual(count, 2);
         });
