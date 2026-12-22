@@ -14,6 +14,9 @@
  * - a source block, injected content and an inline atom show their rendering;
  * - an image is drawn where the page has its address already, else as
  *   `[image: alt]`;
+ * - a line break among removed words is drawn as `↵` (`mep-chg-br`), where the
+ *   page's `<br>` would leave a bracket with nothing in it or break its line
+ *   (a removed block keeps its breaks);
  * - a link is no link (nothing to follow in what is gone), and no element
  *   keeps an `id`: an anchor would be found twice.
  */
@@ -28,6 +31,9 @@ export type ImageAddress = (src: string) => string | undefined;
 export const REMOVED_WORDS_CLASS = 'mep-chg-del';
 /** A removed block's class, with the chip `removed` (`editor.css`). */
 export const REMOVED_BLOCK_CLASS = 'mep-chg-removed';
+/** A removed line break: the sign `↵`, muted as the words around it. */
+export const REMOVED_BREAK_CLASS = 'mep-chg-br';
+
 /** A note inside removed text: inline, muted, `reference (note text)`. */
 export const REMOVED_NOTE_CLASS = 'mep-chg-note';
 
@@ -121,6 +127,12 @@ export function removedInline(base: Node, from: number, to: number, image: Image
     } else {
         span.textContent = base.textBetween(from, to, ' ', leaf => `[${leaf.type.name}]`);
     }
+    span.querySelectorAll('br').forEach(br => {
+        const sign = document.createElement('span');
+        sign.className = REMOVED_BREAK_CLASS;
+        sign.textContent = '\u21B5';
+        br.replaceWith(sign);
+    });
     return withoutIds(span);
 }
 

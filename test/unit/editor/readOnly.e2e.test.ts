@@ -577,6 +577,44 @@ suite('Editor read-only: the page (e2e)', () => {
         assert.strictEqual(await edits(), 0, 'nothing written');
     });
 
+    /** A document with a date, its panel open, then `typeIn` typed, and the page turning read-only: the clipboard and the hint after. */
+    const typedThenReadOnly = async (hook: Mocha.Context, typeIn: () => Promise<void>, expected: string[]) => {
+        const withDate = WITH_PROPERTIES.replace('draft: true', 'draft: true\ndate: 2026-12-01');
+        await open(hook);
+        await show(withDate, null, 'Old version');
+        await page.click('.mep-properties .mep-props-toggle');
+        await page.waitForSelector('.mep-prop-row', { visible: true });
+        await typeIn();
+        await show(withDate, GIT, 'Old version');
+        await delay(400);
+        const copied = (await (editor as EditorPage).posted()).filter(m => m.type === 'copyText').map(m => (m as { text: string }).text);
+        assert.deepStrictEqual(copied, expected, 'the typing on the clipboard');
+        assert.strictEqual((await hint()).text, 'Not applied — the file became read-only. Your text is on the clipboard.', 'the hint stays: the old field\'s blur says nothing over it');
+        assert.strictEqual(await edits(), 0, 'nothing written');
+    };
+
+    test('a date half typed when the page turns read-only: its typing on the clipboard, and the hint says so, not the date format (R1)', async function () {
+        this.timeout(30000);
+        await typedThenReadOnly(this, async () => {
+            const date = '.mep-prop-row[data-key="date"] input.mep-prop-input';
+            await page.click(date);
+            await page.keyboard.press('End');
+            for (let i = 0; i < 4; i++) {
+                await page.keyboard.press('Backspace');
+            }
+            assert.strictEqual(await page.$eval(date, i => (i as HTMLInputElement).value), '2026-1');
+        }, ['date: 2026-1']);
+    });
+
+    test('a tag being added when the page turns read-only: its typing on the clipboard, and the hint says so (R1)', async function () {
+        this.timeout(30000);
+        await typedThenReadOnly(this, async () => {
+            await page.click('.mep-prop-row[data-key="tags"] .mep-prop-chip-add');
+            await page.waitForSelector('.mep-prop-chip-input', { visible: true });
+            await page.keyboard.type('three');
+        }, ['tags: three']);
+    });
+
     test('a properties field typed in and deleted back, and an empty new property, when the page turns read-only: nothing lost, the clipboard and the hint left alone', async function () {
         this.timeout(30000);
         await open(this);

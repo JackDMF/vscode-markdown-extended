@@ -2577,6 +2577,9 @@ td.mep-lens-target[data-lens-kind="set"]:is(:hover, :focus-visible) {
 .ProseMirror .mep-chg-del::before { border-right: 0; padding: 0 3px 0 0; margin-right: 1px; }
 .ProseMirror .mep-chg-del::after { border-left: 0; padding: 0 0 0 3px; margin-left: 1px; }
 
+/* A removed line break: the sign ↵ in the bracket, the colour of the words, a little room each side. */
+.ProseMirror .mep-chg-del .mep-chg-br { margin: 0 0.15em; }
+
 /* A note inside removed text: inline, muted, "reference (note text)" — never in the margin (Daniel, 2026-12-10). */
 .ProseMirror .mep-chg-note,
 .ProseMirror .mep-chg-note * {

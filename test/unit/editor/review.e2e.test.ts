@@ -7,6 +7,8 @@ import type { WebviewMessage } from '../../../src/editor/protocol';
 import { readOnlyLock } from '../../../src/editor/readOnly';
 import type { ReadOnly } from '../../../src/editor/readOnly';
 import { REVIEW_REFUSAL, REVIEW_UNREADABLE } from '../../../src/editor/review';
+import { contrastOf } from './refusals.e2e.test';
+import { DARK_MODERN, LIGHT_MODERN, applyTheme } from './themes';
 import { EditorPage, EXTENSION_ID, MOD, PM_MULTI_CLICK_MS, closeEditorPage, clickText, delay, editCommand, hoverTip, openEditorPage, pointAt, settle, shot } from './pageHarness';
 
 /** The earlier version: a paragraph, a lock, a paragraph to be removed, a note, a source block, a last line. */
@@ -406,6 +408,66 @@ suite('Editor review: the page (e2e)', () => {
             return `${room(before)} [${del.textContent}] ${room(after)}`;
         }));
         assert.deepStrictEqual(gaps, ['space [on the left side] none', 'space [in rows] space', 'space [plain] space', 'edge [Now] space']);
+    });
+
+    test('a removed line break is drawn as ↵ in its bracket, not as an empty one; the sign is muted like the words, 4.5:1 in Dark and Light (R2)', async function () {
+        this.timeout(30000);
+        await open(this);
+        const doc = (...paragraphs: string[]) => ['# Breaks', ...paragraphs, ''].join('\n\n');
+        await show(doc('First line second line.', 'Alpha beta gamma.'), undefined, 'Breaks');
+        await review(doc('First line\\\nsecond line.', 'Alpha\\\nbeta then\\\ngamma.'));
+        const drawn = await page.evaluate(() => Array.from(document.querySelectorAll('.ProseMirror .mep-chg-del')).map(del => ({
+            text: del.textContent,
+            brs: del.querySelectorAll('br').length,
+            signs: del.querySelectorAll('.mep-chg-br').length,
+            ariaHidden: del.getAttribute('aria-hidden'),
+            tip: (del as HTMLElement).dataset.chgTitle,
+            lines: del.getClientRects().length,
+        })));
+        assert.ok(drawn.length >= 2, JSON.stringify(drawn));
+        assert.ok(drawn.every(d => d.brs === 0 && d.signs >= 1 && d.ariaHidden === 'true' && d.tip !== undefined && d.lines === 1), JSON.stringify(drawn));
+        assert.strictEqual(drawn[0].text, '\u21B5', 'a break alone: the sign in the bracket');
+        assert.ok(drawn.some(d => (d.text ?? '').includes('then')), 'a break among words stays one bracket on one line');
+        assert.strictEqual((await page.evaluate(() => document.querySelector('.ProseMirror')?.textContent ?? '')).includes('\u21B5'), true);
+        for (const theme of [DARK_MODERN, LIGHT_MODERN]) {
+            await applyTheme(page, theme);
+            await delay(100);
+            const m = await page.evaluate(() => {
+                const sign = document.querySelector('.ProseMirror .mep-chg-br') as HTMLElement;
+                const rgb = (c: string): number[] => {
+                    const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c);
+                    if (m) {
+                        return m.slice(1).filter(x => x !== undefined).map(Number);
+                    }
+                    const q = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(c);
+                    return q ? [Number(q[1]) * 255, Number(q[2]) * 255, Number(q[3]) * 255, ...(q[4] === undefined ? [] : [Number(q[4])])] : [];
+                };
+                let back = [255, 255, 255];
+                const layers: number[][] = [];
+                for (let e: Element | null = sign; e; e = e.parentElement) {
+                    const l = rgb(getComputedStyle(e).backgroundColor);
+                    if (l.length > 0 && (l[3] ?? 1) > 0) {
+                        layers.push(l);
+                    }
+                    if (l.length > 0 && (l[3] ?? 1) >= 1) {
+                        break;
+                    }
+                }
+                for (const [r, g, b, a = 1] of layers.reverse()) {
+                    back = [r * a + back[0] * (1 - a), g * a + back[1] * (1 - a), b * a + back[2] * (1 - a)];
+                }
+                const [r, g, b, a = 1] = rgb(getComputedStyle(sign).color);
+                const text = [r * a + back[0] * (1 - a), g * a + back[1] * (1 - a), b * a + back[2] * (1 - a)];
+                const css = (c: number[]) => `rgb(${c.map(x => Math.round(x)).join(', ')})`;
+                const words = getComputedStyle(sign.parentElement as Element).color;
+                return { text: css(text), back: css(back), same: getComputedStyle(sign).color === words };
+            });
+            const ratio = contrastOf(m.text, m.back);
+            console.log(`R2 contrast ${theme.name}: ${ratio.toFixed(2)}:1 (${m.text} on ${m.back})`);
+            assert.ok(m.same, 'the sign has the words\' colour');
+            assert.ok(ratio >= 4.5, `${theme.name}: ${ratio.toFixed(2)}:1`);
+            await shot(page, `review-break-${theme.name.toLowerCase().replace(/\s+/g, '-')}.png`);
+        }
     });
 
     test('↑ ↓ and the host\'s reviewStep step round, the caret where it was, each step said; focus stays on ↓; Alt+F5 is left to VS Code', async function () {
