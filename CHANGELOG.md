@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- A click that brings the focus back into the Visual Editor — from find's line, an open Row ▾ or other bar menu, or after switching back to the editor — is no longer lost on a busy machine, the caret jumping back to where it was before. Coming back with Tab still leaves the caret where it was.
+
 ## v4.18.1 — Empty List Items Keep Their Place
 
 - An empty list item made with Enter in the Visual Editor and saved empty now reads back as the same list. Right under its parent item's text (`- a` with Enter before a nested `- b`) it used to turn that text into a heading; it is written after a blank line now, which Markdown reads as a loose list — the one way to keep the empty item there. And text that stood under the item's first line (`- a`, a blank line, an indented `x`) no longer falls out of the list when Enter after `a` leaves a new empty item above it. The same holds for an item holding only spaces or a tab, which the save writes as an empty one; a no-break space counts as text.

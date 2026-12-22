@@ -6,6 +6,7 @@ import { inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } 
 import { keymap } from 'prosemirror-keymap';
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
 import { Command, Plugin } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 import { DEFAULT_FENCE } from '../fences';
 import { fidelityPlugin } from '../fidelity';
 import { REDO_BINDINGS, UNDO_BINDING } from '../keys';
@@ -160,13 +161,66 @@ function historyInput(commands: HistoryCommands): Plugin {
     });
 }
 
+/**
+ * How long ProseMirror waits after a `focus` before it writes the selection of
+ * its state into the DOM (`prosemirror-view`'s focus handler).
+ */
+const PM_FOCUS_MS = 20;
+
+/** The click ProseMirror has not read yet, read once the press's default action has put the caret. */
+function readAfterPress(view: EditorView): void {
+    setTimeout(() => {
+        if (!view.isDestroyed) {
+            readUnreadClick(view);
+        }
+    }, 0);
+}
+
+/**
+ * The selection the DOM shows, read before ProseMirror writes its own over it:
+ * before a key, and after a press that comes with a focus into the text (#238).
+ *
+ * A focus sets ProseMirror's timer (`PM_FOCUS_MS`) that writes the selection of
+ * its state into the DOM where the two differ. Where a press came with that
+ * focus and the browser's `selectionchange` for it comes after the timer (a
+ * busy machine), that is the caret from before the click, and the click is
+ * gone: from find's line, a menu of a bar, a page without the focus. So the
+ * click is read on a timer that runs before it and after the press's default
+ * action — whether the focus came in the press's own `mousedown` task, or just
+ * before it, the window coming back.
+ *
+ * Only with a press. The focus Tab or the page itself brings finds a DOM
+ * selection the browser made up — the text's start — which ProseMirror's timer
+ * rightly writes over.
+ */
 export function domSelectionFirst(): Plugin {
+    // The views a press is on its way into: from its `mousedown` to the end of that task.
+    const pressed = new WeakSet<EditorView>();
+    // The views whose focus ProseMirror's timer has not followed yet.
+    const focusing = new WeakSet<EditorView>();
     return new Plugin({
         props: {
             handleDOMEvents: {
                 keydown(view, event) {
                     if (event.target === view.dom && !event.isComposing && event.keyCode !== 229 && view.hasFocus()) {
                         readUnreadClick(view);
+                    }
+                    return false;
+                },
+                mousedown(view) {
+                    pressed.add(view);
+                    setTimeout(() => pressed.delete(view), 0);
+                    if (focusing.has(view)) {
+                        readAfterPress(view);
+                    }
+                    return false;
+                },
+                focus(view) {
+                    // Set before ProseMirror's own timer, of the same length: it ends first.
+                    focusing.add(view);
+                    setTimeout(() => focusing.delete(view), PM_FOCUS_MS);
+                    if (pressed.has(view)) {
+                        readAfterPress(view);
                     }
                     return false;
                 },

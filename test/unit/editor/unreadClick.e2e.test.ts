@@ -236,4 +236,109 @@ suite('Editor click not read yet (e2e)', () => {
             await assertClickHeld('After the table.');
         });
     }
+
+    /**
+     * A click that brings the focus back into the text (#238): ProseMirror's
+     * focus handler sets a 20 ms timer that writes the caret of its state into
+     * the DOM where the two differ — the caret from before the click, where the
+     * browser's `selectionchange` for the click has not come yet. The event is
+     * held back here past that timer: 60 ms, then let through.
+     */
+    suite('#238 the click that brings the focus', () => {
+        /** The text has the focus, ProseMirror's own focus timer run out. */
+        const textFocused = () => page.evaluate(() => document.activeElement?.classList.contains('ProseMirror') === true);
+
+        /** A click that brings the focus, held back past ProseMirror's focus timer: it holds. */
+        const focusingClickHolds = async (needle: string) => {
+            assert.strictEqual(await textFocused(), false, 'the text has not the focus before the click');
+            await clickUnread(needle);
+            await delay(60);
+            assert.strictEqual(await textFocused(), true, 'the click brought the focus');
+            await assertClickHeld(needle);
+        };
+
+        test('from find\'s line', async function () {
+            this.timeout(60000);
+            await open(this);
+            await clickText(page, 'Intro', 1);
+            await page.keyboard.down(MOD);
+            await page.keyboard.press('f');
+            await page.keyboard.up(MOD);
+            await page.waitForSelector('.mep-find-input', { visible: true, timeout: 2000 });
+            await page.keyboard.type('Kind');
+            await delay(100);
+            await focusingClickHolds('After the table.');
+        });
+
+        test('from an open Row ▾ menu', async function () {
+            this.timeout(60000);
+            // The menu stands below the table, over the line after it: the click goes further down.
+            await open(this, `${DOC}\nOne.\n\nTwo.\n\nThree.\n\nLast line.\n`);
+            await clickText(page, 'first', 1);
+            const row = await page.waitForSelector(`${BAR} [data-verb="row"]`, { visible: true, timeout: 3000 });
+            await page.waitForFunction(() => document.querySelector('.mep-layer[data-inert]') === null, { timeout: 2000 });
+            await row?.click();
+            await page.waitForSelector(`${BAR} [data-entry="insert-row-below"]`, { visible: true, timeout: 2000 });
+            await delay(100);
+            await focusingClickHolds('Last line.');
+        });
+
+        test('into a page without the focus, after a document arrived', async function () {
+            this.timeout(60000);
+            await open(this);
+            await clickText(page, 'Intro', 1);
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            await (editor as EditorPage).send(await documentOf(DOC));
+            await delay(100);
+            await focusingClickHolds('After the table.');
+        });
+
+        test('just after a focus of its own, as the window comes back', async function () {
+            this.timeout(60000);
+            await open(this);
+            await clickText(page, 'Intro', 1);
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            await delay(100);
+            const p = await pointAt(page, 'After the table.', 2);
+            // The focus first, the press inside ProseMirror's timer: the timer held until the press is in.
+            await holdTimers(20);
+            await hold();
+            await page.evaluate(() => (document.querySelector('.ProseMirror') as HTMLElement).focus());
+            await page.mouse.click(p.x, p.y);
+            await delay(60);
+            await runTimers();
+            await assertClickHeld('After the table.');
+        });
+
+        test('the focus brought by Tab leaves the caret where it was', async function () {
+            this.timeout(60000);
+            await open(this);
+            await clickText(page, 'After the table.', 3);
+            // A text field right before the text: Tab from it goes to the text.
+            await page.evaluate(() => {
+                const root = document.querySelector('.ProseMirror') as HTMLElement;
+                const input = document.createElement('input');
+                input.id = 'before-text';
+                (root.parentElement as HTMLElement).insertBefore(input, root);
+                input.focus();
+            });
+            await page.keyboard.type('ab');
+            await delay(100);
+            assert.strictEqual(await textFocused(), false);
+            await hold();
+            await page.keyboard.press('Tab');
+            await delay(60);
+            assert.strictEqual(await textFocused(), true, 'Tab brought the focus');
+            assert.strictEqual(await caretIn(), 'After the table.', 'the caret is where it was');
+            await page.evaluate(() => {
+                const held = (window as unknown as { held: Held }).held;
+                window.removeEventListener('selectionchange', held.hold as (e: Event) => void, true);
+                document.dispatchEvent(new Event('selectionchange'));
+            });
+            await delay(50);
+            assert.strictEqual(await caretIn(), 'After the table.', 'and stays there');
+            await page.keyboard.type('X');
+            assert.strictEqual(await caretIn(), 'AftXer the table.', 'typing goes on there');
+        });
+    });
 });

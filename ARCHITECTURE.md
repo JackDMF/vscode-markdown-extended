@@ -1818,7 +1818,12 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   only in a later `selectionchange`. A dispatch between the two that redraws anything, a
   decoration included, writes the old caret back and the click is lost (#236). So whatever
   the page draws unasked — from a timer, a frame, or a message of the host — calls
-  `readUnreadClick` first and makes its transaction after it; so does a key.
+  `readUnreadClick` first and makes its transaction after it; so does a key. A press that comes
+  with a focus into the text (from find's line, a bar's menu, a page without the focus; the focus
+  in the press's task or just before it, the window coming back) is read on a timer that runs
+  before ProseMirror's own 20 ms focus timer would write the old caret back (#238,
+  `domSelectionFirst`); a focus by Tab, with no press, is left to ProseMirror: the DOM's caret is
+  then at the text's start.
 - **`webview/markSpace.ts`** — text *typed* right beside a `_x_` or `__x__` run gets a space
   (`n _x_`), where the filter's own check (`noteRefusal`) refuses the edit without one and
   lets it through with one (#226). It goes in with the
