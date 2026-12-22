@@ -1876,10 +1876,18 @@ and the view scrolls only when that place is off screen. No flash (that comes wi
   where it does not, the separator is the first of one blank line, two blank lines, or —
   for a list after a list of its type — the follower with the other bullet or delimiter
   that the parser reads as two blocks. Two lists of one marker are one list at any number
-  of blank lines, and two pipe tables one blank line apart are one table. A seam the file
+  of blank lines, and two pipe tables one blank line apart are one table. Where none holds,
+  the same rungs are tried with the follower outdented (`outdented`, #244): a list is written
+  with narrow markers (`*   a` as `* a`), so one to three spaces before the block after it,
+  which said nothing in the file, would reach the item's text. Every line loses them, else
+  the first line alone, each only where the parser reads the same block from it. Keeping the
+  list's wide markers instead would change what every edited list is written as. A seam the file
   holds is never read, no attribute changes by the answer, and `positions.ts` and
-  `lineAt` read the same layout. Known limit: where no rung holds (an indented code block
-  under a list), the seam is written as before and the file reads the two as one.
+  `lineAt` read the same layout. Where nothing holds — indented code, whose indentation says
+  what it is, under a list — the layout says so (`unheld`) and the edit filter refuses the
+  edit that makes the seam (`swallowedBlock`, which also reads a list and the code after it
+  in a quote, an admonition or a container). Known limit: a seam left by a block emptied, not
+  deleted, is let through, since the next letter typed there parts the two again.
 - **`host/session.ts`** — writes only the differing span, and never against a
   document the page did not see.
 

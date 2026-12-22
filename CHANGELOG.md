@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+- Editing a list written with wide markers (`*   Text`) in the Visual Editor no longer pulls the block after it into the last list item. The list is saved as `* Text`, and a quote, paragraph, heading, code fence, list or other block after it that the file indents by two or three spaces (`  > …`) used to reach the item's text that way. It is now saved without that indentation, which means nothing there, and only where it would end up in the item; every other block stays as written.
+- Where that indentation does mean something — a code block indented by four spaces after such a list — the edit is refused with the hint that the text would move to another place, instead of being saved as part of the list item. The same goes for deleting the only block between a list and indented code.
+
 ## v4.18.2 — Clicks, Nested Lists and Linked Words
 
 - A front matter closed by an indented line (`---` or `...` after up to three spaces, `...` after a tab) is now read the way the preview reads it. The properties panel used to take that line for YAML — showing `Page ---` as a title and the fence in the source box — and could write over it with a change to the line above. A closing line with four spaces or a tab before the dashes still does not close it, and one with fewer dashes than the opening line no longer does, as in the preview.

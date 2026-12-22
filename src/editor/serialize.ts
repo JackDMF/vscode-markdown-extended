@@ -10,7 +10,7 @@ import { DEFAULT_FENCE, fenceOf, savedFence, savedOpeningLine } from './fences';
 import { Environment, Token } from '../@types/markdown-it';
 import { AttrsCut, attrsCutsIn, attrsGivenTo } from '../plugin/markdownItAttrs';
 import { MDTable, TableAlign as MDTableAlign } from '../services/table/mdTable';
-import { NOTE_NODES, SOURCE_NODES, TableAlign, editorSchema, footnoteSpelling } from './schema';
+import { NOTE_NODES, SOURCE_NODES, TableAlign, WRAPPER_NODES, editorSchema, footnoteSpelling } from './schema';
 import { HAS_AN_EMOJI } from './sourceReason';
 import { parseDocument } from './parse';
 import { inPlaceEnv } from './footnoteEngine';
@@ -3079,7 +3079,7 @@ function blockSerializer(options: SerializeOptions): MarkdownSerializer {
         },
         code_block(state, node) {
             const content = node.textContent;
-            if (String(node.attrs.markup ?? DEFAULT_FENCE) === '' && content.trim() !== '') {
+            if (isIndentedCode(node)) {
                 // Indented, as written.
                 state.text(content.split('\n').map(l => (l === '' ? '' : '    ' + l)).join('\n'), false);
                 state.closeBlock(node);
@@ -3854,8 +3854,7 @@ const LITERAL_TOKENS: Readonly<Record<string, string>> = {
 function writtenLiterals(node: Node, top: boolean, out: WrittenUnit['literals'] = []): WrittenUnit['literals'] {
     const name = node.type.name;
     const suffix = node.attrs.attrsSuffix as string | null | undefined;
-    const indented = name === 'code_block' && String(node.attrs.markup ?? '```') === '' && node.textContent.trim() !== '';
-    if (suffix && (top || name === 'heading') && !(name === 'blockquote' && !quoteTakesLiteral(node)) && !indented) {
+    if (suffix && (top || name === 'heading') && !(name === 'blockquote' && !quoteTakesLiteral(node)) && !isIndentedCode(node)) {
         out.push({ literal: suffix, token: LITERAL_TOKENS[name] ?? `${name}_open`, node });
     }
     const literal = name === 'list_item' ? node.attrs.literal as string | null : null;
@@ -4313,6 +4312,47 @@ function remarkedList(leader: string, follower: string, next: () => string | nul
         }
     }
     return out;
+}
+
+/** What `text` reads as, with a paragraph's raw content (its lines' indentation, which the inline rules drop) and an HTML block's first indentation left out. */
+function readingWithoutIndent(text: string): string {
+    const one = (token: Token): unknown[] => [
+        token.type, token.tag, token.nesting, token.markup, token.info, token.attrs,
+        token.type === 'inline' ? null : token.type === 'html_block' ? token.content.replace(/^[ \t]+/, '') : token.content,
+        (token.children ?? []).map(one),
+    ];
+    return JSON.stringify(attrsEngineFor(currentInlineDefinition()).parse(text, readBackEnv()).map(one));
+}
+
+/**
+ * `follower` without the one to three spaces its first line is indented by,
+ * which say nothing at top level but, under a list written narrower than the
+ * file had it (`*   a` as `* a`), would reach the item's text and put the block
+ * into the item (#244): every line outdented by as much, so the block keeps
+ * its shape, else the first line alone — each only where the parser reads the
+ * same block from it (a code span or a formula over several lines holds its
+ * lines' indentation). None for a block indented by four or more, or a tab: that
+ * is code, and the indentation is what says so.
+ */
+function outdented(follower: string): string[] {
+    const indent = (/^ {1,3}(?![ \t])/.exec(follower)?.[0] ?? '').length;
+    if (indent === 0) {
+        return [];
+    }
+    const lines = follower.split('\n').map(line => {
+        const lead = (/^[ \t]*/.exec(line) as RegExpExecArray)[0];
+        if (!lead.slice(0, indent).includes('\t')) {
+            return line.slice(Math.min(indent, lead.length));
+        }
+        // A tab among the columns taken away: the line's indentation is written in spaces, since a tab after them would stop elsewhere.
+        let columns = 0;
+        for (const ch of lead) {
+            columns += ch === '\t' ? 4 - columns % 4 : 1;
+        }
+        return ' '.repeat(columns - indent) + line.slice(lead.length);
+    });
+    const reading = readingWithoutIndent(follower);
+    return [...new Set([lines.join('\n'), follower.slice(indent)])].filter(text => readingWithoutIndent(text) === reading);
 }
 
 /**
@@ -5472,6 +5512,12 @@ export interface BlockSpan {
 export interface SerializedLayout {
     text: string;
     blocks: BlockSpan[];
+    /**
+     * The seams no rung mends (`mended`), as the two nodes that meet there: the file would
+     * read the second into the first (indented code under a list). One an emptied block
+     * leaves is not among them: it is empty only until something is typed.
+     */
+    unheld: { leader: Node; follower: Node }[];
 }
 
 /**
@@ -5491,9 +5537,10 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
     const { doc, eol, tail } = parsed;
     const serializer = blockSerializer(options);
     const blocks: BlockSpan[] = [];
+    const unheld: SerializedLayout['unheld'] = [];
     let out = '';
     // The last node that wrote a body: the leader of the next seam. A node that writes nothing makes no seam of its own.
-    // `remarked`: its text is not the one it was read or would be written as, so the seam after it is new too.
+    // `remarked`: its text is not the one it was read or would be written as (another marker, outdented), so the seam after it is new too.
     let prev: { node: Node; body: string; remarked: boolean } | null = null;
     const endsLine = (text: string) => text.endsWith('\n') || text.endsWith('\r');
     const lines = (text: string) => (text.match(/\n/g) ?? []).length;
@@ -5528,9 +5575,9 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
      * it does: one blank line, two, then (a list after a list of its kind) the
      * follower's own text with its items' marker changed (`remarkedList`). A
      * rung never narrows the separator. `next` is the text of the block after
-     * the follower, whose list a new marker should not join.
+     * the follower, whose list a new marker should not join. `null` where none holds.
      */
-    const mended = (leader: string, lead: string, sep: string, body: string, next: () => string | null): { sep: string; body: string } => {
+    const rung = (leader: string, lead: string, sep: string, body: string, next: () => string | null): { sep: string; body: string } | null => {
         const blank = lead + eol;
         for (const wider of [blank, blank + eol]) {
             if (lines(wider) > lines(sep) && seamHolds(leader, wider, body)) {
@@ -5543,8 +5590,25 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
                 return { sep: otherSep, body: remarked };
             }
         }
-        // Nothing on the ladder holds (an indented code block under a list): written as it would have been. Reporting it is a follow-up.
-        return { sep, body };
+        return null;
+    };
+    /**
+     * `rung` with the follower as it is, and only where none holds with it
+     * outdented (`outdented`): the seam as it was first, then the rungs again.
+     * `null` where nothing holds (an indented code block under a list).
+     */
+    const mended = (leader: string, lead: string, sep: string, body: string, next: () => string | null): { sep: string; body: string } | null => {
+        const asIs = rung(leader, lead, sep, body, next);
+        if (asIs !== null) {
+            return asIs;
+        }
+        for (const text of outdented(body)) {
+            const held = seamHolds(leader, sep, text) ? { sep, body: text } : rung(leader, lead, sep, text, next);
+            if (held !== null) {
+                return held;
+            }
+        }
+        return null;
     };
     /** The body of the first node after `index` that writes one, or `null`. */
     const bodyAfter = (index: number): string | null => {
@@ -5575,9 +5639,14 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
             // A seam this write makes new is read back; one the file holds (both from their slices, the gap kept, nothing between) is not.
             const isNew = gap === null || gap === undefined || skipped || prev.remarked || byRule(prev.node) || byRule(node);
             if (isNew && !seamHolds(prev.body, sep, body)) {
-                const written = body;
-                ({ sep, body } = mended(prev.body, lead, sep, body, () => bodyAfter(index)));
-                remarked = body !== written;
+                const held = mended(prev.body, lead, sep, body, () => bodyAfter(index));
+                if (held !== null) {
+                    remarked = body !== held.body;
+                    ({ sep, body } = held);
+                } else if (!skipped) {
+                    // Written as it would have been; the edit filter refuses the edit that makes it (`swallowedBlock`).
+                    unheld.push({ leader: prev.node, follower: node });
+                }
             }
         } else {
             sep = (node.attrs.gap as string | null | undefined) ?? '';
@@ -5595,7 +5664,7 @@ function layoutOf(parsed: { doc: Node; eol: '\n' | '\r\n'; tail: string }, optio
     if (tail !== '' && out !== '' && !endsLine(out)) {
         out += eol;
     }
-    return { text: out + tail, blocks };
+    return { text: out + tail, blocks, unheld };
 }
 
 /**
@@ -5843,4 +5912,66 @@ export function frontMatterTakeover(doc: Node, before?: Node): string | null {
         }
     }
     return verdictStart(doc)?.frontMatter === true ? causeReason({ kind: 'block', noun: 'front matter' }) : null;
+}
+
+/** The blocks that take what follows them, indented far enough, into themselves: a list, a box, a footnote entry, or source text that may be one. */
+const TAKES_INDENTED: ReadonlySet<string> = new Set(['bullet_list', 'ordered_list', 'admonition', 'footnote_entry', 'raw_block']);
+
+/** The blocks written whole by rule with the blocks they hold, each of which the read-back reads on its own (`wrapperUnits`). */
+const WRITTEN_WHOLE: ReadonlySet<string> = new Set(['blockquote', 'footnote_entry', ...WRAPPER_NODES]);
+
+/** Whether `node` is code by its indentation alone, as `code_block` writes it. */
+function isIndentedCode(node: Node): boolean {
+    return node.type.name === 'code_block' && String(node.attrs.markup ?? DEFAULT_FENCE) === '' && node.textContent.trim() !== '';
+}
+
+/**
+ * Why an edit is refused after which the save would put a block into the one
+ * before it, whose text its indentation reaches, with no way to write the two
+ * apart (`SerializedLayout.unheld`) — or `null`: indented code after a list
+ * whose markers the save writes narrower than the file had them (`*    a`
+ * as `* a`, #244), which no part's own read sees. At top level the layout
+ * says it, and is asked only where an indented block follows one that could take
+ * it; in a quote, a container or an admonition, written whole by rule, the
+ * list and the code are read as a pair. A pair `before`, the document the
+ * edit started from, held already is not the edit's.
+ */
+export function swallowedBlock(doc: Node, before: Node): Said | null {
+    const refused = () => causeReason({ kind: 'moved', noun: '' });
+    // A node of the file that writes nothing (an injected block) stands between no two others.
+    const writes = (node: Node) => writtenByRule(node) || (node.attrs.src ?? '') !== '';
+    // Each block of the document before with the one it stood after: the pairs this edit did not make.
+    const stood = new Map<Node, Node | null>();
+    let last: Node | null = null;
+    before.forEach(node => {
+        if (writes(node)) {
+            stood.set(node, last);
+            last = node;
+        }
+    });
+    let asked = false;
+    let swallowed = false;
+    let leader: Node | null = null;
+    doc.forEach(node => {
+        if (!writes(node)) {
+            return;
+        }
+        const indented = writtenByRule(node) ? isIndentedCode(node) : /^[ \t]/.test(node.attrs.src as string);
+        asked ||= indented && leader !== null && TAKES_INDENTED.has(leader.type.name) && stood.get(node) !== leader;
+        leader = node;
+        if (WRITTEN_WHOLE.has(node.type.name) && writtenByRule(node) && !stood.has(node)) {
+            node.forEach((child, _offset, k) => {
+                swallowed ||= k > 0 && isIndentedCode(child) && isList(node.child(k - 1))
+                    && !withFootnoteLabels(doc, () => seamHolds(verdictBody(node.child(k - 1)), '\n', verdictBody(child)));
+            });
+        }
+    });
+    if (swallowed) {
+        return refused();
+    }
+    if (!asked) {
+        return null;
+    }
+    const { unheld } = serializeLayout({ doc, eol: '\n', tail: '' }, writeOptions, false);
+    return unheld.some(seam => TAKES_INDENTED.has(seam.leader.type.name) && stood.get(seam.follower) !== seam.leader) ? refused() : null;
 }
